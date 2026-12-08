@@ -1,17 +1,18 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useAccount } from '@/lib/account/AccountContext';
 import {
   checkUsername, sendPasswordReset, signInWithEmail, signInWithGoogle, signInWithPassword, signUp, updatePassword,
 } from '@/lib/account/api';
+import { DEFAULT_AFTER_AUTH, EMAIL_RE, safeNext, validateSignIn, validateSignUp } from '@/lib/account/flow';
 import { normalizeUsername, passwordStrength, usernameProblem } from '@/lib/usernames';
 import css from './account.module.css';
 
 type View = 'signin' | 'signup' | 'forgot' | 'magic';
 type Msg = { kind: 'info' | 'success' | 'error'; text: string } | null;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function Notice({ msg }: { msg: Msg }) {
   if (!msg) return null;
@@ -33,19 +34,40 @@ function StrengthMeter({ password }: { password: string }) {
 /** Sign in · Create account · Forgot password · signed-in account summary (INKDOM_v2_Plan.md §5). */
 export default function AccountScreen() {
   const { account, loading, refresh, signOut } = useAccount();
+  const router = useRouter();
   const [view, setView] = useState<View>('signin');
   const [msg, setMsg] = useState<Msg>(null);
+  /** Explicit destination from `?next=` (e.g. an invite link); null when the player opened /account directly. */
+  const [nextParam, setNextParam] = useState<string | null>(null);
+  const next = nextParam ?? DEFAULT_AFTER_AUTH;
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const auth = q.get('auth');
+    const rawNext = q.get('next');
     /* eslint-disable react-hooks/set-state-in-effect -- reads the URL once after mount */
     if (auth === 'signed-in') setMsg({ kind: 'success', text: 'You are signed in. Welcome to Inkdom!' });
     else if (auth === 'error') setMsg({ kind: 'error', text: 'That link is invalid or has expired. Please try again.' });
     if (q.get('view') === 'signup') setView('signup');
+    if (rawNext) setNextParam(safeNext(rawNext));
     /* eslint-enable react-hooks/set-state-in-effect */
-    if (auth) window.history.replaceState(null, '', window.location.pathname);
+    if (auth) {
+      q.delete('auth');
+      const rest = q.toString();
+      window.history.replaceState(null, '', rest ? `${window.location.pathname}?${rest}` : window.location.pathname);
+    }
   }, []);
+
+  // Already signed in and sent here with a destination (e.g. from an invite link): go straight on.
+  useEffect(() => {
+    if (!loading && account.signedIn && nextParam) router.replace(nextParam);
+  }, [loading, account.signedIn, nextParam, router]);
+
+  /** After a successful sign-in / sign-up: load the account, then join the game. */
+  const enterGame = async () => {
+    await refresh();
+    router.push(next);
+  };
 
   if (loading) return <div className={css.wrap}><div className={css.card}><p className="muted">Loading account…</p></div></div>;
 
@@ -74,19 +96,19 @@ export default function AccountScreen() {
           </div>
         )}
         <Notice msg={msg} />
-        {view === 'signin' && <SignInForm setMsg={setMsg} onDone={refresh} go={go} />}
-        {view === 'signup' && <SignUpForm setMsg={setMsg} onDone={refresh} go={go} />}
+        {view === 'signin' && <SignInForm setMsg={setMsg} onDone={enterGame} go={go} next={next} />}
+        {view === 'signup' && <SignUpForm setMsg={setMsg} onDone={enterGame} go={go} next={next} />}
         {view === 'forgot' && <ForgotForm setMsg={setMsg} go={go} />}
-        {view === 'magic' && <MagicForm setMsg={setMsg} go={go} />}
+        {view === 'magic' && <MagicForm setMsg={setMsg} go={go} next={next} />}
       </div>
     </div>
   );
 }
 
-function GoogleButton({ setMsg }: { setMsg: (m: Msg) => void }) {
+function GoogleButton({ setMsg, next }: { setMsg: (m: Msg) => void; next: string }) {
   return (
     <>
-      <button type="button" className={`btn ${css.google}`} onClick={async () => { const r = await signInWithGoogle(); if (!r.ok) setMsg({ kind: 'error', text: r.error ?? 'Google sign-in failed' }); }}>
+      <button type="button" className={`btn ${css.google}`} onClick={async () => { const r = await signInWithGoogle(next); if (!r.ok) setMsg({ kind: 'error', text: r.error ?? 'Google sign-in failed' }); }}>
         Continue with Google
       </button>
       <div className={css.or}><span>or with email</span></div>
@@ -94,24 +116,25 @@ function GoogleButton({ setMsg }: { setMsg: (m: Msg) => void }) {
   );
 }
 
-function SignInForm({ setMsg, onDone, go }: { setMsg: (m: Msg) => void; onDone: () => Promise<void>; go: (v: View) => void }) {
+type FormProps = { setMsg: (m: Msg) => void; onDone: () => Promise<void>; go: (v: View) => void; next: string };
+
+function SignInForm({ setMsg, onDone, go, next }: FormProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!EMAIL_RE.test(email)) return setMsg({ kind: 'error', text: 'Please enter a valid email address.' });
-    if (!password) return setMsg({ kind: 'error', text: 'Please enter your password.' });
+    const problem = validateSignIn({ email, password });
+    if (problem) return setMsg({ kind: 'error', text: problem });
     setBusy(true);
     const r = await signInWithPassword(email.trim(), password);
-    setBusy(false);
-    if (!r.ok) return setMsg({ kind: 'error', text: r.error });
-    setMsg({ kind: 'success', text: 'Signed in.' });
+    if (!r.ok) { setBusy(false); return setMsg({ kind: 'error', text: r.error }); }
+    setMsg({ kind: 'success', text: 'Signed in. Joining the game…' });
     await onDone();
   };
   return (
     <form className={css.form} onSubmit={submit} noValidate>
-      <GoogleButton setMsg={setMsg} />
+      <GoogleButton setMsg={setMsg} next={next} />
       <div className={css.row}><label htmlFor="si-email">Email</label><input id="si-email" className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
       <div className={css.row}><label htmlFor="si-pw">Password</label><input id="si-pw" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
@@ -123,7 +146,7 @@ function SignInForm({ setMsg, onDone, go }: { setMsg: (m: Msg) => void; onDone: 
   );
 }
 
-function SignUpForm({ setMsg, onDone, go }: { setMsg: (m: Msg) => void; onDone: () => Promise<void>; go: (v: View) => void }) {
+function SignUpForm({ setMsg, onDone, go, next }: FormProps) {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -152,31 +175,25 @@ function SignUpForm({ setMsg, onDone, go }: { setMsg: (m: Msg) => void; onDone: 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const u = normalizeUsername(username);
-    const problem = usernameProblem(u) ?? (nameState.available === false ? nameState.problem ?? 'Username unavailable' : null);
-    if (problem) return setMsg({ kind: 'error', text: `Username: ${problem}.` });
-    if (!EMAIL_RE.test(email)) return setMsg({ kind: 'error', text: 'Please enter a valid email address.' });
-    if (password.length < 8) return setMsg({ kind: 'error', text: 'Password must be at least 8 characters.' });
-    if (passwordStrength(password).score < 2) return setMsg({ kind: 'error', text: 'Please choose a stronger password (mix letters, numbers or symbols).' });
-    if (password !== confirm) return setMsg({ kind: 'error', text: 'Passwords do not match.' });
-    if (!age) return setMsg({ kind: 'error', text: 'You must be 13 or older to create an account.' });
-    if (!terms) return setMsg({ kind: 'error', text: 'Please accept the Terms of Service and Privacy Policy.' });
+    const problem = validateSignUp({ username: u, email, password, confirm, age, terms, nameAvailable: nameState.available, nameProblem: nameState.problem });
+    if (problem) return setMsg({ kind: 'error', text: problem });
     setBusy(true);
-    const r = await signUp({ email: email.trim(), password, username: u });
-    setBusy(false);
-    if (!r.ok) return setMsg({ kind: 'error', text: r.error });
+    const r = await signUp({ email: email.trim(), password, username: u, next });
+    if (!r.ok) { setBusy(false); return setMsg({ kind: 'error', text: r.error }); }
     if (r.needsConfirmation) {
-      setMsg({ kind: 'success', text: `Almost done! We sent a confirmation link to ${email.trim()}. Click it to activate your account, then sign in.` });
+      setBusy(false);
+      setMsg({ kind: 'success', text: `Almost done! We sent a confirmation link to ${email.trim()}. Click it to activate your account and you will go straight into the game.` });
       go('signin');
       return;
     }
-    setMsg({ kind: 'success', text: `Welcome, ${u}! Your account is ready.` });
+    setMsg({ kind: 'success', text: `Welcome, ${u}! Your account is ready. Joining the game…` });
     await onDone();
   };
 
   const nameHint = nameState.checking ? 'Checking…' : nameState.problem ?? (nameState.available ? 'Available ✓' : '3–20 characters: letters, numbers, _');
   return (
     <form className={css.form} onSubmit={submit} noValidate>
-      <GoogleButton setMsg={setMsg} />
+      <GoogleButton setMsg={setMsg} next={next} />
       <div className={css.row}>
         <label htmlFor="su-name">Username (shown to other players)</label>
         <input id="su-name" className="input" autoComplete="username" maxLength={20} value={username} onChange={(e) => setUsername(e.target.value.toLowerCase())} aria-describedby="su-name-hint" />
@@ -221,14 +238,14 @@ function ForgotForm({ setMsg, go }: { setMsg: (m: Msg) => void; go: (v: View) =>
   );
 }
 
-function MagicForm({ setMsg, go }: { setMsg: (m: Msg) => void; go: (v: View) => void }) {
+function MagicForm({ setMsg, go, next }: { setMsg: (m: Msg) => void; go: (v: View) => void; next: string }) {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!EMAIL_RE.test(email)) return setMsg({ kind: 'error', text: 'Please enter a valid email address.' });
     setBusy(true);
-    const r = await signInWithEmail(email.trim());
+    const r = await signInWithEmail(email.trim(), next);
     setBusy(false);
     setMsg(r.ok ? { kind: 'success', text: `Check ${email.trim()} for a sign-in link.` } : { kind: 'error', text: r.error ?? 'Could not send the link' });
   };
@@ -266,6 +283,7 @@ function SignedIn({ msg, onSignOut }: { msg: Msg; onSignOut: () => Promise<void>
         </dl>
         <div className={css.actions}>
           <Link className="btn primary" href="/online">Play online</Link>
+          <Link className="btn" href="/play">Play local</Link>
           <Link className="btn" href="/shop">Shop</Link>
           <Link className="btn" href="/profile">Profile</Link>
           <Link className="btn" href="/settings">Settings</Link>

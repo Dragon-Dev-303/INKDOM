@@ -22,7 +22,8 @@ function getAdmin(): SupabaseClient | null {
  * from `profiles`. With `allowGuests` (local development only) a missing/invalid token gets
  * a temporary guest identity so two browser tabs can test without accounts.
  */
-export function supabaseAuthenticator(opts: { allowGuests: boolean }): Authenticator {
+export function supabaseAuthenticator(opts: { allowGuests: boolean; db?: () => SupabaseClient | null }): Authenticator {
+  const db = opts.db ?? getAdmin;
   let guestN = 0;
   const guest = (): Identity => {
     guestN++;
@@ -31,11 +32,11 @@ export function supabaseAuthenticator(opts: { allowGuests: boolean }): Authentic
   };
   return {
     async verify(token) {
-      const db = getAdmin();
-      if (token && db) {
-        const { data, error } = await db.auth.getUser(token);
+      const sb = db();
+      if (token && sb) {
+        const { data, error } = await sb.auth.getUser(token);
         if (!error && data.user) {
-          const { data: p } = await db.from('profiles').select('username,display_name,banned_at').eq('user_id', data.user.id).maybeSingle();
+          const { data: p } = await sb.from('profiles').select('username,display_name,banned_at').eq('user_id', data.user.id).maybeSingle();
           if (p?.banned_at) return 'banned';
           const name = (p?.display_name as string | null) || (p?.username as string | null) || data.user.email?.split('@')[0] || 'Player';
           return { userId: data.user.id, name: name.slice(0, 20), guest: false };

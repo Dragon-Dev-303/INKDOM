@@ -2,6 +2,9 @@
 
 import type { CosmeticSlot, Loadout } from '@/game/config/shop';
 import { getBrowserSupabase } from '../supabase/browser';
+import { DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, type AuthResult } from './flow';
+
+export type { AuthResult } from './flow';
 
 /** Client wrapper for the wallet/shop API and Supabase sign-in (INKDOM_Payments_Plan.md §6, §8). */
 
@@ -123,20 +126,21 @@ export async function startCheckout(method: PayMethod, packId: string): Promise<
 export const buyItem = (itemId: string) => postJson<{ balance: number; itemId: string }>('/api/shop/buy', { itemId });
 export const equipItem = (slot: CosmeticSlot, itemId: string | null) => postJson<{ loadout: Loadout }>('/api/shop/equip', { slot, itemId });
 
-const callbackUrl = (next = '/account') => `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
+/** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
+const callbackUrl = (next = DEFAULT_AFTER_AUTH) => `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
 
-export async function signInWithEmail(email: string): Promise<{ ok: boolean; error?: string }> {
+export async function signInWithEmail(email: string, next?: string): Promise<{ ok: boolean; error?: string }> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: 'Sign-in is not configured' };
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: callbackUrl(), shouldCreateUser: true } });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: callbackUrl(next), shouldCreateUser: true } });
+  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
 }
 
-export async function signInWithGoogle(): Promise<{ ok: boolean; error?: string }> {
+export async function signInWithGoogle(next?: string): Promise<{ ok: boolean; error?: string }> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: 'Sign-in is not configured' };
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callbackUrl() } });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callbackUrl(next) } });
+  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
 }
 
 export async function signOut(): Promise<void> {
@@ -144,18 +148,6 @@ export async function signOut(): Promise<void> {
 }
 
 // ---------------- Email + password accounts (INKDOM_v2_Plan.md §5) ----------------
-
-export type AuthResult = { ok: true; needsConfirmation?: boolean } | { ok: false; error: string };
-
-const friendly = (msg: string): string => {
-  const m = msg.toLowerCase();
-  if (m.includes('invalid login')) return 'Wrong email or password.';
-  if (m.includes('email not confirmed')) return 'Please confirm your email first (check your inbox).';
-  if (m.includes('already registered') || m.includes('already been registered')) return 'An account with this email already exists. Sign in instead.';
-  if (m.includes('rate limit') || m.includes('too many')) return 'Too many attempts. Please wait a minute and try again.';
-  if (m.includes('password')) return msg;
-  return msg;
-};
 
 export async function checkUsername(u: string): Promise<{ available: boolean; problem: string | null }> {
   try {
@@ -167,39 +159,41 @@ export async function checkUsername(u: string): Promise<{ available: boolean; pr
   }
 }
 
-export async function signUp(p: { email: string; password: string; username: string }): Promise<AuthResult> {
+export async function signUp(p: { email: string; password: string; username: string; next?: string }): Promise<AuthResult> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { data, error } = await sb.auth.signUp({
-    email: p.email,
-    password: p.password,
-    options: { emailRedirectTo: callbackUrl('/account'), data: { username: p.username, display_name: p.username } },
-  });
-  if (error) return { ok: false, error: friendly(error.message) };
-  // Supabase returns a user with no identities when the email is already registered (anti-enumeration).
-  if (data.user && (data.user.identities ?? []).length === 0) return { ok: false, error: 'An account with this email already exists. Sign in instead.' };
-  return { ok: true, needsConfirmation: !data.session };
+  try {
+    const r = await sb.auth.signUp({
+      email: p.email,
+      password: p.password,
+      // The confirmation email's link signs the player in and drops them into the game.
+      options: { emailRedirectTo: callbackUrl(p.next), data: { username: p.username, display_name: p.username } },
+    });
+    return interpretSignUp(r);
+  } catch (e) {
+    return { ok: false, error: friendlyAuthError(e instanceof Error ? e.message : 'Network error') };
+  }
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<AuthResult> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
   const { error } = await sb.auth.signInWithPassword({ email, password });
-  return error ? { ok: false, error: friendly(error.message) } : { ok: true };
+  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
 }
 
 export async function sendPasswordReset(email: string): Promise<AuthResult> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
   const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: callbackUrl('/account/reset') });
-  return error ? { ok: false, error: friendly(error.message) } : { ok: true };
+  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
 }
 
 export async function updatePassword(password: string): Promise<AuthResult> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
   const { error } = await sb.auth.updateUser({ password });
-  return error ? { ok: false, error: friendly(error.message) } : { ok: true };
+  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
 }
 
 /** Current access token (sent to the game server to identify the player). */
