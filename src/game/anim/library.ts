@@ -1,6 +1,6 @@
 import type { Pose } from '../render/rig';
 import { AUTHORED_CLIPS } from './authored';
-import { POSE_KEYS, type Clip, type ClipKey } from './clips';
+import { POSE_KEYS, type Clip, type ClipKey, type StrikeLimb } from './clips';
 import { MOCAP_ATTRIBUTION, MOCAP_CLIPS, type MocapClip } from './data/mocap.generated';
 
 /**
@@ -9,23 +9,37 @@ import { MOCAP_ATTRIBUTION, MOCAP_CLIPS, type MocapClip } from './data/mocap.gen
  */
 const cache = new Map<string, Clip>();
 
-/** Mocap tracks → clip keys (every 2nd frame is plenty at 60 fps; contact frame always kept). */
+/**
+ * Mocap clips whose striking limb must read as fully straight at impact (authored clips set
+ * `snap` themselves). Hooks, uppercuts and knees are bent by design and are left alone.
+ */
+const SNAP_CLIPS = new Set(['jab', 'cross', 'overhand', 'lunge_punch', 'front_kick', 'roundhouse', 'side_kick', 'flying_kick']);
+
+/**
+ * Mocap tracks → clip keys. Every 60 fps frame is kept and interpolated linearly: the data is
+ * already smooth, and easing between dense keys would stop the limb at every frame (stutter).
+ */
 function fromMocap(m: MocapClip): Clip {
   const keys: ClipKey[] = [];
   const last = m.length - 1;
   for (let i = 0; i <= last; i++) {
-    if (i % 2 !== 0 && i !== last && i !== m.contact) continue;
     const pose: Partial<Pose> = {};
     for (const k of POSE_KEYS) {
       const track = (m.tracks as Record<string, number[] | undefined>)[k];
       if (track && Number.isFinite(track[i])) pose[k] = track[i];
     }
-    keys.push({ t: last > 0 ? i / last : 0, pose });
+    keys.push({ t: last > 0 ? i / last : 0, pose, ease: 'linear' });
   }
   const contact = last > 0 ? m.contact / last : 0;
   // Active phase ≈ 3 source frames around the peak.
   const release = Math.min(1, contact + 3 / Math.max(1, last));
-  return { id: m.id, keys, contact, release, source: `CMU mocap subject ${m.source.subject} trial ${m.source.trial} (${m.source.motion})`, loop: m.id.endsWith('_idle') };
+  const loop = m.id.endsWith('_idle');
+  return {
+    id: m.id, keys, contact, release, loop,
+    source: `CMU mocap subject ${m.source.subject} trial ${m.source.trial} (${m.source.motion})`,
+    anchor: !loop && m.contact > 0,
+    snap: SNAP_CLIPS.has(m.id) ? (m.limb as StrikeLimb) : undefined,
+  };
 }
 
 export function getClip(id: string): Clip | null {

@@ -7,10 +7,12 @@ import { attackPhase, hitbox, hurtbox, isAlive } from '../sim/combat';
 import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
 import { drawHat } from './cosmetics';
-import { mixPose, poseFor, solveRig, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
+import { BONES, mixPose, poseFor, solveRig, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
 
 /** Frames used to crossfade between animation states (mocap clips start from varied stances). */
 const BLEND_TICKS = 4;
+/** Impacts and strikes must read instantly: blending into them would soften the hit. */
+const FAST_BLEND: Partial<Record<Fighter['action'], number>> = { HITSTUN: 1, BLOCKSTUN: 1, GUARDBREAK: 1, ATTACK: 2 };
 
 export interface Palette { attacker: string; defender: string; attackerDark: string; defenderDark: string; outline: number }
 
@@ -288,13 +290,13 @@ export class Renderer {
     // Head.
     const h = W(j.head);
     ctx.beginPath();
-    ctx.arc(this.sx(h.x), this.sy(h.y), 0.18 * f.scale * this.scale, 0, Math.PI * 2);
+    ctx.arc(this.sx(h.x), this.sy(h.y), BONES.headR * f.scale * this.scale, 0, Math.PI * 2);
     ctx.fillStyle = '#1f2330';
     ctx.fill();
     ctx.lineWidth = Math.max(1.5, thick * this.scale);
     ctx.strokeStyle = front;
     ctx.stroke();
-    if (cos?.hat) drawHat(ctx, this.sx(h.x), this.sy(h.y), 0.18 * f.scale * this.scale, f.facing, cos.hat);
+    if (cos?.hat) drawHat(ctx, this.sx(h.x), this.sy(h.y), BONES.headR * f.scale * this.scale, f.facing, cos.hat);
     // Weapon then front arm (hand over handle).
     const tip = W(j.weaponTip);
     if (f.weapon !== 'FISTS') this.drawWeapon(f, W(j.handF), tip, cos?.weapon ?? null);
@@ -333,7 +335,7 @@ export class Renderer {
       m.from = m.last;
       m.since = tick;
     }
-    const t = Math.min(1, (tick - m.since) / BLEND_TICKS);
+    const t = Math.min(1, (tick - m.since) / (FAST_BLEND[f.action] ?? BLEND_TICKS));
     const out = t >= 1 || f.action === 'DEAD' ? target : mixPose(m.from, target, t * t * (3 - 2 * t));
     m.last = out;
     return out;

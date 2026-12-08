@@ -1,7 +1,9 @@
 import { ARMED_IDLE, BLOCK_HIGH, BLOCK_LOW, CROUCH, DODGE, GUARD, GUARDBREAK, HIT_HIGH, HIT_LOW, HIT_MID, LAUNCHED, LYING } from '../anim/authored';
-import { moveClipTime, sampleClip } from '../anim/clips';
+import { FLEX, moveClipTime, sampleClip, strikeWeight, type Clip } from '../anim/clips';
 import { allClipIds, getClip } from '../anim/library';
 import { getMove } from '../combat/moves';
+import type { MoveDef } from '../combat/types';
+import { TUNING } from '../config/tuning';
 import type { Fighter } from '../sim/types';
 
 /**
@@ -11,14 +13,20 @@ import type { Fighter } from '../sim/types';
  * Poses are computed from simulation state only (`action`, `actionTick`, `stride`).
  */
 
+/**
+ * Bone lengths (game units, scale 1). Long-limbed stick-fighter proportions: legs ≈ 52 % and
+ * arms ≈ 38 % of the figure's height, so punches and kicks read clearly at a distance and the
+ * hand/foot at full extension sits close to the gameplay hitbox (combat.ts `hitbox`).
+ * The overall standing height (≈ 1.8 in guard) still matches TUNING.movement.bodyHeight.
+ */
 export const BONES = {
-  thigh: 0.42,
-  shin: 0.42,
-  torso: 0.55,
-  neck: 0.08,
-  headR: 0.18,
-  upperArm: 0.3,
-  forearm: 0.28,
+  thigh: 0.5,
+  shin: 0.5,
+  torso: 0.46,
+  neck: 0.07,
+  headR: 0.17,
+  upperArm: 0.38,
+  forearm: 0.36,
 } as const;
 
 export const JOINT_LIMITS = { elbow: [0, 2.62], knee: [0, 2.62] } as const; // 0–150°
@@ -28,6 +36,8 @@ export interface Pose {
   aF: number; eF: number; aB: number; eB: number;
   hF: number; kF: number; hB: number; kB: number;
   wpn: number; lie: number; drop: number;
+  /** Render-only horizontal body offset (+ = forward): the step into a strike. Never feeds the sim. */
+  shift: number;
 }
 
 export interface Vec { x: number; y: number }
@@ -65,6 +75,17 @@ function runPose(base: Pose, stride: number, cycleLen: number, lean: number, una
   });
 }
 
+/** Push a pose further along its offset from `base` (k > 1 exaggerates). */
+function exaggerate(base: Pose, p: Pose, k: number): Pose {
+  const o = {} as Pose;
+  for (const key of Object.keys(base) as (keyof Pose)[]) o[key] = key === 'lie' ? p[key] : base[key] + (p[key] - base[key]) * k;
+  return o;
+}
+
+/** Impact recoil: the hit pose snaps past its mark for a few ticks, then settles (follow-through). */
+const RECOIL_TICKS = 7;
+const RECOIL_AMOUNT = 0.45;
+
 function reactionPose(f: Fighter): Partial<Pose> {
   switch (f.reaction) {
     case 'mid': return HIT_MID;
@@ -85,11 +106,17 @@ export function poseFor(f: Fighter, tick: number): Pose {
     case 'GETUP': return mixPose(over(base, LYING), base, ease(t / Math.max(1, f.actionDuration)));
     case 'HITSTUN': {
       if (f.reaction === 'launch' && f.mode === 'AIR') return over(base, LAUNCHED);
-      return mixPose(over(base, reactionPose(f)), base, ease((t - f.actionDuration * 0.5) / (f.actionDuration * 0.5)));
+      const hit = over(base, reactionPose(f));
+      const kick = t < RECOIL_TICKS ? Math.sin((Math.PI * t) / RECOIL_TICKS) * RECOIL_AMOUNT : 0;
+      const peak = kick > 0 ? exaggerate(base, hit, 1 + kick) : hit;
+      return mixPose(peak, base, ease((t - f.actionDuration * 0.5) / (f.actionDuration * 0.5)));
     }
     case 'BLOCKSTUN': {
+      // Guard absorbs the blow: knocked back hard on the first frames, then recovers to the guard.
       const blk = over(base, f.crouching ? BLOCK_LOW : BLOCK_HIGH);
-      return mixPose(blk, { ...blk, torso: blk.torso - 0.2 }, 0.6);
+      const push = t < RECOIL_TICKS ? Math.sin((Math.PI * Math.min(t + 2, RECOIL_TICKS)) / (RECOIL_TICKS + 2)) : 0;
+      const w = 0.35 + 0.65 * push;
+      return mixPose(blk, { ...blk, torso: blk.torso - 0.28, neck: blk.neck - 0.15, drop: blk.drop + 0.04 }, w);
     }
     case 'GUARDBREAK': return over(base, GUARDBREAK);
     case 'BLOCK': return mixPose(base, over(base, f.crouching ? BLOCK_LOW : BLOCK_HIGH), ease(t / 3));
@@ -98,7 +125,9 @@ export function poseFor(f: Fighter, tick: number): Pose {
       const m = getMove(f.moveId);
       const clip = m ? getClip(m.clip) : null;
       if (!m || !clip) break;
-      let pose = sampleClip(clip, moveClipTime(m.frames, t, clip), base);
+      const ct = moveClipTime(m.frames, t, clip);
+      let pose = sampleClip(clip, ct, base);
+      if (f.mode !== 'AIR') pose = aimStrike(pose, m, clip, strikeWeight(clip, ct));
       if (f.mode === 'AIR' && m.trigger?.air !== 'air' && m.category !== 'kick') pose = { ...pose, hF: 0.7, kF: 1.2, hB: -0.1, kB: 0.6 };
       return pose;
     }
@@ -129,6 +158,56 @@ export function poseFor(f: Fighter, tick: number): Pose {
   return over(base, { torso: 0.05 + b, aF: 0.35 + b, aB: -0.15 - b });
 }
 
+/** Clips whose fist/foot is steered onto the move's hitbox around contact (straight-line strikes). */
+const AIMED = new Set(['jab', 'cross', 'overhand', 'lunge_punch', 'spin_backfist', 'front_kick', 'roundhouse', 'side_kick', 'low_kick', 'back_kick']);
+/** Where along the hitbox the strike lands (0 = body front, 1 = max reach). */
+const AIM_DEPTH = 0.7;
+/** Most the body may step in to land a strike (the mocap actors travel 0.1–0.5). */
+const MAX_STEP = 0.3;
+
+/**
+ * Contact aiming (2-bone IK, blended by the impact window): the fully extended striking limb
+ * points at the spot the gameplay hitbox covers, at the move's target height. If the limb is too
+ * short, the body steps in (`shift`) instead of the limb stretching. Without this, mocap
+ * strikes land at the actor's target (a head-high front kick, a short jab) rather than where
+ * the opponent is, and the hit looks like it connects with air.
+ */
+export function aimStrike(pose: Pose, m: MoveDef, clip: Clip, w: number): Pose {
+  if (w <= 0 || !clip.snap || !AIMED.has(clip.id)) return pose;
+  const arm = clip.snap[0] === 'a';
+  const L1 = arm ? BONES.upperArm : BONES.thigh;
+  const L2 = arm ? BONES.forearm : BONES.shin;
+  const j = solveRig(pose, 1, true, 0);
+  const root = arm ? j.shoulder : j.hip;
+  const tx = TUNING.movement.bodyHalfWidth + m.hit.reach * AIM_DEPTH;
+  const ty = (m.hit.yBand[0] + m.hit.yBand[1]) / 2;
+  const reach = (L1 + L2) * 0.985;
+  const dy = ty - root.y;
+  const need = tx - root.x - Math.sqrt(Math.max(0, reach * reach - dy * dy));
+  const shift = clamp(need, 0, MAX_STEP);
+  const vx = tx - (root.x + shift);
+  // Straight strikes drive THROUGH the target at full extension (never land with a bent limb).
+  const d = reach;
+  const toTarget = Math.atan2(vx, -dy); // limb-angle convention: from straight down, + forward
+  const alpha = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+  const bend = Math.PI - Math.acos(clamp((L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2), -1, 1));
+  // Elbows bend the forearm up (+), knees bend the shin back (−): the upper bone opens the other way.
+  const upper = arm ? toTarget - alpha : toTarget + alpha;
+  const out = { ...pose };
+  const limbKey = clip.snap;
+  const flexKey = FLEX[limbKey];
+  out[limbKey] = lerp(pose[limbKey], unwrapNear(upper, pose[limbKey]), w);
+  out[flexKey] = lerp(pose[flexKey], bend, w);
+  out.shift = lerp(pose.shift, Math.max(pose.shift, shift), w);
+  return out;
+}
+
+/** The angle equal to `a` (mod 2π) nearest to `ref`, so blends never spin the long way round. */
+function unwrapNear(a: number, ref: number): number {
+  const k = Math.round((ref - a) / (Math.PI * 2));
+  return a + k * Math.PI * 2;
+}
+
 const limb = (from: Vec, len: number, ang: number): Vec => ({ x: from.x + len * Math.sin(ang), y: from.y - len * Math.cos(ang) });
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -143,7 +222,7 @@ export function solveRig(pose: Pose, scale: number, grounded: boolean, weaponLen
   const kF = clamp(pose.kF, JOINT_LIMITS.knee[0], JOINT_LIMITS.knee[1]);
   const kB = clamp(pose.kB, JOINT_LIMITS.knee[0], JOINT_LIMITS.knee[1]);
 
-  const hip: Vec = { x: 0, y: (BONES.thigh + BONES.shin - pose.drop) * s };
+  const hip: Vec = { x: (pose.shift ?? 0) * s, y: (BONES.thigh + BONES.shin - pose.drop) * s };
   const shoulder: Vec = { x: hip.x + BONES.torso * s * Math.sin(pose.torso), y: hip.y + BONES.torso * s * Math.cos(pose.torso) };
   const na = pose.torso + pose.neck;
   const neckTop: Vec = { x: shoulder.x + BONES.neck * s * Math.sin(na), y: shoulder.y + BONES.neck * s * Math.cos(na) };

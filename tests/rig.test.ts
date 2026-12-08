@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MOVES, moveTotal } from '@/game/combat/moves';
-import { allStaticPoses, BONES, poseFor, solveRig, type Joints } from '@/game/render/rig';
+import { GUARD } from '@/game/anim/authored';
+import { moveClipTime, sampleClip, strikeWeight } from '@/game/anim/clips';
+import { getClip } from '@/game/anim/library';
+import { getMove, MOVES, moveTotal } from '@/game/combat/moves';
+import { TUNING } from '@/game/config/tuning';
+import { aimStrike, allStaticPoses, BONES, poseFor, solveRig, type Joints } from '@/game/render/rig';
 import type { ActionState, Fighter, Mode } from '@/game/sim/types';
 import { duelState, P1 } from './helpers';
 
@@ -62,5 +66,50 @@ describe('stickman rig sanity (no disconnected limbs)', () => {
     expect(j.head.y).toBeGreaterThan(j.hip.y);
     expect(Math.min(j.footF.y, j.footB.y)).toBeCloseTo(0, 6);
     expect(j.head.y + BONES.headR).toBeGreaterThan(1.6);
+  });
+
+  it('has long-limbed proportions (arms and legs longer than the torso)', () => {
+    expect(BONES.thigh + BONES.shin).toBeGreaterThan(BONES.torso * 2);
+    expect(BONES.upperArm + BONES.forearm).toBeGreaterThan(BONES.torso * 1.5);
+    const j = solveRig(allStaticPoses().GUARD, 1, true, 0);
+    expect(j.head.y + BONES.headR).toBeLessThan(TUNING.movement.bodyHeight + 0.1);
+  });
+});
+
+describe('strike feel', () => {
+  // Straight strikes: at the contact frame the fist/foot must be inside the move's hitbox and the limb straight.
+  const AIMED = ['jab', 'cross', 'power_straight', 'overhand', 'front_kick', 'roundhouse', 'side_kick', 'low_kick', 'back_kick'];
+  for (const id of AIMED) {
+    it(`${id} lands inside its hitbox, limb extended`, () => {
+      const m = getMove(id)!;
+      const clip = getClip(m.clip)!;
+      const ct = moveClipTime(m.frames, m.frames.startup, clip);
+      const pose = aimStrike(sampleClip(clip, ct, GUARD), m, clip, strikeWeight(clip, ct));
+      const j = solveRig(pose, 1, true, 0);
+      const end = clip.snap === 'hF' ? j.footF : clip.snap === 'hB' ? j.footB : clip.snap === 'aB' ? j.handB : j.handF;
+      const HW = TUNING.movement.bodyHalfWidth;
+      expect(end.x, 'x').toBeGreaterThan(HW);
+      expect(end.x, 'x').toBeLessThan(HW + m.hit.reach);
+      expect(end.y, 'y').toBeGreaterThan(m.hit.yBand[0] - 0.05);
+      expect(end.y, 'y').toBeLessThan(m.hit.yBand[1] + 0.05);
+      const flex = clip.snap === 'aB' ? pose.eB : clip.snap === 'aF' ? pose.eF : clip.snap === 'hB' ? pose.kB : pose.kF;
+      expect(flex).toBeLessThan(0.35);
+    });
+  }
+
+  it('mocap strikes start and end on the fighter stance (no pop)', () => {
+    for (const id of ['jab', 'cross', 'front_kick', 'roundhouse', 'side_kick']) {
+      const clip = getClip(id)!;
+      for (const t of [0, 1]) {
+        const p = sampleClip(clip, t, GUARD);
+        for (const k of ['aF', 'aB', 'eF', 'eB', 'torso'] as const) expect(p[k], `${id}@${t} ${k}`).toBeCloseTo(GUARD[k], 5);
+      }
+    }
+  });
+
+  it('kicks re-chamber: the knee folds again after contact before the foot comes down', () => {
+    const clip = getClip('low_kick')!;
+    const after = sampleClip(clip, clip.release + (1 - clip.release) * 0.42, GUARD);
+    expect(after.kF).toBeGreaterThan(1);
   });
 });
