@@ -3,14 +3,39 @@ import type { SessionUser } from '../auth';
 import { errorResponse, json, requireJson, requireUser, siteUrl } from '../http';
 import { getSupabaseAdmin } from '../supabaseAdmin';
 import { rateLimited, readJson } from '../validate';
+import { bankConfigured, bankDetails, bankExpiryDays, createBankReference } from './bank';
 import type { Provider } from './core';
 import { createInvoice, nowPaymentsConfigured } from './nowpayments';
+import { createPayPalOrder, paypalConfigured } from './paypal';
 import { SupabasePaymentStore } from './store';
 import { createCheckoutSession, stripeConfigured } from './stripe';
+import { createXsollaPayment, xsollaConfigured } from './xsolla';
+
+/** Which providers have all their keys. Shown to the client (no values). */
+export function configuredProviders(): Record<Provider, boolean> {
+  return {
+    xsolla: xsollaConfigured(),
+    stripe: stripeConfigured(),
+    paypal: paypalConfigured(),
+    nowpayments: nowPaymentsConfigured(),
+    bank: bankConfigured(),
+  };
+}
+
+const LABEL: Record<Provider, string> = {
+  xsolla: 'Gamer payments',
+  stripe: 'Card payments',
+  paypal: 'PayPal',
+  nowpayments: 'Crypto payments',
+  bank: 'Bank transfer',
+};
 
 /**
- * Shared POST handler for /api/checkout/{stripe,crypto}: authenticate, validate the pack,
- * create a pending payment row, then ask the provider for a hosted payment page.
+ * Shared POST handler for /api/checkout/{xsolla,stripe,paypal,crypto,bank}: authenticate, validate
+ * the pack, create a pending payment row, then ask the provider for its payment page. Prices always
+ * come from src/game/config/shop.ts, never from the request.
+ *
+ * Reply: {url, paymentId} to redirect to, or for bank transfers {paymentId, bank:{…}} to show.
  */
 export async function startCheckout(req: Request, provider: Provider): Promise<Response> {
   const bad = requireJson(req);
@@ -19,9 +44,7 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
   if (auth instanceof Response) return auth;
   const user: SessionUser = auth;
 
-  if (provider === 'stripe' ? !stripeConfigured() : !nowPaymentsConfigured()) {
-    return json({ error: `${provider === 'stripe' ? 'Card' : 'Crypto'} payments are not configured yet` }, 503);
-  }
+  if (!configuredProviders()[provider]) return json({ error: `${LABEL[provider]} are not configured yet` }, 503);
   const db = getSupabaseAdmin();
   if (!db) return json({ error: 'Wallet storage is not configured' }, 503);
   if (rateLimited(`checkout:${user.id}`, 10, 10 * 60_000)) return json({ error: 'Too many checkout attempts, try again in a few minutes' }, 429);
@@ -39,20 +62,55 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
     const cancelUrl = `${base}/shop?checkout=cancelled&payment=${payment.id}`;
 
     try {
-      if (provider === 'stripe') {
-        const session = await createCheckoutSession({
-          paymentId: payment.id, userId: user.id, email: user.email, packId: pack.id, points,
-          priceCents: pack.priceCents, currency: CURRENCY, successUrl, cancelUrl,
-        });
-        await store.setProviderRef(payment.id, session.id);
-        return json({ url: session.url, paymentId: payment.id });
+      switch (provider) {
+        case 'xsolla': {
+          const r = await createXsollaPayment({
+            paymentId: payment.id, userId: user.id, email: user.email, packId: pack.id, points,
+            priceCents: pack.priceCents, currency: CURRENCY, returnUrl: successUrl,
+          });
+          if (r.orderId) await store.setProviderRef(payment.id, r.orderId);
+          return json({ url: r.url, paymentId: payment.id });
+        }
+        case 'stripe': {
+          const session = await createCheckoutSession({
+            paymentId: payment.id, userId: user.id, email: user.email, packId: pack.id, points,
+            priceCents: pack.priceCents, currency: CURRENCY, successUrl, cancelUrl,
+          });
+          await store.setProviderRef(payment.id, session.id);
+          return json({ url: session.url, paymentId: payment.id });
+        }
+        case 'paypal': {
+          const order = await createPayPalOrder({
+            paymentId: payment.id, points, priceCents: pack.priceCents, currency: CURRENCY,
+            returnUrl: `${base}/api/checkout/paypal/return?payment=${payment.id}`, cancelUrl,
+          });
+          await store.setProviderRef(payment.id, order.id);
+          return json({ url: order.url, paymentId: payment.id });
+        }
+        case 'nowpayments': {
+          const invoice = await createInvoice({
+            priceCents: pack.priceCents, currency: CURRENCY, orderId: payment.id,
+            description: `${points} Inkdom Points`, ipnCallbackUrl: `${base}/api/webhooks/nowpayments`, successUrl, cancelUrl,
+          });
+          await store.setProviderRef(payment.id, invoice.id);
+          return json({ url: invoice.invoiceUrl, paymentId: payment.id });
+        }
+        case 'bank': {
+          // References are random; retry on the rare unique-constraint collision.
+          let reference = createBankReference();
+          try {
+            await store.setProviderRef(payment.id, reference);
+          } catch {
+            reference = createBankReference();
+            await store.setProviderRef(payment.id, reference);
+          }
+          await store.mark(payment.id, 'pending', 'bank:awaiting_transfer');
+          return json({
+            paymentId: payment.id,
+            bank: { reference, amountCents: pack.priceCents, currency: CURRENCY, points, details: bankDetails(), expiresInDays: bankExpiryDays() },
+          });
+        }
       }
-      const invoice = await createInvoice({
-        priceCents: pack.priceCents, currency: CURRENCY, orderId: payment.id,
-        description: `${points} Inkdom Points`, ipnCallbackUrl: `${base}/api/webhooks/nowpayments`, successUrl, cancelUrl,
-      });
-      await store.setProviderRef(payment.id, invoice.id);
-      return json({ url: invoice.invoiceUrl, paymentId: payment.id });
     } catch (e) {
       await store.mark(payment.id, 'failed', 'checkout_create_failed').catch(() => undefined);
       console.error(`${provider} checkout failed:`, e instanceof Error ? e.message : e);

@@ -1,8 +1,8 @@
 import { sanitizeLoadout } from '@/game/config/shop';
 import { authConfigured, getSessionUser } from '@/lib/server/auth';
 import { errorResponse, json } from '@/lib/server/http';
-import { nowPaymentsConfigured } from '@/lib/server/payments/nowpayments';
-import { stripeConfigured } from '@/lib/server/payments/stripe';
+import { bankDetails } from '@/lib/server/payments/bank';
+import { configuredProviders } from '@/lib/server/payments/checkout';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 
 /**
@@ -11,10 +11,11 @@ import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
  */
 export async function GET() {
   const db = getSupabaseAdmin();
+  const p = configuredProviders();
   const base = {
     authEnabled: authConfigured(),
     walletEnabled: Boolean(db),
-    providers: { stripe: stripeConfigured(), crypto: nowPaymentsConfigured() },
+    providers: { xsolla: p.xsolla, stripe: p.stripe, paypal: p.paypal, crypto: p.nowpayments, bank: p.bank },
   };
   const user = await getSessionUser();
   if (!user) return json({ ...base, signedIn: false });
@@ -25,7 +26,7 @@ export async function GET() {
       db.from('profiles').select('balance,loadout,username,display_name').eq('user_id', user.id).maybeSingle(),
       db.from('owned_items').select('item_id').eq('user_id', user.id),
       db.from('payments')
-        .select('id,provider,pack_id,points,amount_cents,currency,status,provider_status,created_at,paid_at')
+        .select('id,provider,provider_ref,pack_id,points,amount_cents,currency,status,provider_status,created_at,paid_at')
         .eq('user_id', user.id).order('created_at', { ascending: false }).limit(20),
       db.from('point_ledger')
         .select('id,delta,reason,item_id,payment_id,balance_after,created_at')
@@ -43,7 +44,9 @@ export async function GET() {
       balance: (profile.data?.balance as number | undefined) ?? 0,
       owned: ownedIds,
       loadout: sanitizeLoadout(profile.data?.loadout, ownedIds),
-      payments: payments.data ?? [],
+      // Only bank transfers expose their reference (the player must type it into the transfer).
+      payments: (payments.data ?? []).map(({ provider_ref, ...row }) => ({ ...row, reference: row.provider === 'bank' ? provider_ref : null })),
+      bankDetails: p.bank ? bankDetails() : null,
       ledger: ledger.data ?? [],
     });
   } catch (e) {

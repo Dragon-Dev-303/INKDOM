@@ -14,7 +14,8 @@
     "mocap": "tsx tools/mocap/build.ts",
     "server": "tsx --env-file-if-exists=.env.local server/index.ts",
     "dev:server": "tsx watch --env-file-if-exists=.env.local server/index.ts",
-    "dev:all": "node scripts/dev-all.mjs"
+    "dev:all": "node scripts/dev-all.mjs",
+    "payments:bank": "tsx --env-file-if-exists=.env.local scripts/bank-payments.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

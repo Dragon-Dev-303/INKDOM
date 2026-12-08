@@ -34,6 +34,31 @@ export class SupabasePaymentStore implements PaymentStore {
     return (data as PaymentRow | null) ?? null;
   }
 
+  async findByProviderRef(provider: Provider, ref: string): Promise<PaymentRow | null> {
+    const { data, error } = await this.db.from('payments').select(COLUMNS).eq('provider', provider).eq('provider_ref', ref).maybeSingle();
+    if (error) throw new Error(`findByProviderRef: ${error.message}`);
+    return (data as PaymentRow | null) ?? null;
+  }
+
+  /** Not-yet-paid payments of one provider created after `since` (oldest first). */
+  async listOpen(provider: Provider, since: Date, limit = 500): Promise<PaymentRow[]> {
+    const { data, error } = await this.db
+      .from('payments').select(COLUMNS)
+      .eq('provider', provider).in('status', ['pending', 'expired', 'failed'])
+      .gte('created_at', since.toISOString()).order('created_at', { ascending: true }).limit(limit);
+    if (error) throw new Error(`listOpen: ${error.message}`);
+    return (data as PaymentRow[] | null) ?? [];
+  }
+
+  /** pending → expired for one provider's payments created before `before`. Returns how many. */
+  async expireOlderThan(provider: Provider, before: Date, providerStatus: string): Promise<number> {
+    const { data, error } = await this.db
+      .from('payments').update({ status: 'expired', provider_status: providerStatus, updated_at: new Date().toISOString() })
+      .eq('provider', provider).eq('status', 'pending').lt('created_at', before.toISOString()).select('id');
+    if (error) throw new Error(`expireOlderThan: ${error.message}`);
+    return data?.length ?? 0;
+  }
+
   async credit(id: string, providerStatus: string, paymentIntent?: string | null) {
     const { data, error } = await this.db.rpc('credit_payment', { p_payment_id: id, p_provider_status: providerStatus, p_payment_intent: paymentIntent ?? null });
     if (error) throw new Error(`credit_payment: ${error.message}`);
