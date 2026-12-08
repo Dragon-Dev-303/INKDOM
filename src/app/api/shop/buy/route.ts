@@ -1,4 +1,5 @@
 import { findItem } from '@/game/config/shop';
+import { rejectIfBanned } from '@/lib/server/bans';
 import { errorResponse, json, requireJson, requireUser } from '@/lib/server/http';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 import { rateLimited, readJson } from '@/lib/server/validate';
@@ -13,6 +14,8 @@ export async function POST(req: Request) {
   if (!db) return json({ error: 'Wallet storage is not configured' }, 503);
   if (rateLimited(`buy:${user.id}`, 30, 60_000)) return json({ error: 'Too many requests' }, 429);
   try {
+    const banned = await rejectIfBanned(db, user.id);
+    if (banned) return banned;
     const body = await readJson(req, 1_000);
     const item = findItem(body.itemId);
     if (!item) return json({ error: 'Unknown item' }, 400);

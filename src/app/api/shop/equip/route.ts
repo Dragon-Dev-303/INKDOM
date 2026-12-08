@@ -1,4 +1,5 @@
 import { COSMETIC_SLOTS, findItem, sanitizeLoadout, type CosmeticSlot } from '@/game/config/shop';
+import { rejectIfBanned } from '@/lib/server/bans';
 import { errorResponse, json, requireJson, requireUser } from '@/lib/server/http';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 import { oneOf, readJson } from '@/lib/server/validate';
@@ -12,6 +13,8 @@ export async function POST(req: Request) {
   const db = getSupabaseAdmin();
   if (!db) return json({ error: 'Wallet storage is not configured' }, 503);
   try {
+    const banned = await rejectIfBanned(db, user.id);
+    if (banned) return banned;
     const body = await readJson(req, 1_000);
     const slot = oneOf(body.slot, 'slot', COSMETIC_SLOTS) as CosmeticSlot;
     const itemId = body.itemId === null || body.itemId === undefined ? null : body.itemId;

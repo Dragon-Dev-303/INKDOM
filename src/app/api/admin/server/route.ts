@@ -1,0 +1,45 @@
+import { requireAdmin } from '@/lib/server/admin/access';
+import { parseServerAction } from '@/lib/server/admin/actions';
+import { audit } from '@/lib/server/admin/audit';
+import { callGameServer, gameServerAdminBase } from '@/lib/server/admin/gameServer';
+import { errorResponse, json, requireJson } from '@/lib/server/http';
+import { readJson } from '@/lib/server/validate';
+
+/** GET /api/admin/server — live state of the game server (rooms, players, queue, maintenance). */
+export async function GET() {
+  const gate = await requireAdmin();
+  if (gate instanceof Response) return gate;
+  const r = await callGameServer('/admin/state');
+  if (!r.ok) return json({ error: r.error, base: gameServerAdminBase() }, r.status === 503 ? 503 : 502);
+  return json({ ...r.data, base: gameServerAdminBase() });
+}
+
+/** POST /api/admin/server {action: close_room|kick|broadcast|maintenance, …}. */
+export async function POST(req: Request) {
+  const bad = requireJson(req);
+  if (bad) return bad;
+  const gate = await requireAdmin();
+  if (gate instanceof Response) return gate;
+  const { db, admin } = gate;
+  try {
+    const a = parseServerAction(await readJson(req, 2_000));
+    const call = (() => {
+      switch (a.action) {
+        case 'close_room': return callGameServer('/admin/rooms/close', { code: a.code, reason: 'closed_by_admin' });
+        case 'kick': return callGameServer('/admin/kick', { userId: a.userId });
+        case 'broadcast': return callGameServer('/admin/broadcast', { message: a.message, level: a.level });
+        case 'maintenance': return callGameServer('/admin/maintenance', { enabled: a.enabled, message: a.message });
+      }
+    })();
+    const r = await call;
+    if (!r.ok) return json({ error: r.error }, r.status === 404 ? 404 : r.status === 503 ? 503 : 502);
+    const target = a.action === 'close_room' ? 'room' : a.action === 'kick' ? 'player' : 'server';
+    const targetId = a.action === 'close_room' ? a.code : a.action === 'kick' ? a.userId : null;
+    const { action: _omit, ...details } = a;
+    void _omit;
+    await audit(db, admin, `server_${a.action}`, target, targetId, { ...details, result: r.data });
+    return json({ ok: true, ...r.data });
+  } catch (e) {
+    return errorResponse(e, 'admin server action');
+  }
+}

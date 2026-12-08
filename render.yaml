@@ -13,3 +13,6 @@ services:
         sync: false
       - key: SUPABASE_SECRET_KEY
         sync: false
+      # Enables the /admin API used by the web admin panel (same value as on the web app).
+      - key: ADMIN_API_TOKEN
+        sync: false

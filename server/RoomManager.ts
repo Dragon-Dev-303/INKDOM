@@ -119,6 +119,26 @@ export class RoomManager {
     }
   }
 
+  /** Admin: close a room and free its seats. Players get `room.closed` with the reason. */
+  closeRoom(code: string, reason: string): boolean {
+    const room = this.rooms.get(code);
+    if (!room) return false;
+    for (const s of room.seats) if (s && this.byUser.get(s.identity.userId) === code) this.byUser.delete(s.identity.userId);
+    room.close(reason);
+    this.rooms.delete(code);
+    return true;
+  }
+
+  /** Admin: everyone waiting in the quick-match queue. */
+  queued(): Identity[] {
+    return this.queue.map((c) => c.identity);
+  }
+
+  /** Admin: code of the room a user is seated in. */
+  roomCodeOf(userId: string): string | null {
+    return this.byUser.get(userId) ?? null;
+  }
+
   stats() {
     return { rooms: this.rooms.size, playing: [...this.rooms.values()].filter((r) => r.phase === 'PLAYING').length, queued: this.queue.length };
   }

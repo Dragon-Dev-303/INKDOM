@@ -56,7 +56,7 @@ export class OnlineClient {
         this.startPing();
       }
       if (m.t === 'pong') this.rtt = this.rtt ? this.rtt * 0.7 + (performance.now() - m.c) * 0.3 : performance.now() - m.c;
-      if (m.t === 'error' && (m.code === 'unauthorized' || m.code === 'bad_version' || m.code === 'replaced')) this.wantOpen = false;
+      if (m.t === 'error' && ['unauthorized', 'bad_version', 'replaced', 'banned', 'kicked'].includes(m.code)) this.wantOpen = false;
       this.listeners.forEach((l) => l(m));
     };
     ws.onclose = () => {
