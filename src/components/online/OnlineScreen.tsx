@@ -12,6 +12,7 @@ import type { Team, WeaponId } from '@/game/sim/types';
 import { loadSettings } from '@/game/settings';
 import { useAccount } from '@/lib/account/AccountContext';
 import { getAccessToken } from '@/lib/account/api';
+import { accountHref } from '@/lib/account/flow';
 import css from './online.module.css';
 
 type View = 'menu' | 'queue' | 'room' | 'match' | 'results';
@@ -39,12 +40,25 @@ export default function OnlineScreen() {
   const client = useMemo(() => (typeof window === 'undefined' ? null : new OnlineClient(gameServerUrl(), getAccessToken)), []);
   const canConnect = account.signedIn || guest;
 
+  /** This page (with any invite code) so sign-in / sign-up brings the player straight back here. */
+  const [returnTo, setReturnTo] = useState('/online');
+
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get('room');
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get('room');
+    /* eslint-disable react-hooks/set-state-in-effect -- reads the URL once after mount */
     if (q && isRoomCode(q.toUpperCase())) {
       pendingJoin.current = q.toUpperCase();
-      setCode(q.toUpperCase()); // eslint-disable-line react-hooks/set-state-in-effect -- prefill from invite link
+      setCode(q.toUpperCase()); // prefill from invite link
+      setReturnTo(`/online?room=${q.toUpperCase()}`);
     }
+    if (params.get('auth') === 'signed-in') {
+      setNotice({ message: 'You are signed in. Pick quick match or a private room to start playing.', level: 'info' });
+      params.delete('auth');
+      const rest = params.toString();
+      window.history.replaceState(null, '', rest ? `/online?${rest}` : '/online');
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
   useEffect(() => {
@@ -91,8 +105,8 @@ export default function OnlineScreen() {
           <h1 className={css.title}>Play online</h1>
           <p className={css.sub}>Fight another player over the internet: quick match or a private room with a friend. Matches run on the Inkdom game server.</p>
           <div className={css.actions} style={{ justifyContent: 'flex-start' }}>
-            <Link className="btn primary" href="/account">Sign in</Link>
-            <Link className="btn" href="/account?view=signup">Create an account</Link>
+            <Link className="btn primary" href={accountHref('signin', returnTo)}>Sign in</Link>
+            <Link className="btn" href={accountHref('signup', returnTo)}>Create an account</Link>
             <button className="btn" onClick={() => setGuest(true)} title="Works when the server allows guests (local testing)">Try as guest</button>
           </div>
         </div>
