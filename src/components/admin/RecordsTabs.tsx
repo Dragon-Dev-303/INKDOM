@@ -1,0 +1,201 @@
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import { UUID_RE } from '@/lib/admin/rules';
+import { fmtDuration } from '../hub/format';
+import { Chip, Empty, ErrorNote, Loading, Pips } from '../hub/ui';
+import { adminUrl, type AuditRow, type FeedbackRow, type OnlineMatchRow, type Paged, type PlaytestMatchRow } from './api';
+import { fmtWhen, Pager, shortId, useAdminData } from './shared';
+
+const Side = ({ team }: { team: string }) => <Chip tone={team === 'ATTACKER' ? 'attacker' : 'defender'}>{team === 'ATTACKER' ? 'Attacker' : 'Defender'}</Chip>;
+
+const PlayerLink = ({ id, name }: { id: string | null; name: string | null }) =>
+  id ? <Link href={`/admin/players/${id}`}>{name ?? shortId(id)}</Link> : <span className="muted">{name ?? 'guest'}</span>;
+
+export function OnlineMatchTable({ rows }: { rows: OnlineMatchRow[] }) {
+  return (
+    <div className="hub-table-wrap">
+      <table className="hub-table">
+        <thead><tr><th>When</th><th>Attacker</th><th>Defender</th><th>Winner</th><th className="hub-hide-sm">Ended by</th><th className="num">Length</th><th className="num hub-hide-sm">KOs A–D</th><th className="num hub-hide-sm">Drops</th></tr></thead>
+        <tbody>
+          {rows.map((m) => (
+            <tr key={m.id}>
+              <td className="small">{fmtWhen(m.created_at)}{m.room_code && <div className="muted adm-mono">{m.room_code}</div>}</td>
+              <td><PlayerLink id={m.attacker_user} name={m.attacker_name} /></td>
+              <td><PlayerLink id={m.defender_user} name={m.defender_name} /></td>
+              <td><Side team={m.winner} /></td>
+              <td className="hub-hide-sm small">{m.reason === 'CAPTURE' ? 'flag capture' : 'timeout'}</td>
+              <td className="num">{fmtDuration(Number(m.duration_seconds))}</td>
+              <td className="num hub-hide-sm">{m.attacker_kos}–{m.defender_kos}</td>
+              <td className="num hub-hide-sm">{m.disconnects || ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function MatchesTab() {
+  const [kind, setKind] = useState<'online' | 'playtest'>('online');
+  const [page, setPage] = useState(0);
+  const [res] = useAdminData<Paged & { kind: string; matches: (OnlineMatchRow | PlaytestMatchRow)[] }>(adminUrl('/api/admin/matches', { kind, page }));
+  return (
+    <div className="hub-grid">
+      <div className="hub-row adm-toolbar" role="group" aria-label="Match source">
+        <button className={`btn small ${kind === 'online' ? 'primary' : ''}`} aria-pressed={kind === 'online'} onClick={() => { setKind('online'); setPage(0); }}>Online 1v1</button>
+        <button className={`btn small ${kind === 'playtest' ? 'primary' : ''}`} aria-pressed={kind === 'playtest'} onClick={() => { setKind('playtest'); setPage(0); }}>Local playtest logs</button>
+      </div>
+      {res.status === 'loading' && <Loading />}
+      {res.status === 'error' && <ErrorNote error={res.error} />}
+      {res.status === 'ready' && res.data.kind === kind && (res.data.matches.length === 0 ? <Empty title="No matches recorded yet" /> : (
+        <>
+          {kind === 'online' ? <OnlineMatchTable rows={res.data.matches as OnlineMatchRow[]} /> : (
+            <div className="hub-table-wrap">
+              <table className="hub-table">
+                <thead><tr><th>When</th><th>Build</th><th>P1 side</th><th>P2</th><th>Winner</th><th className="hub-hide-sm">Ended by</th><th className="num">Length</th><th className="num hub-hide-sm">Peak capture</th><th className="num hub-hide-sm">Stuck</th></tr></thead>
+                <tbody>
+                  {(res.data.matches as PlaytestMatchRow[]).map((m) => (
+                    <tr key={m.id}>
+                      <td className="small">{fmtWhen(m.created_at)}<div className="muted adm-mono" title={m.session_id}>{shortId(m.session_id)}</div></td>
+                      <td className="small">{m.build_version}</td>
+                      <td><Side team={m.p1_team} /></td>
+                      <td className="small">{m.p2_controller === 'CPU' ? 'CPU' : 'Human'}</td>
+                      <td><Side team={m.winner} /></td>
+                      <td className="hub-hide-sm small">{m.end_reason === 'CAPTURE' ? 'flag capture' : 'timeout'}</td>
+                      <td className="num">{fmtDuration(Number(m.duration_seconds))}</td>
+                      <td className="num hub-hide-sm">{Math.round(Number(m.peak_capture) * 100)}%</td>
+                      <td className="num hub-hide-sm">{m.stuck_events || ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <Pager page={res.data.page} total={res.data.total} onPage={setPage} />
+        </>
+      ))}
+    </div>
+  );
+}
+
+const Answer = ({ label, text }: { label: string; text: string }) =>
+  text ? <div className="adm-answer"><dt>{label}</dt><dd>{text}</dd></div> : null;
+
+export function FeedbackTab() {
+  const [page, setPage] = useState(0);
+  const [build, setBuild] = useState('');
+  const [input, setInput] = useState('');
+  const [res] = useAdminData<Paged & { feedback: FeedbackRow[] }>(adminUrl('/api/admin/feedback', { build, page }));
+  return (
+    <div className="hub-grid">
+      <form className="adm-toolbar hub-row" onSubmit={(e) => { e.preventDefault(); setBuild(input.trim()); setPage(0); }}>
+        <input className="input" placeholder="Build version, e.g. 0.11.0-alpha" aria-label="Filter by build" value={input} onChange={(e) => setInput(e.target.value)} />
+        <button className="btn" type="submit">Filter</button>
+        {build && <button type="button" className="btn small" onClick={() => { setInput(''); setBuild(''); }}>Clear</button>}
+      </form>
+      {res.status === 'loading' && <Loading />}
+      {res.status === 'error' && <ErrorNote error={res.error} />}
+      {res.status === 'ready' && (res.data.feedback.length === 0 ? <Empty title="No feedback yet" /> : (
+        <>
+          {res.data.feedback.map((f) => (
+            <article key={f.id} className="hub-panel adm-feedback">
+              <div className="hub-row spread">
+                <strong className="small">{fmtWhen(f.created_at)} · build {f.build_version}</strong>
+                <div className="hub-chips">
+                  {f.preferred_side && <Chip>prefers {f.preferred_side.toLowerCase()}</Chip>}
+                  {f.play_online && <Chip tone={f.play_online === 'YES' ? 'good' : f.play_online === 'NO' ? 'bad' : 'neutral'}>online: {f.play_online.toLowerCase()}</Chip>}
+                </div>
+              </div>
+              <div className="hub-row small">
+                {f.fun_rating && <span>Fun <Pips value={f.fun_rating} label="Fun" /></span>}
+                {f.controls_rating && <span>Controls <Pips value={f.controls_rating} label="Controls" /></span>}
+                {f.bots_rating && <span>Bots <Pips value={f.bots_rating} label="Bots" /></span>}
+              </div>
+              <dl className="adm-answers">
+                <Answer label="Bugs" text={f.bugs} />
+                <Answer label="Unfair" text={f.unfair} />
+                <Answer label="Confusing" text={f.confusing} />
+                <Answer label="Awkward actions" text={f.awkward_actions} />
+                <Answer label="Objective (in their words)" text={f.objective_answer} />
+                <Answer label="Used commands" text={f.used_commands} />
+                <Answer label="Other" text={f.other} />
+              </dl>
+            </article>
+          ))}
+          <Pager page={res.data.page} total={res.data.total} onPage={setPage} />
+        </>
+      ))}
+    </div>
+  );
+}
+
+export const ACTION_LABELS: Record<string, string> = {
+  adjust_points: 'Adjusted points', grant_item: 'Granted item', revoke_item: 'Revoked item', ban: 'Suspended', unban: 'Lifted suspension',
+  rename: 'Renamed', kick: 'Kicked', payment_refund: 'Refunded payment', payment_credit: 'Credited payment', payment_failed: 'Marked payment failed',
+  payment_expired: 'Marked payment expired', server_close_room: 'Closed room', server_kick: 'Kicked from server', server_broadcast: 'Broadcast notice',
+  server_maintenance: 'Maintenance mode',
+};
+
+function detailText(d: Record<string, unknown>): string {
+  return Object.entries(d)
+    .filter(([k, v]) => v !== undefined && v !== null && k !== 'result')
+    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+    .join(' · ');
+}
+
+export function AuditTable({ rows, showTarget = true }: { rows: AuditRow[]; showTarget?: boolean }) {
+  return (
+    <div className="hub-table-wrap">
+      <table className="hub-table">
+        <thead><tr><th>When</th><th>Admin</th><th>Action</th>{showTarget && <th>Target</th>}<th>Details</th></tr></thead>
+        <tbody>
+          {rows.map((a) => (
+            <tr key={a.id}>
+              <td className="small">{fmtWhen(a.created_at)}</td>
+              <td className="small">{a.admin_email ?? '—'}</td>
+              <td>{ACTION_LABELS[a.action] ?? a.action}</td>
+              {showTarget && (
+                <td className="small">
+                  {a.target_type === 'player' && a.target_id && UUID_RE.test(a.target_id)
+                    ? <Link href={`/admin/players/${a.target_id}`}>player {shortId(a.target_id)}</Link>
+                    : `${a.target_type} ${a.target_id ? shortId(a.target_id) : ''}`}
+                </td>
+              )}
+              <td className="small adm-details">{detailText(a.details)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function AuditTab() {
+  const [target, setTarget] = useState('');
+  const [page, setPage] = useState(0);
+  const [res] = useAdminData<Paged & { entries: AuditRow[] }>(adminUrl('/api/admin/audit', { target, page }));
+  return (
+    <div className="hub-grid">
+      <div className="adm-toolbar hub-row">
+        <select className="input" aria-label="Target" value={target} onChange={(e) => { setTarget(e.target.value); setPage(0); }}>
+          <option value="">Everything</option>
+          <option value="player">Players</option>
+          <option value="payment">Payments</option>
+          <option value="room">Rooms</option>
+          <option value="server">Server</option>
+        </select>
+        <span className="muted small">Every admin action is recorded here. Entries cannot be edited or deleted from the panel.</span>
+      </div>
+      {res.status === 'loading' && <Loading />}
+      {res.status === 'error' && <ErrorNote error={res.error} />}
+      {res.status === 'ready' && (res.data.entries.length === 0 ? <Empty title="No admin actions yet" /> : (
+        <>
+          <AuditTable rows={res.data.entries} />
+          <Pager page={res.data.page} total={res.data.total} onPage={setPage} />
+        </>
+      ))}
+    </div>
+  );
+}

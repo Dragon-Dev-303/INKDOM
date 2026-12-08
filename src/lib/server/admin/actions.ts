@@ -1,0 +1,86 @@
+import { findItem } from '@/game/config/shop';
+import {
+  MAX_POINT_ADJUST, NOTE_MAX, NOTE_MIN, NOTICE_MAX, PLAYER_ACTIONS, SERVER_ACTIONS, type PaymentActionId, type PlayerActionId, type ServerActionId,
+} from '@/lib/admin/rules';
+import { normalizeUsername, usernameProblem } from '@/lib/usernames';
+import { oneOf, str, ValidationError } from '../validate';
+
+/** Validated admin requests (INKDOM_Admin_Plan.md §6). Each parser throws ValidationError → 400. */
+
+export type PlayerAction =
+  | { action: 'adjust_points'; delta: number; note: string }
+  | { action: 'grant_item'; itemId: string }
+  | { action: 'revoke_item'; itemId: string; refund: boolean }
+  | { action: 'ban'; reason: string }
+  | { action: 'unban' }
+  | { action: 'rename'; username: string; displayName: string }
+  | { action: 'kick' };
+
+const note = (v: unknown, name = 'note') => str(v, name, NOTE_MAX, { required: true, min: NOTE_MIN });
+
+function item(v: unknown): string {
+  const it = findItem(v);
+  if (!it) throw new ValidationError('Unknown item');
+  return it.id;
+}
+
+export function parsePlayerAction(b: Record<string, unknown>): PlayerAction {
+  const action = oneOf(b.action, 'action', PLAYER_ACTIONS) as PlayerActionId;
+  switch (action) {
+    case 'adjust_points': {
+      const d = b.delta;
+      if (typeof d !== 'number' || !Number.isInteger(d) || d === 0 || Math.abs(d) > MAX_POINT_ADJUST) {
+        throw new ValidationError(`delta must be a non-zero whole number between -${MAX_POINT_ADJUST} and ${MAX_POINT_ADJUST}`);
+      }
+      return { action, delta: d, note: note(b.note) };
+    }
+    case 'grant_item':
+      return { action, itemId: item(b.itemId) };
+    case 'revoke_item':
+      return { action, itemId: item(b.itemId), refund: b.refund === true };
+    case 'ban':
+      return { action, reason: note(b.reason, 'reason') };
+    case 'rename': {
+      const username = normalizeUsername(str(b.username, 'username', 40, { required: true }));
+      const problem = usernameProblem(username);
+      if (problem) throw new ValidationError(`username: ${problem}`);
+      const displayName = str(b.displayName, 'displayName', 32) || username;
+      return { action, username, displayName };
+    }
+    case 'unban':
+    case 'kick':
+      return { action };
+  }
+}
+
+export interface PaymentActionRequest { action: PaymentActionId; note: string }
+
+export function parsePaymentAction(b: Record<string, unknown>): PaymentActionRequest {
+  const action = oneOf(b.action, 'action', ['refund', 'credit', 'mark_failed', 'mark_expired'] as const) as PaymentActionId;
+  const needsNote = action === 'refund' || action === 'credit';
+  return { action, note: needsNote ? note(b.note) : str(b.note, 'note', NOTE_MAX) };
+}
+
+export type ServerAction =
+  | { action: 'close_room'; code: string }
+  | { action: 'kick'; userId: string }
+  | { action: 'broadcast'; message: string; level: 'info' | 'warn' }
+  | { action: 'maintenance'; enabled: boolean; message: string };
+
+export function parseServerAction(b: Record<string, unknown>): ServerAction {
+  const action = oneOf(b.action, 'action', SERVER_ACTIONS) as ServerActionId;
+  switch (action) {
+    case 'close_room': {
+      const code = str(b.code, 'code', 6, { required: true, min: 6 }).toUpperCase();
+      if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) throw new ValidationError('Invalid room code');
+      return { action, code };
+    }
+    case 'kick':
+      return { action, userId: str(b.userId, 'userId', 80, { required: true }) };
+    case 'broadcast':
+      return { action, message: str(b.message, 'message', NOTICE_MAX, { required: true, min: 1 }), level: b.level === 'warn' ? 'warn' : 'info' };
+    case 'maintenance':
+      if (typeof b.enabled !== 'boolean') throw new ValidationError('enabled must be true or false');
+      return { action, enabled: b.enabled, message: str(b.message, 'message', NOTICE_MAX) };
+  }
+}

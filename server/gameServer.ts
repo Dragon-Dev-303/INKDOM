@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { BUILD_VERSION } from '../src/game/config/tuning';
 import { MAX_MESSAGE_BYTES, parseClientMsg, PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/game/net/protocol';
+import { handleAdminRequest, type AdminContext, type Maintenance } from './admin';
 import type { Authenticator, Identity } from './auth';
 import type { MatchStore } from './persistence';
 import { RoomManager } from './RoomManager';
@@ -15,9 +16,11 @@ export interface GameServerOptions extends RoomOptions {
   origins?: string[];
   maxConnections?: number;
   log?: (msg: string) => void;
+  /** Bearer token for the /admin HTTP API (ADMIN_API_TOKEN). Unset = admin API disabled. */
+  adminToken?: string;
 }
 
-export interface GameServer { http: Server; wss: WebSocketServer; rooms: RoomManager; port: number; close(): Promise<void> }
+export interface GameServer { http: Server; wss: WebSocketServer; rooms: RoomManager; port: number; maintenance: Maintenance; close(): Promise<void> }
 
 const RATE_WINDOW_MS = 1000;
 const RATE_LIMIT = 120;
@@ -29,15 +32,44 @@ const RATE_LIMIT = 120;
 export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
   const log = opts.log ?? ((m: string) => console.log(`[game] ${m}`));
   const rooms = new RoomManager(opts.store, opts);
-  const sockets = new Map<string, { ws: WebSocket; conn: Conn }>();
+  const sockets = new Map<string, { ws: WebSocket; conn: Conn; connectedAt: number }>();
+  const maintenance: Maintenance = { enabled: false, message: '', since: null };
+
+  const admin: AdminContext = {
+    rooms,
+    startedAt: Date.now(),
+    maintenance,
+    log,
+    connections: () => [...sockets.values()].map(({ conn, connectedAt }) => ({
+      userId: conn.identity.userId, name: conn.identity.name, guest: conn.identity.guest, connectedAt,
+    })),
+    kick(userId, reason) {
+      const live = sockets.get(userId);
+      const seated = rooms.roomCodeOf(userId) !== null;
+      rooms.leave(userId);
+      if (live) {
+        live.conn.send({ t: 'error', code: 'kicked', message: reason });
+        sockets.delete(userId);
+        live.ws.close(4006, 'kicked');
+      }
+      return Boolean(live) || seated;
+    },
+    broadcast(message, level) {
+      for (const { conn } of sockets.values()) conn.send({ t: 'notice', message, level });
+      return sockets.size;
+    },
+  };
 
   const http = createServer((req, res) => {
-    if (req.url === '/healthz' || req.url === '/') {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ ok: true, version: BUILD_VERSION, protocol: PROTOCOL_VERSION, ...rooms.stats(), connections: sockets.size }));
-      return;
-    }
-    res.writeHead(404).end();
+    void handleAdminRequest(req, res, admin, opts.adminToken).then((handled) => {
+      if (handled) return;
+      if (req.url === '/healthz' || req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, version: BUILD_VERSION, protocol: PROTOCOL_VERSION, ...rooms.stats(), connections: sockets.size, maintenance: maintenance.enabled }));
+        return;
+      }
+      res.writeHead(404).end();
+    }).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
   });
 
   const originOk = (req: IncomingMessage) => {
@@ -78,6 +110,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         if (msg.t !== 'hello') { fail('unauthorized', 'Send hello first'); return; }
         if (msg.v !== PROTOCOL_VERSION) { fail('bad_version', `Server speaks protocol ${PROTOCOL_VERSION}. Please reload the page.`); ws.close(4002); return; }
         const id = await opts.auth.verify(msg.token);
+        if (id === 'banned') { fail('banned', 'This account is suspended. Contact support if you think this is a mistake.'); ws.close(4005); return; }
         if (!id) { fail('unauthorized', 'Please sign in to play online.'); ws.close(4003); return; }
         identity = id;
         clearTimeout(helloTimer);
@@ -85,8 +118,9 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         const old = sockets.get(id.userId);
         if (old) { old.conn.send({ t: 'error', code: 'replaced', message: 'Connected from another tab.' }); old.ws.close(4004); }
         conn = { identity: id, send };
-        sockets.set(id.userId, { ws, conn });
+        sockets.set(id.userId, { ws, conn, connectedAt: Date.now() });
         send({ t: 'welcome', userId: id.userId, name: id.name, guest: id.guest });
+        if (maintenance.enabled) send({ t: 'notice', message: maintenanceText(), level: 'warn' });
         rooms.resume(conn);
         return;
       }
@@ -104,8 +138,17 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
     ws.on('error', () => ws.terminate());
   });
 
+  function maintenanceText() {
+    return maintenance.message || 'The server is in maintenance: new matches are paused. Matches in progress continue.';
+  }
+
   function handle(conn: Conn, msg: ClientMsg) {
     const uid = conn.identity.userId;
+    // Maintenance: no new rooms, joins or queueing. Seated players (and reconnects) are unaffected.
+    if (maintenance.enabled && (msg.t === 'room.create' || msg.t === 'queue.join' || (msg.t === 'room.join' && rooms.roomOf(uid)?.code !== msg.code))) {
+      conn.send({ t: 'error', code: 'maintenance', message: maintenanceText() });
+      return;
+    }
     switch (msg.t) {
       case 'ping': conn.send({ t: 'pong', c: msg.c, s: Date.now() }); return;
       case 'room.create': {
@@ -137,7 +180,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
       const port = typeof addr === 'object' && addr ? addr.port : opts.port;
       log(`listening on :${port} (protocol v${PROTOCOL_VERSION}, build ${BUILD_VERSION})`);
       resolve({
-        http, wss, rooms, port,
+        http, wss, rooms, port, maintenance,
         close: () => new Promise<void>((done) => {
           clearInterval(sweeper);
           rooms.shutdown();

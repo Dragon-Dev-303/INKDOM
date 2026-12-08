@@ -1,4 +1,5 @@
 import { sanitizeLoadout } from '@/game/config/shop';
+import { isAdminUser } from '@/lib/server/admin/access';
 import { authConfigured, getSessionUser } from '@/lib/server/auth';
 import { errorResponse, json } from '@/lib/server/http';
 import { nowPaymentsConfigured } from '@/lib/server/payments/nowpayments';
@@ -18,11 +19,12 @@ export async function GET() {
   };
   const user = await getSessionUser();
   if (!user) return json({ ...base, signedIn: false });
-  if (!db) return json({ ...base, signedIn: true, email: user.email, balance: 0, owned: [], loadout: {}, payments: [], ledger: [] });
+  const isAdmin = isAdminUser(user);
+  if (!db) return json({ ...base, signedIn: true, isAdmin, email: user.email, balance: 0, owned: [], loadout: {}, payments: [], ledger: [] });
 
   try {
     const [profile, owned, payments, ledger] = await Promise.all([
-      db.from('profiles').select('balance,loadout,username,display_name').eq('user_id', user.id).maybeSingle(),
+      db.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
       db.from('owned_items').select('item_id').eq('user_id', user.id),
       db.from('payments')
         .select('id,provider,pack_id,points,amount_cents,currency,status,provider_status,created_at,paid_at')
@@ -37,6 +39,8 @@ export async function GET() {
     return json({
       ...base,
       signedIn: true,
+      isAdmin,
+      banned: Boolean(profile.data?.banned_at),
       email: user.email,
       username: (profile.data?.username as string | null | undefined) ?? null,
       displayName: (profile.data?.display_name as string | null | undefined) ?? null,

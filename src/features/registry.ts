@@ -23,6 +23,8 @@ export interface FeatureDef {
   parent?: string;
   /** Full-screen routes that render without the hub shell (battle screens). */
   fullScreen?: boolean;
+  /** Only shown to accounts in ADMIN_EMAILS (the routes themselves are protected server-side). */
+  adminOnly?: boolean;
 }
 
 export const FEATURE_GROUPS: Record<FeatureGroup, { label: string; order: number }> = {
@@ -63,20 +65,22 @@ export const FEATURES: readonly FeatureDef[] = [
   { id: 'settings', title: 'Settings', route: '/settings', group: 'system', status: 'live', icon: '⚙️', description: 'Game, controls, audio, accessibility, account, privacy.', gdd: '§13 Accessibility' },
   { id: 'help', title: 'Help', route: '/help', group: 'system', status: 'preview', icon: '❔', description: 'FAQ, report a player and contact.', gdd: '§16 Reporting' },
   { id: 'account', title: 'Account', route: '/account', group: 'system', status: 'live', icon: '🔑', description: 'Sign in, create an account or reset your password.', gdd: 'Plan §5' },
+  { id: 'admin', title: 'Admin', route: '/admin', group: 'system', status: 'live', icon: '🛠️', description: 'Run the game: players, wallets, payments, matches, feedback and the live server.', gdd: 'Admin plan', adminOnly: true },
+  { id: 'admin-player', title: 'Player', route: '/admin/players/[id]', group: 'system', status: 'live', icon: '🧑‍💼', description: 'One player: wallet, items, payments, matches and moderation.', gdd: 'Admin plan §6.2', parent: 'admin', adminOnly: true },
 ];
 
 export function getFeature(id: string): FeatureDef | undefined {
   return FEATURES.find((f) => f.id === id);
 }
 
-/** Top-level features per group in display order (sub-screens excluded unless asked). */
-export function featuresByGroup(opts: { includeChildren?: boolean } = {}): { group: FeatureGroup; label: string; features: FeatureDef[] }[] {
+/** Top-level features per group in display order (sub-screens and admin-only screens excluded unless asked). */
+export function featuresByGroup(opts: { includeChildren?: boolean; includeAdmin?: boolean } = {}): { group: FeatureGroup; label: string; features: FeatureDef[] }[] {
   return (Object.keys(FEATURE_GROUPS) as FeatureGroup[])
     .sort((a, b) => FEATURE_GROUPS[a].order - FEATURE_GROUPS[b].order)
     .map((group) => ({
       group,
       label: FEATURE_GROUPS[group].label,
-      features: FEATURES.filter((f) => f.group === group && (opts.includeChildren || !f.parent)),
+      features: FEATURES.filter((f) => f.group === group && (opts.includeChildren || !f.parent) && (opts.includeAdmin || !f.adminOnly)),
     }))
     .filter((g) => g.features.length > 0);
 }

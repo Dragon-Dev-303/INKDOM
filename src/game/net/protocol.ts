@@ -50,7 +50,7 @@ export type ClientMsg =
 // ---------------- server → client ----------------
 export type ServerErrorCode =
   | 'bad_version' | 'unauthorized' | 'bad_message' | 'room_not_found' | 'room_full' | 'not_in_room'
-  | 'already_in_room' | 'rate_limited' | 'server_full' | 'replaced';
+  | 'already_in_room' | 'rate_limited' | 'server_full' | 'replaced' | 'maintenance' | 'banned' | 'kicked';
 
 export type ServerMsg =
   | { t: 'welcome'; userId: string; name: string; guest: boolean }
@@ -61,7 +61,9 @@ export type ServerMsg =
   | { t: 'start'; seed: number; config: MatchConfig; you: 0 | 1; names: [string, string]; timeLeftTicks: number }
   | { t: 'snap'; tick: number; s: EncodedState; ev: GameEvent[] }
   | { t: 'end'; results: MatchResults }
-  | { t: 'pong'; c: number; s: number };
+  | { t: 'pong'; c: number; s: number }
+  /** Operator message from the admin panel (shown as a banner). */
+  | { t: 'notice'; message: string; level: 'info' | 'warn' };
 
 /** Compact snapshot (see codec.ts). */
 export interface EncodedState {

@@ -2,7 +2,7 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { supabasePublishableKey, supabaseUrl } from './supabaseAdmin';
 
-export interface SessionUser { id: string; email: string | null }
+export interface SessionUser { id: string; email: string | null; emailConfirmed?: boolean }
 
 /** Supabase client bound to the request cookies (acts as the signed-in user). */
 export async function getServerSupabase() {
@@ -30,7 +30,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!supabase) return null;
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) return null;
-  return { id: data.user.id, email: data.user.email ?? null };
+  return { id: data.user.id, email: data.user.email ?? null, emailConfirmed: Boolean(data.user.email_confirmed_at) };
 }
 
 export const authConfigured = () => Boolean(supabaseUrl() && supabasePublishableKey());

@@ -30,6 +30,7 @@ export class Room {
   hostId: string;
   runner: MatchRunner | null = null;
   lastActive = Date.now();
+  readonly createdAt = Date.now();
   private disconnects = 0;
 
   constructor(readonly code: string, host: Identity, readonly quick: boolean, private store: MatchStore, private opts: RoomOptions = {}) {

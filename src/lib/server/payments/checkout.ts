@@ -1,5 +1,6 @@
 import { CURRENCY, findPack, packPoints } from '@/game/config/shop';
 import type { SessionUser } from '../auth';
+import { rejectIfBanned } from '../bans';
 import { errorResponse, json, requireJson, requireUser, siteUrl } from '../http';
 import { getSupabaseAdmin } from '../supabaseAdmin';
 import { rateLimited, readJson } from '../validate';
@@ -27,6 +28,8 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
   if (rateLimited(`checkout:${user.id}`, 10, 10 * 60_000)) return json({ error: 'Too many checkout attempts, try again in a few minutes' }, 429);
 
   try {
+    const banned = await rejectIfBanned(db, user.id);
+    if (banned) return banned;
     const body = await readJson(req, 2_000);
     const pack = findPack(body.packId);
     if (!pack) return json({ error: 'Unknown pack' }, 400);

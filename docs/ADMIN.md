@@ -1,0 +1,71 @@
+# Admin panel: setup and operations
+
+The admin panel lives at **`/admin`**. Use it to run the live game: players, wallets, payments, matches, feedback and the online game server. Every action asks for confirmation and is written to an audit log.
+
+## 1. Turn it on (one-time)
+
+1. **Database:** apply `supabase/migrations/20261208000000_admin.sql` after the three earlier migrations (SQL editor, or `supabase db push`).
+2. **Web app env (Vercel):**
+   - `ADMIN_EMAILS=you@example.com,cofounder@example.com`: who may open the panel.
+   - `SUPABASE_SECRET_KEY`: already needed for the wallet.
+   - `ADMIN_API_TOKEN`: see §2.
+   - `GAME_SERVER_ADMIN_URL`: optional. Defaults to `NEXT_PUBLIC_GAME_SERVER_URL` with `wss://host/ws` rewritten to `https://host`.
+3. **Sign in** with a listed email. The email **must be confirmed**: unconfirmed accounts are never admins, even when listed.
+4. Open `/admin`. An **Admin** entry appears in the sidebar under *System*, but only for admins.
+
+Non-admins and signed-out visitors get the normal 404 page at `/admin`, and `/api/admin/*` answers 401 or 404.
+
+## 2. Connect the game server
+
+The Live server tab and the kick/ban actions call the game server's `/admin` HTTP API, server to server.
+
+1. Generate a token: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. Set `ADMIN_API_TOKEN` to that **same value** on the game server (Render, already listed in `render.yaml`) and on the web app.
+3. Redeploy both. Overview → Configuration should show **✓ Game server admin**.
+
+Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 and the API is switched off.
+
+## 3. What each tab does
+
+| Tab | Shows | Actions |
+|---|---|---|
+| Overview | Players, revenue, pending payments, matches, feedback, wallet consistency, configuration flags, live server numbers, playtest summary | Links to the other tabs |
+| Players | Search by username, exact email or user id; "suspended only" filter | Open a player |
+| Player page | Account, balance, items, payments, points ledger, online matches, admin history | Adjust points · grant or revoke an item (optionally refunding the points paid) · rename · kick · suspend or lift a suspension · payment actions |
+| Payments | All payments, filtered by status, provider and player | **Paid:** refund. **Pending/failed/expired:** credit manually. **Pending:** mark failed or expired |
+| Matches | Online 1v1 results, local playtest logs | — |
+| Feedback | Playtest forms with ratings and answers, filterable by build | — |
+| Live server | Rooms, connected players, queue, uptime (auto-refresh every 5 s) | Close a room · kick a player · broadcast a notice · maintenance mode on/off |
+| Audit log | Every admin action: who, when, target, details | — (append-only) |
+
+## 4. How the actions behave
+
+- **Adjust points:** atomic SQL function. Writes a ledger row (reason `adjust`, with your note and email). The balance may go negative.
+- **Grant item:** free (`price_paid = 0`). **Revoke item:** removes and unequips it. "Refund" gives back what the player paid for it.
+- **Suspend:** sets `profiles.banned_at` and bans the account in Supabase Auth, which blocks sign-in and token refresh. It also kicks the player from the game server. Suspended players cannot buy, equip, check out or join online play. Points and items are kept. **Lift suspension** reverses all of it. You cannot suspend yourself.
+- **Kick:** disconnects the player now and frees their seat (the AI takes over a running match). They can reconnect. Use Suspend to keep someone out.
+- **Refund (Stripe, Stripe configured, payment has a payment intent):** Stripe refunds the money first. Only if that succeeds are the points removed. The later `charge.refunded` webhook is then a no-op.
+- **Refund (crypto, or Stripe without a payment intent):** "Record refund" removes the points only. Return the money yourself in the provider dashboard.
+- **Credit manually:** for a lost webhook. Check the provider dashboard first. Uses the same idempotent `credit_payment` function as the webhooks, so the payment can never be credited twice.
+- **Close room:** players go back to the menu and see "An administrator closed this room". A running match ends without a saved result.
+- **Broadcast:** a banner for everyone connected right now. It is not stored.
+- **Maintenance mode:** blocks new rooms, joins and quick match, and shows your message. Matches already running finish normally. Players who connect while it is on see the message. It is held in memory, so a game-server restart turns it off. Turn it on before a deploy and wait for "playing" to reach 0.
+
+## 5. Security model
+
+- **The allow-list is in env, not the database.** No SQL bug, RLS mistake or API bug can turn a player into an admin.
+- **Every check runs on the server.** `requireAdmin()` runs in every `/api/admin` route, and the pages check again before rendering. The browser only holds the normal Supabase session cookie.
+- **All writes use the service role** through SQL functions that `anon` and `authenticated` cannot execute. `admin_audit` has RLS on and no policies.
+- **The game-server token** is compared in constant time and is never sent to the browser.
+- **Inputs are validated** (`src/lib/server/admin/actions.ts`): ±100 000 points per adjustment, catalog items only, username rules, notes of 3–200 characters, notices of up to 280 characters.
+
+## 6. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `/admin` shows 404 while signed in | Your email is missing from `ADMIN_EMAILS` (check spelling, then redeploy), or the email is not confirmed |
+| Overview: "Numbers unavailable … Apply …admin.sql" | Run the admin migration |
+| Live server: "not configured" | `ADMIN_API_TOKEN` is missing on the web app, or there is no game server URL |
+| Live server: "unauthorized" | The tokens on the two services differ |
+| Live server: "unreachable" | Wrong `GAME_SERVER_ADMIN_URL`, or the game server is asleep (Render free plans) |
+| Suspend shows "Sign-in block failed" | The Supabase Auth admin call failed. The in-game ban still applies; retry the action |

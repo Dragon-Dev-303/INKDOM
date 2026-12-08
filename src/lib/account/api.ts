@@ -33,6 +33,10 @@ export interface AccountState {
   walletEnabled: boolean;
   providers: { stripe: boolean; crypto: boolean };
   signedIn: boolean;
+  /** Listed in ADMIN_EMAILS (shows the Admin entry in the navigation). */
+  isAdmin?: boolean;
+  /** Suspended by an admin: cannot buy, equip or play online. */
+  banned?: boolean;
   email?: string | null;
   username?: string | null;
   displayName?: string | null;

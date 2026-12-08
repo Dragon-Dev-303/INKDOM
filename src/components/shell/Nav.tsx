@@ -3,14 +3,16 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { featureHref, featuresByGroup, navFeatureForPath, STATUS_LABELS } from '@/features/registry';
+import { useAccount } from '@/lib/account/AccountContext';
 
 const GROUPS = featuresByGroup();
+const ADMIN_GROUPS = featuresByGroup({ includeAdmin: true });
 
-/** Grouped navigation generated from the feature registry. */
-export function NavList({ activeId, onNavigate }: { activeId: string | null; onNavigate?: () => void }) {
+/** Grouped navigation generated from the feature registry (admin entries only for admins). */
+export function NavList({ activeId, onNavigate, isAdmin = false }: { activeId: string | null; onNavigate?: () => void; isAdmin?: boolean }) {
   return (
     <div className="hub-nav">
-      {GROUPS.map((g) => (
+      {(isAdmin ? ADMIN_GROUPS : GROUPS).map((g) => (
         <div key={g.group} className="hub-nav-group">
           <h2 className="hub-nav-heading" id={`nav-${g.group}`}>{g.label}</h2>
           <ul aria-labelledby={`nav-${g.group}`}>
@@ -43,5 +45,6 @@ export function NavList({ activeId, onNavigate }: { activeId: string | null; onN
 /** NavList with the current route highlighted (reads the pathname, so it sits under Suspense). */
 export function ActiveNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  return <NavList activeId={navFeatureForPath(pathname ?? '/')?.id ?? null} onNavigate={onNavigate} />;
+  const { account } = useAccount();
+  return <NavList activeId={navFeatureForPath(pathname ?? '/')?.id ?? null} onNavigate={onNavigate} isAdmin={Boolean(account.isAdmin)} />;
 }

@@ -3,7 +3,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 /** Who is connecting: verified from the Supabase access token sent in `hello`. */
 export interface Identity { userId: string; name: string; guest: boolean }
 
-export interface Authenticator { verify(token: string | null): Promise<Identity | null> }
+/** `'banned'` = a real account that an admin suspended (INKDOM_Admin_Plan.md §5.4). */
+export type VerifyResult = Identity | null | 'banned';
+
+export interface Authenticator { verify(token: string | null): Promise<VerifyResult> }
 
 let admin: SupabaseClient | null | undefined;
 function getAdmin(): SupabaseClient | null {
@@ -32,7 +35,8 @@ export function supabaseAuthenticator(opts: { allowGuests: boolean }): Authentic
       if (token && db) {
         const { data, error } = await db.auth.getUser(token);
         if (!error && data.user) {
-          const { data: p } = await db.from('profiles').select('username,display_name').eq('user_id', data.user.id).maybeSingle();
+          const { data: p } = await db.from('profiles').select('username,display_name,banned_at').eq('user_id', data.user.id).maybeSingle();
+          if (p?.banned_at) return 'banned';
           const name = (p?.display_name as string | null) || (p?.username as string | null) || data.user.email?.split('@')[0] || 'Player';
           return { userId: data.user.id, name: name.slice(0, 20), guest: false };
         }
@@ -42,12 +46,13 @@ export function supabaseAuthenticator(opts: { allowGuests: boolean }): Authentic
   };
 }
 
-/** Test authenticator: the token is the identity ("id:name"). */
-export function tokenIsIdentity(): Authenticator {
+/** Test authenticator: the token is the identity ("id:name"). User ids in `banned` are refused. */
+export function tokenIsIdentity(banned: ReadonlySet<string> = new Set()): Authenticator {
   return {
     async verify(token) {
       if (!token) return null;
       const [userId, name] = token.split(':');
+      if (userId && banned.has(userId)) return 'banned';
       return userId ? { userId, name: name || userId, guest: false } : null;
     },
   };

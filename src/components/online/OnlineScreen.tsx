@@ -31,6 +31,7 @@ export default function OnlineScreen() {
   const [results, setResults] = useState<MatchResults | null>(null);
   const [waiting, setWaiting] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; level: 'info' | 'warn' } | null>(null);
   const [code, setCode] = useState('');
   const [rtt, setRtt] = useState(0);
   const pendingJoin = useRef<string | null>(null);
@@ -62,7 +63,11 @@ export default function OnlineScreen() {
           setRoom(m.room);
           setView((v) => (m.room.phase === 'PLAYING' ? (v === 'match' ? v : v) : m.room.phase === 'ENDED' ? 'results' : 'room'));
           break;
-        case 'room.closed': setRoom(null); setStart(null); setView('menu'); break;
+        case 'room.closed':
+          setRoom(null); setStart(null); setView('menu');
+          if (m.reason === 'closed_by_admin') setError('An administrator closed this room.');
+          break;
+        case 'notice': setNotice({ message: m.message, level: m.level }); break;
         case 'start': setStart(m); setResults(null); setView('match'); break;
         case 'end': setResults(m.results); window.setTimeout(() => setView('results'), 2500); break;
         default: break;
@@ -107,6 +112,12 @@ export default function OnlineScreen() {
         {conn === 'open' ? `Connected as ${me?.name ?? '…'}${me?.guest ? ' (guest)' : ''} · ${rtt} ms` : conn === 'reconnecting' ? 'Reconnecting…' : conn === 'closed' ? 'Disconnected from the game server' : 'Connecting to the game server…'}
         {conn === 'closed' && <button className="btn small" onClick={() => client?.connect()}>Retry</button>}
       </div>
+      {notice && (
+        <div className={`notice ${notice.level === 'warn' ? '' : 'info'}`} role="status" style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+          <span>📣 {notice.message}</span>
+          <button className="btn small" onClick={() => setNotice(null)} aria-label="Dismiss notice">✕</button>
+        </div>
+      )}
       {error && <div className="notice error" role="alert">{error}</div>}
 
       {view === 'menu' && (
