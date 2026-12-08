@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { fmtNum } from '../hub/format';
 import { Empty, ErrorNote, Loading } from '../hub/ui';
+import { PAYMENT_PROVIDERS, PROVIDER_LABEL } from '@/lib/admin/rules';
 import { adminUrl, type Paged, type PaymentRow } from './api';
 import { PaymentActions } from './PaymentActions';
 import { fmtUsd, fmtWhen, Pager, PaymentStatusChip, ResultNote, shortId, useAdminData } from './shared';
@@ -27,8 +28,7 @@ export default function PaymentsTab() {
         </select>
         <select className="input" aria-label="Provider" value={provider} onChange={(e) => { setProvider(e.target.value); setPage(0); }}>
           <option value="">All providers</option>
-          <option value="stripe">Stripe</option>
-          <option value="nowpayments">NOWPayments</option>
+          {PAYMENT_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABEL[p]}</option>)}
         </select>
         <input className="input" type="search" placeholder="Payment id, user id, email or username" aria-label="Search payments" value={input} onChange={(e) => setInput(e.target.value)} />
         <button className="btn primary" type="submit">Search</button>

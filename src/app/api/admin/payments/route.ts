@@ -1,10 +1,10 @@
+import { PAYMENT_PROVIDERS } from '@/lib/admin/rules';
 import { requireAdmin } from '@/lib/server/admin/access';
 import { isUuid, pageOf, resolvePlayerQuery, usernamesFor } from '@/lib/server/admin/query';
 import { errorResponse, json } from '@/lib/server/http';
 import { getStripe } from '@/lib/server/payments/stripe';
 
 const STATUSES = ['pending', 'paid', 'failed', 'expired', 'refunded'];
-const PROVIDERS = ['stripe', 'nowpayments'];
 
 /** GET /api/admin/payments?status=&provider=&q=&page= — q: payment id, user id, email or username. */
 export async function GET(req: Request) {
@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     const status = url.searchParams.get('status');
     const provider = url.searchParams.get('provider');
     if (status && STATUSES.includes(status)) query = query.eq('status', status);
-    if (provider && PROVIDERS.includes(provider)) query = query.eq('provider', provider);
+    if (provider && (PAYMENT_PROVIDERS as readonly string[]).includes(provider)) query = query.eq('provider', provider);
 
     const q = (url.searchParams.get('q') ?? '').trim();
     if (q && isUuid(q)) {

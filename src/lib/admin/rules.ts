@@ -10,7 +10,12 @@ export const NOTICE_MAX = 280;
 export const PAGE_SIZE = 25;
 
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'expired' | 'refunded';
-export type PaymentProvider = 'stripe' | 'nowpayments';
+export type PaymentProvider = 'stripe' | 'nowpayments' | 'xsolla' | 'paypal' | 'bank';
+export const PAYMENT_PROVIDERS: readonly PaymentProvider[] = ['stripe', 'nowpayments', 'xsolla', 'paypal', 'bank'];
+/** Where the admin returns money by hand for each provider. */
+export const PROVIDER_LABEL: Record<PaymentProvider, string> = {
+  stripe: 'Stripe', nowpayments: 'NOWPayments', xsolla: 'Xsolla', paypal: 'PayPal', bank: 'Bank transfer / Wise',
+};
 export type PaymentActionId = 'refund' | 'credit' | 'mark_failed' | 'mark_expired';
 
 export interface PaymentActionDef {
@@ -40,7 +45,7 @@ export function paymentActions(p: { status: PaymentStatus; provider: PaymentProv
       label: viaApi ? 'Refund via Stripe' : 'Record refund',
       effect: viaApi
         ? 'Stripe refunds the full amount to the buyer, then the points are removed from the wallet (balance may go negative).'
-        : `The points are removed from the wallet (balance may go negative). Return the money yourself in the ${p.provider === 'stripe' ? 'Stripe' : 'NOWPayments'} dashboard.`,
+        : `The points are removed from the wallet (balance may go negative). Return the money yourself in the ${PROVIDER_LABEL[p.provider] ?? p.provider} dashboard.`,
       danger: true,
       needsNote: true,
     });

@@ -1,5 +1,7 @@
 'use client';
 
+import type { PaymentProvider } from '@/lib/admin/rules';
+
 /** Browser wrapper for /api/admin/* (same-origin cookies carry the session). */
 
 export type AdminResult<T> = { ok: true; data: T } | { ok: false; error: string; status: number };
@@ -71,7 +73,7 @@ export interface PlayerRow {
 }
 
 export interface PaymentRow {
-  id: string; user_id: string; username?: string | null; provider: 'stripe' | 'nowpayments'; provider_ref: string | null;
+  id: string; user_id: string; username?: string | null; provider: PaymentProvider; provider_ref: string | null;
   provider_payment_intent: string | null; pack_id: string; points: number; amount_cents: number; currency: string;
   status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider_status: string | null; created_at: string; paid_at: string | null;
 }
