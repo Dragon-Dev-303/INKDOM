@@ -5,7 +5,10 @@ import {
   COSMETIC_SLOTS, COSMETICS, POINT_PACKS, RARITY_COLORS, SLOT_LABELS, findItem, formatUsd, packBonusPct, packPoints,
   type CosmeticItem, type Loadout,
 } from '@/game/config/shop';
-import { buyItem, equipItem, signOut, startCheckout, type AccountState } from '@/lib/account/api';
+import {
+  PAY_METHODS, PROVIDER_LABELS, buyItem, equipItem, signOut, startCheckout,
+  type AccountState, type BankDetailLine, type BankInstructions, type PayMethod,
+} from '@/lib/account/api';
 import CosmeticPreview from './CosmeticPreview';
 import { MenuCard } from './screens';
 
@@ -28,6 +31,8 @@ export function ShopScreen(props: {
   const [tab, setTab] = useState<Tab>('points');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<CheckoutNotice | null>(null);
+  const [packId, setPackId] = useState<string>(POINT_PACKS[1]?.id ?? POINT_PACKS[0].id);
+  const [bank, setBank] = useState<BankInstructions | null>(null);
   const shown = message ?? props.notice;
 
   if (!account.signedIn) {
@@ -44,13 +49,22 @@ export function ShopScreen(props: {
   const owned = new Set(account.owned ?? []);
   const loadout: Loadout = account.loadout ?? {};
 
-  const pay = async (provider: 'stripe' | 'crypto', packId: string) => {
-    setBusy(`${provider}:${packId}`);
-    setMessage({ kind: 'info', text: provider === 'stripe' ? 'Opening secure checkout…' : 'Creating crypto invoice…' });
-    const r = await startCheckout(provider, packId);
+  const selected = POINT_PACKS.find((p) => p.id === packId);
+  const methods = PAY_METHODS.filter((m) => account.providers[m.id]);
+
+  const pay = async (method: PayMethod) => {
+    if (!selected) return;
+    setBusy(`pay:${method}`);
+    setMessage({ kind: 'info', text: method === 'bank' ? 'Creating your transfer reference…' : 'Opening secure checkout…' });
+    const r = await startCheckout(method, selected.id);
     if (!r.ok) {
       setMessage({ kind: 'error', text: r.error });
       setBusy(null);
+    } else if (r.bank) {
+      setBank(r.bank);
+      setMessage(null);
+      setBusy(null);
+      void props.onRefresh();
     }
   };
 
@@ -101,30 +115,38 @@ export function ShopScreen(props: {
 
       {tab === 'points' && (
         <>
-          <div className="pack-grid">
+          <div className="pack-grid" role="radiogroup" aria-label="Point packs">
             {POINT_PACKS.map((p) => (
-              <div className="pack" key={p.id}>
+              <button
+                type="button" role="radio" aria-checked={packId === p.id} key={p.id}
+                className={`pack${packId === p.id ? ' selected' : ''}`} onClick={() => { setPackId(p.id); setBank(null); }}
+              >
                 {p.bonusPoints > 0 && <span className="bonus">+{packBonusPct(p)}% bonus</span>}
-                <div className="pack-points">◆ {fmt(packPoints(p))}</div>
-                <div className="pack-price">{formatUsd(p.priceCents)}</div>
-                <button className="btn primary" disabled={!account.providers.stripe || busy !== null} onClick={() => pay('stripe', p.id)}>
-                  {busy === `stripe:${p.id}` ? 'Opening…' : 'Card / Wallet'}
-                </button>
-                <button className="btn" disabled={!account.providers.crypto || busy !== null} onClick={() => pay('crypto', p.id)}>
-                  {busy === `crypto:${p.id}` ? 'Opening…' : 'Crypto'}
-                </button>
-              </div>
+                <span className="pack-points">◆ {fmt(packPoints(p))}</span>
+                <span className="pack-price">{formatUsd(p.priceCents)}</span>
+              </button>
             ))}
           </div>
-          <p className="muted small center">
-            Card / Wallet: Visa, Mastercard, Amex, Apple Pay, Google Pay, Link and local methods (secure Stripe checkout).
-            Crypto: BTC, ETH, USDT, USDC, SOL, LTC and 300+ more (NOWPayments).
-            {!account.providers.stripe && ' Card payments are not configured on this server yet.'}
-            {!account.providers.crypto && ' Crypto payments are not configured on this server yet.'}
-          </p>
+
+          {bank ? (
+            <BankPanel bank={bank} onClose={() => setBank(null)} />
+          ) : methods.length === 0 ? (
+            <div className="notice">Payments are not configured on this server yet.</div>
+          ) : (
+            <div className="pay-methods">
+              <h3>Pay {selected ? formatUsd(selected.priceCents) : ''} with</h3>
+              {methods.map((m) => (
+                <button key={m.id} type="button" className={`pay-method${m.id === 'xsolla' ? ' featured' : ''}`} disabled={busy !== null || !selected} onClick={() => pay(m.id)}>
+                  <span className="pay-label">{m.label}{m.tag && <span className="pay-tag">{m.tag}</span>}</span>
+                  <span className="muted small">{busy === `pay:${m.id}` ? 'Opening…' : m.detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <p className="muted small center">
             Points are for cosmetic items only and give no gameplay advantage. Points have no cash value and are non-refundable except where required by law.
-            Crypto payments are credited after network confirmation (usually 5–60 minutes).
+            Crypto is credited after network confirmation (usually 5–60 minutes); bank transfers when the money arrives (usually 1–3 business days).
           </p>
         </>
       )}
@@ -183,10 +205,13 @@ export function ShopScreen(props: {
 }
 
 function History({ account }: { account: AccountState }) {
+  const [openRef, setOpenRef] = useState<string | null>(null);
   const payments = account.payments ?? [];
+  const open = payments.find((p) => p.id === openRef && p.reference);
   const ledger = account.ledger ?? [];
   const statusLabel = (s: string, ps: string | null) =>
-    s === 'pending' && ps?.startsWith('np:') ? `pending (${ps.slice(3).replace('_', ' ')})` : s;
+    s === 'pending' && ps?.startsWith('np:') ? `pending (${ps.slice(3).replace('_', ' ')})`
+      : s === 'pending' && ps === 'bank:awaiting_transfer' ? 'awaiting transfer' : s;
   return (
     <div className="history">
       <h3>Payments</h3>
@@ -196,7 +221,12 @@ function History({ account }: { account: AccountState }) {
             {payments.map((p) => (
               <tr key={p.id}>
                 <td>{when(p.created_at)}</td>
-                <td>{p.provider === 'stripe' ? 'Card / Wallet' : 'Crypto'}</td>
+                <td>
+                  {PROVIDER_LABELS[p.provider] ?? p.provider}
+                  {p.provider === 'bank' && p.reference && (p.status === 'pending' || p.status === 'expired') && (
+                    <button className="link small" onClick={() => setOpenRef(openRef === p.id ? null : p.id)}>{openRef === p.id ? 'hide' : 'how to pay'}</button>
+                  )}
+                </td>
                 <td>◆ {fmt(p.points)}</td>
                 <td>{formatUsd(p.amount_cents)}</td>
                 <td className={`status ${p.status}`}>{statusLabel(p.status, p.provider_status)}</td>
@@ -204,6 +234,12 @@ function History({ account }: { account: AccountState }) {
             ))}
           </tbody>
         </table>
+      )}
+      {open && (
+        <BankPanel
+          bank={{ reference: open.reference!, amountCents: open.amount_cents, currency: open.currency, points: open.points, details: account.bankDetails ?? [], expiresInDays: 0 }}
+          onClose={() => setOpenRef(null)}
+        />
       )}
       <h3>Points activity</h3>
       {ledger.length === 0 ? <p className="muted small">No activity yet.</p> : (
@@ -234,6 +270,50 @@ export function SignInPanel({ account }: { account: AccountState }) {
       <p className="muted">Sign in to buy points and cosmetics. Playing stays free, no account needed.</p>
       <a className="btn primary" href="/account" data-autofocus>Sign in</a>
       <a className="btn" href="/account?view=signup">Create an account</a>
+    </div>
+  );
+}
+
+/** Bank transfer instructions: where to send the money and the reference that identifies the player. */
+function BankPanel({ bank, onClose }: { bank: BankInstructions; onClose: () => void }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      window.setTimeout(() => setCopied(null), 1500);
+    } catch {
+      /* clipboard blocked: the value is still selectable */
+    }
+  };
+  const lines: BankDetailLine[] = [
+    { label: 'Amount', value: `${(bank.amountCents / 100).toFixed(2)} ${bank.currency.toUpperCase()}` },
+    ...bank.details,
+  ];
+  return (
+    <div className="bank-panel" role="region" aria-label="Bank transfer instructions">
+      <h3>Bank transfer · ◆ {fmt(bank.points)}</h3>
+      <p className="small">Send <b>exactly {(bank.amountCents / 100).toFixed(2)} {bank.currency.toUpperCase()}</b> and put this reference in the payment message / reference field:</p>
+      <button type="button" className="bank-ref" onClick={() => copy('Reference', bank.reference)} title="Copy reference">
+        {bank.reference} <span className="muted small">{copied === 'Reference' ? 'copied' : 'copy'}</span>
+      </button>
+      <table className="keys">
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.label}>
+              <td className="muted">{l.label}</td>
+              <td><code>{l.value}</code></td>
+              <td><button type="button" className="link small" onClick={() => copy(l.label, l.value)}>{copied === l.label ? 'copied' : 'copy'}</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">
+        Your points arrive automatically when the transfer is received (usually 1–3 business days). Without the reference we cannot match your payment.
+        {bank.expiresInDays > 0 && ` The reference stays valid for ${bank.expiresInDays} days; a late transfer is still credited.`}
+        {' '}Track it under History.
+      </p>
+      <div className="row"><button type="button" className="btn small" onClick={onClose}>Done</button></div>
     </div>
   );
 }

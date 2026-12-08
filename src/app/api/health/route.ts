@@ -1,8 +1,8 @@
 import { connection, NextResponse } from 'next/server';
 import { BUILD_VERSION } from '@/game/config/tuning';
 import { authConfigured } from '@/lib/server/auth';
-import { nowPaymentsConfigured } from '@/lib/server/payments/nowpayments';
-import { stripeConfigured } from '@/lib/server/payments/stripe';
+import { wiseConfigured } from '@/lib/server/payments/bank';
+import { configuredProviders } from '@/lib/server/payments/checkout';
 import { getSupabase } from '@/lib/server/supabase';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 
@@ -10,12 +10,20 @@ import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 export async function GET() {
   await connection();
   const flag = (b: boolean) => (b ? 'configured' : 'not-configured');
+  const p = configuredProviders();
   return NextResponse.json({
     ok: true,
     version: BUILD_VERSION,
     storage: flag(Boolean(getSupabase())),
     auth: flag(authConfigured()),
     wallet: flag(Boolean(getSupabaseAdmin())),
-    payments: { stripe: flag(stripeConfigured()), crypto: flag(nowPaymentsConfigured()) },
+    payments: {
+      xsolla: flag(p.xsolla),
+      stripe: flag(p.stripe),
+      paypal: flag(p.paypal),
+      crypto: flag(p.nowpayments),
+      bank: flag(p.bank),
+      wiseAutoMatch: flag(wiseConfigured()),
+    },
   });
 }

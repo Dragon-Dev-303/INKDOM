@@ -22,6 +22,7 @@ class FakeStore implements PaymentStore {
   bal(user = 'user-1') { return this.balance.get(user) ?? 0; }
   async get(id: string) { const r = this.rows.get(id); return r ? { ...r } : null; }
   async findByPaymentIntent(pi: string) { const r = [...this.rows.values()].find((x) => x.provider_payment_intent === pi); return r ? { ...r } : null; }
+  async findByProviderRef(provider: PaymentRow['provider'], ref: string) { const r = [...this.rows.values()].find((x) => x.provider === provider && x.provider_ref === ref); return r ? { ...r } : null; }
   async credit(id: string, ps: string, pi?: string | null) {
     const r = this.rows.get(id)!;
     if (r.status === 'paid' || r.status === 'refunded') return { credited: false, balance: this.bal(r.user_id) };
