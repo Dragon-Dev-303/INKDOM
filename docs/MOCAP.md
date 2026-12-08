@@ -40,7 +40,18 @@ Dev helpers:
 
 ## Conventions (rig)
 
-The character faces +x and y is up. Bone lengths in units: thigh 0.42, shin 0.42, torso 0.55, neck 0.08, upperArm 0.30, forearm 0.28. All angles are in radians.
+The character faces +x and y is up. All angles are in radians. The pipeline retargets to a 0.84 leg, but clips store **angles**, so they play unchanged on the in-game rig. That rig has long-limbed proportions: thigh 0.50, shin 0.50, torso 0.46, neck 0.07, upperArm 0.38, forearm 0.36 (`BONES` in `rig.ts`). Only `drop`/`rootDx` are in 0.84-leg units, and the game does not use them when the fighter is grounded.
+
+### Runtime strike shaping (`anim/clips.ts`, `render/rig.ts`)
+
+The game applies these steps on top of the generated data. The data is never edited.
+
+- **Linear playback:** every 60 fps frame is kept and interpolated linearly. Easing between dense keys made the limb stop at every frame.
+- **Stance anchoring (`anchor`):** an additive offset makes each strike start and end exactly on the fighter's guard. It fades out by contact, so the strike itself is pure mocap.
+- **Contact snap (`snap`):** around contact, straight punches and extended kicks lock the striking elbow or knee straight.
+- **Contact aim (`aimStrike`):** a 2-bone IK points the extended limb at the move's hitbox (70 % of reach, middle of `yBand`). If the limb is short, the body steps in by up to 0.3 (`Pose.shift`, render-only). Without this, a head-high mocap front kick lands above a mid-body hitbox.
+- **Authored strikes:** keys carry their own easing. Wind-up and chamber ease out, contact eases in so the limb accelerates into the hit, and the impact is held. Kicks re-chamber (`rechamber`) before the foot comes down.
+- **Hit reactions:** the hit pose overshoots for about 7 ticks and then settles. Blends into hit, block and attack poses take 1–2 ticks, so impacts are not softened.
 
 - `torso`: angle of the mid-hip → mid-shoulder vector from straight up. + = leaning forward.
 - `neck`: the head direction (lowerneck → head), relative to `torso`.
