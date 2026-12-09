@@ -111,7 +111,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         if (msg.v !== PROTOCOL_VERSION) { fail('bad_version', `Server speaks protocol ${PROTOCOL_VERSION}. Please reload the page.`); ws.close(4002); return; }
         const id = await opts.auth.verify(msg.token);
         if (id === 'banned') { fail('banned', 'This account is suspended. Contact support if you think this is a mistake.'); ws.close(4005); return; }
-        if (!id) { fail('unauthorized', 'Please sign in to play online.'); ws.close(4003); return; }
+        if (!id) { fail('unauthorized', msg.token ? 'Your sign-in could not be verified. Sign out, sign in again, then retry.' : 'Please sign in to play online.'); ws.close(4003); return; }
         identity = id;
         clearTimeout(helloTimer);
         // One live socket per user: the newest wins.
