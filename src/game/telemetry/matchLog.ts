@@ -34,7 +34,11 @@ export class MatchLogger {
   private firstHit: (number | null)[] = [null, null];
 
   constructor(private sessionId: string, private state: MatchState) {
-    this.push(0, 'match_start', { seed: state.seed, p1Team: state.config.p1Team, weapons: state.config.weapons, controllers: state.config.controllers });
+    const c = state.config;
+    this.push(0, 'match_start', {
+      seed: state.seed, mode: c.mode, map: c.map, objective: c.rules.objective,
+      p1Team: c.players[0]?.team, weapons: c.players.map((p) => p.weapon), controllers: c.players.map((p) => p.controller),
+    });
   }
 
   private push(t: number, type: string, data?: Record<string, unknown>) {
@@ -68,7 +72,9 @@ export class MatchLogger {
           break;
         }
         case 'KO': this.push(t, 'ko', { victim: e.victim, killer: e.killer, x: round(e.x), y: round(e.y) }); break;
-        case 'COMMAND': this.push(t, 'command', { team: e.team, command: e.command }); break;
+        case 'COMMAND': this.push(t, 'command', { team: e.team, player: e.player, command: e.command }); break;
+        case 'FLAG': this.push(t, 'flag', { action: e.action, flagTeam: e.flagTeam, by: e.by }); break;
+        case 'ZONE': this.push(t, 'zone', { zone: e.zone, action: e.action, team: e.team }); break;
         case 'CAPTURE_MILESTONE': this.push(t, 'capture_milestone', { pct: e.pct }); break;
         case 'CAPTURE_STATE': if (e.state === 'CONTESTED') this.push(t, 'contested_start'); break;
         case 'STUCK': this.push(t, 'stuck', { bot: e.bot, level: e.level, x: round(e.x), y: round(e.y), seed: state.seed }); break;
@@ -78,13 +84,22 @@ export class MatchLogger {
     }
   }
 
-  build(results: MatchResults): MatchLogPayload {
+  /**
+   * The anonymous playtest payload. The /api/match-log contract (and its table) describe the
+   * classic two-player siege, so other modes return null and are not uploaded.
+   */
+  build(results: MatchResults): MatchLogPayload | null {
+    const c = this.state.config;
+    const p1 = c.players[0]?.team;
+    if (c.rules.objective !== 'SIEGE' || c.players.length !== 2 || !results.winner || (p1 !== 'ATTACKER' && p1 !== 'DEFENDER')) return null;
+    if (results.winner !== 'ATTACKER' && results.winner !== 'DEFENDER') return null;
+    if (results.reason !== 'CAPTURE' && results.reason !== 'TIMEOUT') return null;
     return {
       sessionId: this.sessionId,
       buildVersion: BUILD_VERSION,
       seed: results.seed,
-      p1Team: this.state.config.p1Team,
-      p2Controller: this.state.config.controllers[1],
+      p1Team: p1,
+      p2Controller: c.players[1].controller,
       winner: results.winner,
       endReason: results.reason,
       durationSeconds: round(results.durationSeconds),

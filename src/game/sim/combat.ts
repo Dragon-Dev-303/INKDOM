@@ -177,6 +177,7 @@ function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[
     a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit);
   }
 
+  a.stats.damage += Math.min(v.hp, damage);
   v.hp = Math.max(0, v.hp - damage);
   v.lastHitTick = tick;
   v.lastHitterId = a.id;

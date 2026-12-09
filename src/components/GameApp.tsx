@@ -3,53 +3,78 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sfx } from '@/game/audio/sfx';
 import { BUILD_VERSION } from '@/game/config/tuning';
+import { EMPTY_CAREER, loadCareer, recordMatch, type Career } from '@/game/career';
 import { GameController } from '@/game/GameController';
+import { buildConfig, defaultChoices, normalizeChoices, slotTeams } from '@/game/modes/build';
+import { getMode, isModeId } from '@/game/modes/registry';
+import { computeRewards } from '@/game/modes/rewards';
+import type { ModeChoices, ModeId } from '@/game/modes/types';
 import { DEFAULT_SETTINGS, getSessionId, loadSettings, saveSettings, type Settings } from '@/game/settings';
-import { DEFAULT_CONFIG, type MatchResults } from '@/game/sim/match';
+import type { MatchResults } from '@/game/sim/match';
 import type { MatchConfig } from '@/game/sim/types';
 import type { MatchLogPayload } from '@/game/telemetry/matchLog';
 import { resolveLoadout, type ResolvedCosmetics } from '@/game/config/shop';
 import { useAccount } from '@/lib/account/AccountContext';
 import { submitFeedback, submitMatchLog } from '@/lib/api';
 import { useRouter } from 'next/navigation';
-import { FeedbackScreen, HomeScreen, HowToScreen, PauseMenu, ResultsScreen, SettingsScreen, SetupScreen } from './screens';
+import ModeResults, { type RewardInfo } from './modes/ModeResults';
+import ModeSelect from './modes/ModeSelect';
+import ModeSetup from './modes/ModeSetup';
+import { FeedbackScreen, HomeScreen, HowToScreen, PauseMenu, SettingsScreen } from './screens';
 
-type Screen = 'home' | 'howto' | 'settings' | 'setup' | 'game' | 'results' | 'feedback';
+type Screen = 'home' | 'howto' | 'settings' | 'modes' | 'setup' | 'game' | 'results' | 'feedback';
 
 /** Top-level screen router (plan §4.13). The canvas game runs only on the 'game' screen. */
 export default function GameApp() {
-  const [screen, setScreen] = useState<Screen>('setup');
+  const [screen, setScreen] = useState<Screen>('modes');
   const [returnTo, setReturnTo] = useState<Screen>('home');
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [config, setConfig] = useState<MatchConfig>({ ...DEFAULT_CONFIG, controllers: ['HUMAN', 'CPU'] });
+  const [modeId, setModeId] = useState<ModeId>('siege');
+  const [choicesByMode, setChoicesByMode] = useState<Partial<Record<ModeId, ModeChoices>>>({});
+  const [config, setConfig] = useState<MatchConfig>(() => buildConfig(getMode('siege')!, defaultChoices(getMode('siege')!)));
   const [matchKey, setMatchKey] = useState(0);
   const [paused, setPaused] = useState(false);
   const [results, setResults] = useState<MatchResults | null>(null);
   const [log, setLog] = useState<MatchLogPayload | null>(null);
-  const [score, setScore] = useState<[number, number]>([0, 0]);
+  const [reward, setReward] = useState<RewardInfo | null>(null);
+  const [career, setCareer] = useState<Career>(EMPTY_CAREER);
+  const [session, setSession] = useState({ played: 0, wins: 0 });
   const [uploadStatus, setUploadStatus] = useState('');
   const [touchOnly, setTouchOnly] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [sfx] = useState(() => new Sfx());
   const settingsRef = useRef(settings);
+  const configRef = useRef(config);
   const { account } = useAccount();
   const router = useRouter();
-  const [cosmeticsPlayer, setCosmeticsPlayer] = useState<0 | 1>(0);
 
+  const mode = getMode(modeId)!;
+  const choices = choicesByMode[modeId] ?? defaultChoices(mode);
+  const setChoices = (c: ModeChoices) => setChoicesByMode((m) => ({ ...m, [modeId]: c }));
+
+  // Cosmetics are shown on the first human player's boss.
   const myLook = account.signedIn ? resolveLoadout(account.loadout) : null;
-  const cosmetics: (ResolvedCosmetics | null)[] = cosmeticsPlayer === 0 ? [myLook, null] : [null, myLook];
+  const firstHuman = config.players.findIndex((p) => p.controller === 'HUMAN');
+  const cosmetics: (ResolvedCosmetics | null)[] = config.players.map((_, i) => (i === firstHuman ? myLook : null));
+  const humanSlots = config.players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0);
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
 
   useEffect(() => {
-    // Browser-only values (localStorage, sessionStorage, matchMedia) are read after mount
+    // Browser-only values (localStorage, sessionStorage, matchMedia, URL) are read after mount
     // so the server-rendered HTML matches the first client render.
     /* eslint-disable react-hooks/set-state-in-effect */
     setSettings(loadSettings());
     setSessionId(getSessionId());
+    setCareer(loadCareer());
     setTouchOnly(window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches);
+    const q = new URLSearchParams(window.location.search).get('mode');
+    if (q && isModeId(q)) { setModeId(q); setScreen('setup'); }
     /* eslint-enable react-hooks/set-state-in-effect */
     const unlock = () => sfx.unlock();
     window.addEventListener('pointerdown', unlock);
@@ -76,21 +101,38 @@ export default function GameApp() {
 
   const startMatch = (cfg: MatchConfig) => {
     setConfig(cfg);
+    configRef.current = cfg;
     setResults(null);
     setLog(null);
+    setReward(null);
     setUploadStatus('');
     setPaused(false);
     setMatchKey((k) => k + 1);
     go('game');
   };
 
-  const onMatchOver = useCallback((r: MatchResults, l: MatchLogPayload) => {
+  const onMatchOver = useCallback((r: MatchResults, l: MatchLogPayload | null) => {
+    const cfg = configRef.current;
+    const m = getMode(cfg.mode);
     setResults(r);
     setLog(l);
-    const winnerPlayer = r.players.find((p) => p.team === r.winner)?.player ?? 0;
-    setScore((s) => (winnerPlayer === 0 ? [s[0] + 1, s[1]] : [s[0], s[1] + 1]));
+    const me = cfg.players.findIndex((p) => p.controller === 'HUMAN');
+    if (m && me >= 0) {
+      const rw = computeRewards(r, m, me, { ai: cfg.rules.ai });
+      if (m.ranked) {
+        const { before, after } = recordMatch(m.id, rw);
+        setReward({ reward: rw, before, after });
+        setCareer(after);
+      } else {
+        setReward(null);
+      }
+      setSession((s) => ({ played: s.played + 1, wins: s.wins + (rw.result === 'WIN' ? 1 : 0) }));
+    } else {
+      setReward(null);
+      setSession((s) => ({ ...s, played: s.played + 1 }));
+    }
     setScreen('results');
-    if (settingsRef.current.shareStats) {
+    if (l && settingsRef.current.shareStats) {
       setUploadStatus('Saving anonymous match stats…');
       void submitMatchLog(l).then((res) =>
         setUploadStatus(res.ok ? 'Anonymous match stats saved. Thanks!' : 'Match stats not saved (offline or not configured).'),
@@ -115,12 +157,24 @@ export default function GameApp() {
     URL.revokeObjectURL(url);
   };
 
+  /** Swap sides in two-team modes: the slot list's halves trade places. */
+  const swapSides = () => {
+    const resultMode = getMode(config.mode);
+    if (!resultMode) return;
+    const c = choicesByMode[resultMode.id] ?? defaultChoices(resultMode);
+    const half = c.slots.length / 2;
+    const swapped = normalizeChoices(resultMode, { ...c, slots: [...c.slots.slice(half), ...c.slots.slice(0, half)] });
+    setChoicesByMode((m) => ({ ...m, [resultMode.id]: swapped }));
+    startMatch(buildConfig(resultMode, swapped));
+  };
+  const canSwap = new Set(slotTeams(choices.teamCount, choices.slotsPerTeam)).size === 2 && config.mode === modeId;
+
   return (
     <main className="app">
       {screen === 'home' && (
         <HomeScreen
           touchOnly={touchOnly}
-          onPlay={() => go('setup')}
+          onPlay={() => go('modes')}
           onHowTo={() => { setReturnTo('home'); go('howto'); }}
           onSettings={() => { setReturnTo('home'); go('settings'); }}
           onFeedback={() => { setReturnTo('home'); go('feedback'); }}
@@ -130,10 +184,13 @@ export default function GameApp() {
       )}
       {screen === 'howto' && <HowToScreen onBack={() => go(returnTo)} />}
       {screen === 'settings' && <SettingsScreen settings={settings} onChange={updateSettings} onBack={() => go(returnTo)} />}
+      {screen === 'modes' && (
+        <ModeSelect career={career} onPick={(id) => { setModeId(id); go('setup'); }} onBack={() => router.push('/')} />
+      )}
       {screen === 'setup' && (
-        <SetupScreen
-          config={config} onChange={setConfig} onStart={() => startMatch(config)} onBack={() => router.push('/')}
-          cosmetics={myLook ? { player: cosmeticsPlayer, onPlayer: setCosmeticsPlayer } : undefined}
+        <ModeSetup
+          mode={mode} choices={choices} career={career} onChange={setChoices}
+          onStart={() => startMatch(buildConfig(mode, choices))} onBack={() => go('modes')}
         />
       )}
       {screen === 'game' && (
@@ -148,19 +205,24 @@ export default function GameApp() {
           onPauseChange={setPaused}
           onMatchOver={onMatchOver}
           onMuteToggle={toggleMute}
-          onQuit={() => { setPaused(false); setScore([0, 0]); go('home'); }}
+          onQuit={() => { setPaused(false); go('modes'); }}
         />
       )}
       {screen === 'results' && results && (
-        <ResultsScreen
+        <ModeResults
           results={results}
-          score={score}
+          config={config}
+          mode={getMode(config.mode) ?? mode}
+          reward={reward}
+          me={humanSlots.length === 1 ? humanSlots[0] : null}
+          session={session}
           uploadStatus={uploadStatus}
           onRematch={() => startMatch(config)}
-          onSwap={() => startMatch({ ...config, p1Team: config.p1Team === 'ATTACKER' ? 'DEFENDER' : 'ATTACKER' })}
-          onHome={() => { setScore([0, 0]); go('home'); }}
+          onSwap={canSwap ? swapSides : null}
+          onModes={() => go('modes')}
+          onHome={() => router.push('/')}
           onFeedback={() => { setReturnTo('results'); go('feedback'); }}
-          onDownload={downloadLog}
+          onDownload={log ? downloadLog : null}
         />
       )}
       {screen === 'feedback' && (
@@ -176,7 +238,7 @@ export default function GameApp() {
 function GameView(props: {
   config: MatchConfig; settings: Settings; sfx: Sfx; sessionId: string; paused: boolean;
   cosmetics: (ResolvedCosmetics | null)[];
-  onPauseChange: (p: boolean) => void; onMatchOver: (r: MatchResults, l: MatchLogPayload) => void;
+  onPauseChange: (p: boolean) => void; onMatchOver: (r: MatchResults, l: MatchLogPayload | null) => void;
   onMuteToggle: () => void; onQuit: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -222,6 +284,7 @@ function GameView(props: {
           onResume={() => ctrlRef.current?.setPaused(false)}
           onRestart={() => ctrlRef.current?.restart()}
           onQuit={props.onQuit}
+          onEndSession={props.config.rules.objective === 'TRAINING' ? () => ctrlRef.current?.endSession() : undefined}
         />
       )}
     </>

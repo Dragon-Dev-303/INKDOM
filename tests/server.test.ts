@@ -58,7 +58,7 @@ describe('protocol codec (T-N01)', () => {
     const b = createMatch({ p1Team: 'ATTACKER', weapons: ['FISTS', 'SHORT_SWORD'], controllers: ['HUMAN', 'HUMAN'] }, 9);
     applySnapshot(b, JSON.parse(JSON.stringify(encodeState(a))));
     expect(b.tick).toBe(a.tick);
-    expect(b.config.controllers).toEqual(['CPU', 'CPU']);
+    expect(b.config.players.map((p) => p.controller)).toEqual(['CPU', 'CPU']);
     expect(b.capture.state).toBe(a.capture.state);
     a.fighters.forEach((f, i) => {
       const g = b.fighters[i];
@@ -73,7 +73,13 @@ describe('protocol codec (T-N01)', () => {
   it('rejects malformed client messages', () => {
     expect(parseClientMsg('nope')).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: 'room.join', code: 'abc' }))).toBeNull();
-    expect(parseClientMsg(JSON.stringify({ t: 'room.update', side: 'KING' }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'room.update', seat: -1 }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'room.create' }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'room.create', mode: 'nope' }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'queue.join', mode: 'ctf' }))).toEqual({ t: 'queue.join', mode: 'ctf' });
+    expect(parseClientMsg(JSON.stringify({ t: 'room.settings', settings: { map: 'moon' } }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'room.settings', settings: { hack: 1 } }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: 'room.settings', settings: { map: 'city', timerSeconds: 300 } }))).toEqual({ t: 'room.settings', settings: { map: 'city', timerSeconds: 300 } });
     expect(parseClientMsg(JSON.stringify({ t: 'input', seq: 1, bits: -1 }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: 'room.join', code: 'abcdef' }))).toEqual({ t: 'room.join', code: 'ABCDEF' });
     expect(parseClientMsg('x'.repeat(5000))).toBeNull();
@@ -85,44 +91,47 @@ describe('game server (T-N02)', () => {
   const store = memoryMatchStore();
 
   beforeAll(async () => {
-    server = await startGameServer({ port: 0, auth: tokenIsIdentity(), store, timerSeconds: 4, speed: 8, log: () => {} });
+    server = await startGameServer({ port: 0, auth: tokenIsIdentity(), store, timerSeconds: 4, speed: 8, queueFillMs: 150, log: () => {} });
   });
   afterAll(async () => { await server.close(); });
 
   it('refuses clients without a valid hello', async () => {
     const c = new Client(server.port, '');
     await c.open();
-    c.send({ t: 'room.create' });
+    c.send({ t: 'room.create', mode: 'duel' });
     expect((await c.wait('error')).code).toBe('unauthorized');
     c.send({ t: 'hello', v: 999, token: 'x:y' });
     expect((await c.wait('error', (e) => e.code === 'bad_version')).code).toBe('bad_version');
     c.close();
   });
 
-  it('two players create/join a room, ready up, play a whole match and get results', async () => {
+  it('two players create/join a siege room, ready up, play a whole match and get results + rewards', async () => {
     const a = new Client(server.port, 'u-alice:Alice');
     const b = new Client(server.port, 'u-bob:Bob');
     expect((await a.hello()).name).toBe('Alice');
     await b.hello();
 
-    a.send({ t: 'room.create' });
+    a.send({ t: 'room.create', mode: 'siege' });
     const room = await a.wait('room');
     expect(room.room.code).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+    expect(room.room.mode).toBe('siege');
+    expect(room.room.seatTeams).toEqual(['ATTACKER', 'DEFENDER']);
     b.send({ t: 'room.join', code: room.room.code.toLowerCase() });
     await a.wait('room', (m) => m.room.seats.every((s) => s));
 
-    a.send({ t: 'room.update', side: 'DEFENDER', weapon: 'SHORT_SWORD' });
-    await b.wait('room', (m) => m.room.seats[1]?.side === 'ATTACKER');
+    // Alice swaps to the defender seat (2-seat rooms swap).
+    a.send({ t: 'room.update', seat: 1, weapon: 'SHORT_SWORD' });
+    await b.wait('room', (m) => m.room.seats[0]?.name === 'Bob' && m.room.seats[1]?.name === 'Alice');
     a.send({ t: 'room.update', ready: true });
     b.send({ t: 'room.update', ready: true });
 
     const startA = await a.wait('start');
     const startB = await b.wait('start');
-    expect(startA.you).toBe(0);
-    expect(startB.you).toBe(1);
-    expect(startA.config.p1Team).toBe('DEFENDER');
-    expect(startA.config.weapons[0]).toBe('SHORT_SWORD');
-    expect(startA.names).toEqual(['Alice', 'Bob']);
+    expect(startA.you).toBe(1);
+    expect(startB.you).toBe(0);
+    expect(startA.config.players.map((p) => p.team)).toEqual(['ATTACKER', 'DEFENDER']);
+    expect(startA.config.players[1].weapon).toBe('SHORT_SWORD');
+    expect(startA.names).toEqual(['Bob', 'Alice']);
 
     // Player B walks right and punches; inputs reach the authoritative sim.
     let seq = 0;
@@ -136,17 +145,19 @@ describe('game server (T-N02)', () => {
     const end = await a.wait('end', () => true, 20000);
     clearInterval(pump);
     expect(['ATTACKER', 'DEFENDER']).toContain(end.results.winner);
+    expect(end.rewards).toHaveLength(2);
+    expect(end.rewards.every((r) => r && r.xp > 0)).toBe(true);
     await b.wait('end');
     expect(b.msgs.filter((m) => m.t === 'snap').length).toBeGreaterThan(20);
     await new Promise((r) => setTimeout(r, 50));
-    expect(store.records.at(-1)?.attacker?.name).toBe('Bob');
-    expect(store.records.at(-1)?.defender?.name).toBe('Alice');
+    expect(store.records.at(-1)?.mode).toBe('siege');
+    expect(store.records.at(-1)?.players.map((p) => p?.name)).toEqual(['Bob', 'Alice']);
 
     // Rematch: both vote, sides swap.
     a.send({ t: 'rematch' });
     b.send({ t: 'rematch' });
     const re = await a.wait('start', (m) => m !== startA);
-    expect(re.config.p1Team).toBe('ATTACKER');
+    expect(re.you).toBe(0);
     a.close();
     b.close();
   });
@@ -156,7 +167,7 @@ describe('game server (T-N02)', () => {
     const b = new Client(server.port, 'u-dave:Dave');
     await a.hello();
     await b.hello();
-    a.send({ t: 'room.create' });
+    a.send({ t: 'room.create', mode: 'duel' });
     const room = await a.wait('room');
     b.send({ t: 'room.join', code: room.room.code });
     await a.wait('room', (m) => m.room.seats.every((s) => s));
@@ -167,31 +178,118 @@ describe('game server (T-N02)', () => {
 
     a.close();
     await b.wait('room', (m) => m.room.seats[0]?.connected === false);
-    const cpu = await b.wait('snap', (m) => (m.s.m[12] & 1) === 1);
+    const cpu = await b.wait('snap', (m) => (m.s.m[10] & 1) === 1);
     expect(cpu).toBeDefined();
 
     const a2 = new Client(server.port, 'u-carol:Carol');
     await a2.hello();
     const back = await a2.wait('start');
     expect(back.you).toBe(0);
-    await b.wait('snap', (m) => (m.s.m[12] & 1) === 0);
+    await b.wait('snap', (m) => (m.s.m[10] & 1) === 0);
     a2.close();
     b.close();
   });
 
-  it('quick match pairs two queued players', async () => {
+  it('quick match pairs two players queued for duel (T-S1)', async () => {
     const a = new Client(server.port, 'u-erin:Erin');
     const b = new Client(server.port, 'u-finn:Finn');
     await a.hello();
     await b.hello();
-    a.send({ t: 'queue.join' });
-    await a.wait('queue');
-    b.send({ t: 'queue.join' });
+    a.send({ t: 'queue.join', mode: 'duel' });
+    const q = await a.wait('queue');
+    expect([q.mode, q.needed, q.waiting]).toEqual(['duel', 2, 1]);
+    b.send({ t: 'queue.join', mode: 'duel' });
     const r = await b.wait('room', (m) => m.room.quick && m.room.seats.every((s) => s));
+    expect(r.room.mode).toBe('duel');
     const sides = r.room.seats.map((s) => s!.side).sort();
     expect(sides).toEqual(['ATTACKER', 'DEFENDER']);
+    a.send({ t: 'room.update', ready: true });
+    b.send({ t: 'room.update', ready: true });
+    const st = await a.wait('start');
+    expect(st.config.mode).toBe('duel');
+    expect(st.config.rules.objective).toBe('DEATHMATCH');
     a.close();
     b.close();
+  });
+
+  it('queues are per mode; CPU fill opens a room after the wait (T-S3)', async () => {
+    const a = new Client(server.port, 'u-hal:Hal');
+    const b = new Client(server.port, 'u-ivy:Ivy');
+    const c = new Client(server.port, 'u-jo:Jo');
+    await Promise.all([a.hello(), b.hello(), c.hello()]);
+    a.send({ t: 'queue.join', mode: 'tdm' });
+    await a.wait('queue', (m) => m.mode === 'tdm');
+    c.send({ t: 'queue.join', mode: 'ctf' }); // different mode: never paired with Hal
+    await c.wait('queue', (m) => m.mode === 'ctf');
+    b.send({ t: 'queue.join', mode: 'tdm' });
+    const q = await b.wait('queue', (m) => m.waiting === 2);
+    expect(q.needed).toBe(6);
+    expect(q.fillInMs).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 200));
+    server.rooms.sweep();
+    const room = await a.wait('room', (m) => m.room.quick && m.room.seats.filter((s) => s).length === 2);
+    expect(room.room.mode).toBe('tdm');
+    expect(room.room.seats).toHaveLength(6);
+    expect(room.room.seats.filter((s) => s)).toHaveLength(2);
+    expect(c.msgs.some((m) => m.t === 'room')).toBe(false);
+    a.send({ t: 'room.update', ready: true });
+    b.send({ t: 'room.update', ready: true });
+    const st = await b.wait('start');
+    expect(st.config.players.filter((p) => p.controller === 'HUMAN')).toHaveLength(2);
+    expect(st.config.players.filter((p) => p.controller === 'CPU')).toHaveLength(4);
+    expect(st.names.filter((n) => n === 'CPU')).toHaveLength(4);
+    c.send({ t: 'queue.leave' });
+    a.close();
+    b.close();
+    c.close();
+  });
+
+  it('private duo room: host settings, host start with CPU seats, rewards per seat (T-S2, T-S4)', async () => {
+    const a = new Client(server.port, 'u-kai:Kai');
+    const b = new Client(server.port, 'u-lee:Lee');
+    await a.hello();
+    await b.hello();
+    a.send({ t: 'room.create', mode: 'duo' });
+    const room = await a.wait('room', (m) => m.room.mode === 'duo');
+    expect(room.room.seats).toHaveLength(4);
+    b.send({ t: 'room.join', code: room.room.code });
+    await a.wait('room', (m) => m.room.seats.filter((s) => s).length === 2);
+
+    // Non-host cannot change settings; invalid values are refused.
+    b.send({ t: 'room.settings', settings: { map: 'city' } });
+    expect((await b.wait('error', (e) => e.code === 'not_host')).code).toBe('not_host');
+    a.send({ t: 'room.settings', settings: { map: 'tower' } }); // tower is not a duo battlefield
+    expect((await a.wait('error', (e) => e.code === 'bad_settings')).code).toBe('bad_settings');
+    a.send({ t: 'room.settings', settings: { map: 'city', timerSeconds: 180 } });
+    await b.wait('room', (m) => m.room.settings.map === 'city' && m.room.settings.timerSeconds === 180);
+
+    // Host start needs everyone ready.
+    a.send({ t: 'room.start' });
+    expect((await a.wait('error', (e) => e.code === 'not_ready')).code).toBe('not_ready');
+    a.send({ t: 'room.update', ready: true });
+    b.send({ t: 'room.update', ready: true });
+    await a.wait('room', (m) => m.room.seats.filter((s) => s?.ready).length === 2);
+    a.send({ t: 'room.start' });
+    const st = await a.wait('start');
+    expect(st.config.map).toBe('city');
+    expect(st.config.players).toHaveLength(4);
+    expect(st.config.players.filter((p) => p.controller === 'CPU')).toHaveLength(2);
+    const end = await b.wait('end', () => true, 20000);
+    expect(end.results.mode).toBe('duo');
+    expect(end.rewards).toHaveLength(4);
+    expect(end.rewards.filter((r) => r)).toHaveLength(2);
+    a.close();
+    b.close();
+  });
+
+  it('local-only modes cannot be played online', async () => {
+    const c = new Client(server.port, 'u-mo:Mo');
+    await c.hello();
+    c.send({ t: 'room.create', mode: 'training' });
+    expect((await c.wait('error', (e) => e.code === 'bad_settings')).code).toBe('bad_settings');
+    c.send({ t: 'queue.join', mode: 'custom' });
+    expect((await c.wait('error', (e) => e.code === 'bad_settings' && e !== c.msgs.find((m) => m.t === 'error'))).code).toBe('bad_settings');
+    c.close();
   });
 
   it('ignores malformed and unknown-room messages without crashing', async () => {

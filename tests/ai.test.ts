@@ -34,7 +34,7 @@ describe('bot path following', () => {
       for (const node of level.nav.nodes) {
         const s = duelState();
         const f = P1(s);
-        const sp = level.spawns[team][0];
+        const sp = level.spawns[team]![0];
         place(f, sp.x, sp.y);
         const events: GameEvent[] = [];
         let arrived = false;
@@ -55,7 +55,7 @@ describe('squad behaviour', () => {
     s.phase = 'PLAYING';
     // Remove the defenders.
     for (const f of s.fighters) if (f.team === 'DEFENDER') { f.action = 'DEAD'; f.respawnAt = Number.MAX_SAFE_INTEGER; f.deathTick = -1e6; }
-    s.squads.ATTACKER.command = 'ATTACK';
+    s.squads[0].command = 'ATTACK';
     run(s, 60 * 60);
     const bots = s.fighters.filter((f) => f.team === 'ATTACKER' && !f.isBoss);
     expect(bots.filter((b) => b.floor === 4).length).toBeGreaterThanOrEqual(2);

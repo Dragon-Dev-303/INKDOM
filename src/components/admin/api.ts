@@ -1,6 +1,7 @@
 'use client';
 
 import type { PaymentProvider } from '@/lib/admin/rules';
+import type { Team } from '@/game/sim/types';
 
 /** Browser wrapper for /api/admin/* (same-origin cookies carry the session). */
 
@@ -47,12 +48,12 @@ export interface PlaytestSummary {
 
 export interface Maintenance { enabled: boolean; message: string; since: number | null }
 
-export interface SeatInfo { userId: string; name: string; side: 'ATTACKER' | 'DEFENDER'; weapon: string; ready: boolean; connected: boolean; wantsRematch: boolean }
+export interface SeatInfo { userId: string; name: string; side: Team; weapon: string; ready: boolean; connected: boolean; wantsRematch: boolean }
 
 export interface ServerState {
   ok: boolean; now: number; uptimeSeconds: number; maintenance: Maintenance;
   stats: { rooms: number; playing: number; queued: number; connections: number };
-  rooms: { code: string; phase: 'LOBBY' | 'PLAYING' | 'ENDED'; hostId: string; quick: boolean; seats: (SeatInfo | null)[]; createdAt: number; lastActive: number; timeLeftSeconds: number | null; tick: number | null }[];
+  rooms: { code: string; phase: 'LOBBY' | 'PLAYING' | 'ENDED'; hostId: string; quick: boolean; mode: string; seatTeams: Team[]; seats: (SeatInfo | null)[]; createdAt: number; lastActive: number; timeLeftSeconds: number | null; tick: number | null }[];
   connections: { userId: string; name: string; guest: boolean; connectedAt: number; room: string | null }[];
   queue: { userId: string; name: string; guest: boolean }[];
   base?: string | null;
@@ -82,8 +83,11 @@ export interface LedgerRow { id: number; delta: number; reason: string; item_id:
 
 export interface OnlineMatchRow {
   id: string; room_code: string | null; attacker_user: string | null; defender_user: string | null; attacker_name: string | null; defender_name: string | null;
-  winner: 'ATTACKER' | 'DEFENDER'; reason: 'CAPTURE' | 'TIMEOUT'; duration_seconds: number; attacker_kos: number; defender_kos: number;
+  /** null = draw (game-modes migration). */
+  winner: Team | null; reason: 'CAPTURE' | 'TIMEOUT' | 'SCORE'; duration_seconds: number; attacker_kos: number; defender_kos: number;
   disconnects: number; build_version: string; created_at: string;
+  /** Present after migration 20261209000000_game_modes.sql. */
+  mode?: string;
 }
 
 export interface PlaytestMatchRow {

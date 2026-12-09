@@ -199,7 +199,7 @@ describe('game server admin API (A-07 … A-14)', () => {
     const a = client('alice:Alice');
     await a.hello();
     await a.wait('welcome');
-    a.send({ t: 'room.create' });
+    a.send({ t: 'room.create', mode: 'siege' });
     const room = await a.wait('room');
     const { status, data } = await api('/admin/state');
     expect(status).toBe(200);
@@ -226,16 +226,16 @@ describe('game server admin API (A-07 … A-14)', () => {
     await c.hello();
     await c.wait('welcome');
     expect((await api('/admin/maintenance', { enabled: true, message: 'Deploying' })).status).toBe(200);
-    c.send({ t: 'room.create' });
+    c.send({ t: 'room.create', mode: 'siege' });
     expect(await c.wait('error', (m) => m.code === 'maintenance')).toMatchObject({ message: 'Deploying' });
     c.msgs = [];
-    c.send({ t: 'queue.join' });
+    c.send({ t: 'queue.join', mode: 'siege' });
     await c.wait('error', (m) => m.code === 'maintenance');
     const late = client('dave:Dave');
     await late.hello();
     await late.wait('notice', (m) => m.message === 'Deploying');
     expect((await api('/admin/maintenance', { enabled: false })).status).toBe(200);
-    c.send({ t: 'room.create' });
+    c.send({ t: 'room.create', mode: 'siege' });
     await c.wait('room');
   });
 

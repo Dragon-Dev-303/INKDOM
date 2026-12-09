@@ -1,6 +1,6 @@
 import { BUILDING } from '@/game/level/building';
 import { createMatch, stepMatch } from '@/game/sim/match';
-import { EMPTY_INPUT, type Fighter, type GameEvent, type InputFrame, type MatchConfig, type MatchState } from '@/game/sim/types';
+import { EMPTY_INPUT, type Fighter, type GameEvent, type InputFrame, type LegacyMatchConfig, type MatchState } from '@/game/sim/types';
 
 export const level = BUILDING;
 
@@ -9,7 +9,7 @@ export function input(over: Partial<InputFrame> = {}): InputFrame {
 }
 
 /** A PLAYING match with every bot parked dead (never respawning) so tests control the bosses alone. */
-export function duelState(config: Partial<MatchConfig> = {}, seed = 1234): MatchState {
+export function duelState(config: Partial<LegacyMatchConfig> = {}, seed = 1234): MatchState {
   const s = createMatch({ p1Team: 'ATTACKER', weapons: ['SHORT_SWORD', 'IRON_BAR'], controllers: ['HUMAN', 'HUMAN'], ...config }, seed);
   s.phase = 'PLAYING';
   for (const f of s.fighters) {

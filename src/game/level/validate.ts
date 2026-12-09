@@ -38,12 +38,14 @@ export function validateLevel(level: LevelDef): string[] {
     if (e.type === 'drop' && b.floor !== a.floor - 1) errors.push(`drop edge ${e.a}-${e.b}: must go down exactly one floor`);
   }
 
-  // Every stair needs an opening above its span on the top floor's slab.
+  // Every stair needs headroom: a slab over its span on the top floor must have an opening.
   for (const s of level.stairs) {
     const minX = Math.min(s.foot.x, s.top.x);
     const maxX = Math.max(s.foot.x, s.top.x);
+    const blocked = level.solids.some((b) => b.x0 < maxX - 0.05 && b.x1 > minX + 0.05 && b.y0 < s.top.y - 0.05 && b.y1 > s.top.y - 0.35 && b.y1 <= s.top.y + 1e-6);
     const has = level.openings.some((o) => o.x0 <= minX + 1e-6 && o.x1 >= maxX - 1e-6 && Math.abs(o.y1 - s.top.y) < 1e-6);
-    if (!has) errors.push(`${s.id}: no opening above stair`);
+    if (blocked && !has) errors.push(`${s.id}: no opening above stair`);
+    if (Math.abs(Math.abs(s.top.x - s.foot.x) - (s.top.y - s.foot.y)) > 1e-6) errors.push(`${s.id}: stairs must be 45°`);
   }
 
   // Reachability: every node reachable from both spawns using two-way edges only (no drops/ladders excluded).
@@ -64,21 +66,31 @@ export function validateLevel(level: LevelDef): string[] {
   };
   const nearestNodeOnFloor = (x: number, y: number) =>
     level.nav.nodes.filter((n) => Math.abs(n.y - y) < 1e-6).sort((p, q) => Math.abs(p.x - x) - Math.abs(q.x - x))[0];
-  for (const team of ['ATTACKER', 'DEFENDER'] as const) {
-    const sp = level.spawns[team][0];
+  const teams = (Object.keys(level.spawns) as (keyof typeof level.spawns)[]).filter((t) => level.spawns[t]?.length);
+  if (!level.spawns.ATTACKER?.length || !level.spawns.DEFENDER?.length) errors.push('ATTACKER and DEFENDER spawns are required');
+  for (const team of teams) {
+    const sp = level.spawns[team]![0];
     const start = nearestNodeOnFloor(sp.x, sp.y);
     if (!start) { errors.push(`${team} spawn not on a nav floor`); continue; }
     const seen = reach(start.id);
     for (const n of level.nav.nodes) if (!seen.has(n.id)) errors.push(`${n.id} unreachable from ${team} spawn`);
   }
 
-  // Spawns on floors; flag zone on roof.
-  for (const team of ['ATTACKER', 'DEFENDER'] as const) {
-    for (const sp of level.spawns[team]) {
+  // Spawns on floors; objective data on floors.
+  const onFloor = (x: number, y: number) => level.floors.some((fl) => Math.abs(fl.y - y) < 1e-6 && x >= fl.x0 - 1e-6 && x <= fl.x1 + 1e-6);
+  for (const team of teams) {
+    for (const sp of level.spawns[team]!) {
       const f = level.floors.find((fl) => Math.abs(fl.y - sp.y) < 1e-6 && sp.x >= fl.x0 && sp.x <= fl.x1);
       if (!f) errors.push(`${team} spawn (${sp.x},${sp.y}) not on a floor`);
     }
   }
-  if (Math.abs(level.flagZone.y0 - level.floors[4].y) > 1e-6) errors.push('flag zone not on roof');
+  if (level.flagZone && Math.abs(level.flagZone.y0 - level.floors[4]?.y) > 1e-6) errors.push('flag zone not on roof');
+  for (const [team, b] of Object.entries(level.ctfBases ?? {})) if (b && !onFloor(b.x, b.y)) errors.push(`${team} CTF base not on a floor`);
+  for (const z of level.zones ?? []) {
+    const fl = level.floors[z.floor];
+    if (!fl || Math.abs(fl.y - z.rect.y0) > 1e-6) errors.push(`zone ${z.id}: not standing on floor ${z.floor}`);
+    else if (z.rect.x0 < fl.x0 - 0.5 || z.rect.x1 > fl.x1 + 0.5) errors.push(`zone ${z.id}: outside floor ${fl.name}`);
+  }
+  if (level.floors.some((fl, i) => fl.id !== i || Math.abs(fl.y - 4 * i) > 1e-6)) errors.push('floors must be indexed by id with y = 4 × id');
   return errors;
 }

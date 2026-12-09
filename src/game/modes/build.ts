@@ -1,0 +1,204 @@
+import { getLevel } from '../level/maps';
+import {
+  AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
+  type MapId, type MatchConfig, type ObjectiveKind, type Team,
+} from '../sim/types';
+import { getMode } from './registry';
+import type { ModeChoices, ModeDef, SlotChoice } from './types';
+
+/**
+ * Mode choices → MatchConfig (INKDOM_Game_Modes_Plan.md §5). Shared by the local setup screen
+ * and the game server, so a room's settings are validated with exactly the same rules.
+ */
+
+export interface ObjectiveInfo {
+  label: string;
+  /** What the score counts (shown next to limits). */
+  unit: string;
+  /** Score limits offered when the mode does not fix them (custom). */
+  scoreLimits: number[];
+  defaultScore: number;
+  teamCounts: (2 | 4)[];
+  /** May the match run without a timer? */
+  allowUnlimited: boolean;
+}
+
+export const OBJECTIVE_INFO: Record<ObjectiveKind, ObjectiveInfo> = {
+  DEATHMATCH: { label: 'Deathmatch', unit: 'points', scoreLimits: [5, 10, 20, 30, 50], defaultScore: 10, teamCounts: [2, 4], allowUnlimited: true },
+  SIEGE: { label: 'Building Siege', unit: '', scoreLimits: [], defaultScore: 0, teamCounts: [2], allowUnlimited: false },
+  CTF: { label: 'Capture the Flag', unit: 'captures', scoreLimits: [1, 3, 5], defaultScore: 3, teamCounts: [2], allowUnlimited: false },
+  TERRITORY: { label: 'Territory', unit: 'points', scoreLimits: [100, 150, 250], defaultScore: 150, teamCounts: [2], allowUnlimited: false },
+  TRAINING: { label: 'Training', unit: 'KOs', scoreLimits: [], defaultScore: 0, teamCounts: [2], allowUnlimited: true },
+};
+
+/** Can this map host the objective? */
+export function mapSupports(map: MapId, objective: ObjectiveKind, teamCount: number): boolean {
+  const L = getLevel(map);
+  if (teamCount > 2 && !(L.spawns.EMERALD?.length && L.spawns.AMBER?.length)) return false;
+  switch (objective) {
+    case 'SIEGE': return !!L.flagZone && !!L.homeAnchors;
+    case 'CTF': return !!L.ctfBases?.ATTACKER && !!L.ctfBases?.DEFENDER;
+    case 'TERRITORY': return (L.zones?.length ?? 0) > 0;
+    default: return true;
+  }
+}
+
+export interface ModeOptions {
+  objectives: ObjectiveKind[];
+  maps: MapId[];
+  durations: number[];
+  scoreLimits: number[];
+  scoreUnit: string;
+  teamCounts: (2 | 4)[];
+  slotsPerTeam: number[];
+  bots: number[];
+}
+
+/** The values each control may take, given the current objective / team count. */
+export function optionsFor(mode: ModeDef, c: Pick<ModeChoices, 'objective' | 'teamCount'>): ModeOptions {
+  const info = OBJECTIVE_INFO[c.objective];
+  const custom = mode.id === 'custom';
+  const teamCounts = mode.teamCounts.filter((n) => info.teamCounts.includes(n));
+  const teamCount = teamCounts.includes(c.teamCount) ? c.teamCount : teamCounts[0] ?? 2;
+  const durations = mode.durations.filter((d) => d > 0 || info.allowUnlimited);
+  const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING';
+  return {
+    objectives: mode.objectives,
+    maps: mode.maps.filter((m) => mapSupports(m, c.objective, teamCount)),
+    durations,
+    scoreLimits: fixedScore ? [] : custom || mode.scoreLimits.length === 0 ? info.scoreLimits : mode.scoreLimits,
+    scoreUnit: info.unit,
+    teamCounts,
+    // Siege is always one boss per side.
+    slotsPerTeam: c.objective === 'SIEGE' ? [1] : mode.slotsPerTeam,
+    bots: mode.bots,
+  };
+}
+
+/** Team of each slot, team by team (slot order = player order). */
+export function slotTeams(teamCount: number, slotsPerTeam: number): Team[] {
+  const teams = teamCount >= 4 ? TEAMS : TEAMS.slice(0, 2);
+  return teams.flatMap((t) => Array.from({ length: slotsPerTeam }, () => t));
+}
+
+const CPU_SLOT: SlotChoice = { controller: 'CPU', weapon: 'FISTS' };
+
+export function defaultChoices(mode: ModeDef): ModeChoices {
+  const objective = mode.objectives[0];
+  const opts = optionsFor(mode, { objective, teamCount: mode.teamCounts[0] });
+  const teamCount = opts.teamCounts[0];
+  const slotsPerTeam = opts.slotsPerTeam[0];
+  const n = teamCount * slotsPerTeam;
+  const info = OBJECTIVE_INFO[objective];
+  const scoreDefault = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
+  return {
+    map: opts.maps[0],
+    objective,
+    teamCount,
+    slotsPerTeam,
+    bots: mode.bots[0],
+    timerSeconds: opts.durations.includes(mode.defaultDuration) ? mode.defaultDuration : opts.durations[0],
+    scoreLimit: opts.scoreLimits.length ? (opts.scoreLimits.includes(scoreDefault) ? scoreDefault : opts.scoreLimits[0]) : 0,
+    ai: 'NORMAL',
+    dummy: mode.dummies?.[0] ?? 'IDLE',
+    slots: Array.from({ length: n }, (_, i) => (i === 0 ? { controller: 'HUMAN', weapon: 'FISTS' } : { ...CPU_SLOT })),
+  };
+}
+
+/**
+ * Bring a (possibly partly edited) set of choices back to a valid state: resize the slot list,
+ * replace values the current objective does not offer, cap human players.
+ */
+export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, maxHumans = mode.humans.max): ModeChoices {
+  const d = defaultChoices(mode);
+  const objective = input.objective && mode.objectives.includes(input.objective) ? input.objective : d.objective;
+  const o0 = optionsFor(mode, { objective, teamCount: input.teamCount ?? d.teamCount });
+  const teamCount = input.teamCount && o0.teamCounts.includes(input.teamCount) ? input.teamCount : o0.teamCounts[0];
+  const o = optionsFor(mode, { objective, teamCount });
+  const pick = <T>(v: T | undefined, list: T[], fallback: T): T => (v !== undefined && list.includes(v) ? v : list.includes(fallback) ? fallback : list[0]);
+  const slotsPerTeam = pick(input.slotsPerTeam, o.slotsPerTeam, d.slotsPerTeam);
+  const n = teamCount * slotsPerTeam;
+  const prev = input.slots ?? d.slots;
+  const slots: SlotChoice[] = Array.from({ length: n }, (_, i) => {
+    const s = prev[i];
+    return s && (s.controller === 'HUMAN' || s.controller === 'CPU') && WEAPON_IDS.includes(s.weapon) ? { ...s } : { ...CPU_SLOT };
+  });
+  let humans = 0;
+  for (const s of slots) if (s.controller === 'HUMAN' && ++humans > maxHumans) s.controller = 'CPU';
+  if (humans === 0 && mode.humans.min > 0) slots[0].controller = 'HUMAN';
+  const info = OBJECTIVE_INFO[objective];
+  const scoreFallback = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
+  return {
+    map: pick(input.map, o.maps, d.map),
+    objective,
+    teamCount,
+    slotsPerTeam,
+    bots: pick(input.bots, o.bots, d.bots),
+    timerSeconds: pick(input.timerSeconds, o.durations, mode.defaultDuration),
+    scoreLimit: o.scoreLimits.length ? pick(input.scoreLimit, o.scoreLimits, scoreFallback) : 0,
+    ai: mode.aiLevels.length ? pick(input.ai, mode.aiLevels, 'NORMAL') : 'NORMAL',
+    dummy: mode.dummies?.length ? pick(input.dummy, mode.dummies, mode.dummies[0]) : 'IDLE',
+    slots,
+  };
+}
+
+/** Problems with a set of choices (empty = valid). `online` checks seat rules instead of keyboard limits. */
+export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: boolean } = {}): string[] {
+  const errors: string[] = [];
+  if (!mode.objectives.includes(c.objective)) errors.push(`objective ${c.objective} not offered`);
+  const o = optionsFor(mode, c);
+  if (!o.teamCounts.includes(c.teamCount)) errors.push(`team count ${c.teamCount} not offered`);
+  if (!o.slotsPerTeam.includes(c.slotsPerTeam)) errors.push(`slots per team ${c.slotsPerTeam} not offered`);
+  if (!o.bots.includes(c.bots)) errors.push(`bots ${c.bots} not offered`);
+  if (!MAP_IDS.includes(c.map) || !o.maps.includes(c.map)) errors.push(`map ${c.map} not available`);
+  if (!o.durations.includes(c.timerSeconds)) errors.push(`duration ${c.timerSeconds} not offered`);
+  if (o.scoreLimits.length ? !o.scoreLimits.includes(c.scoreLimit) : c.scoreLimit !== 0) errors.push(`score limit ${c.scoreLimit} not offered`);
+  if (!AI_LEVELS.includes(c.ai) || (mode.aiLevels.length ? !mode.aiLevels.includes(c.ai) : c.ai !== 'NORMAL')) errors.push(`AI level ${c.ai} not offered`);
+  if (!DUMMY_BEHAVIORS.includes(c.dummy)) errors.push(`dummy ${c.dummy} not offered`);
+  if (c.slots.length !== c.teamCount * c.slotsPerTeam) errors.push('slot count does not match teams');
+  if (c.slots.some((s) => !WEAPON_IDS.includes(s.weapon) || (s.controller !== 'HUMAN' && s.controller !== 'CPU'))) errors.push('bad slot');
+  const humans = c.slots.filter((s) => s.controller === 'HUMAN').length;
+  if (!opts.online) {
+    if (humans < mode.humans.min) errors.push(`needs at least ${mode.humans.min} human player(s)`);
+    if (humans > mode.humans.max) errors.push(`at most ${mode.humans.max} human player(s) on one keyboard`);
+  } else if (!mode.online) {
+    errors.push('mode is local only');
+  }
+  return errors;
+}
+
+/** The MatchConfig the simulation runs. */
+export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
+  const teams = slotTeams(c.teamCount, c.slotsPerTeam);
+  const training = c.objective === 'TRAINING';
+  const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING';
+  return {
+    mode: mode.id,
+    map: c.map,
+    players: teams.map((team, i) => {
+      const s = c.slots[i] ?? CPU_SLOT;
+      // Training: the trainee fights alone; the bots are the dummies' squad.
+      const bots = c.objective === 'SIEGE' ? 3 : training && s.controller === 'HUMAN' ? 0 : c.bots;
+      return { team, weapon: s.weapon, controller: s.controller, bots };
+    }),
+    rules: {
+      objective: c.objective,
+      timerSeconds: c.timerSeconds,
+      scoreLimit: fixedScore ? 0 : c.scoreLimit,
+      bossKoPoints: mode.koPoints.boss || 1,
+      botKoPoints: mode.koPoints.bot,
+      ai: c.ai,
+      dummy: c.dummy,
+    },
+  };
+}
+
+/** Convenience for tests, soak runs and the server: build a mode's default config. */
+export function defaultConfig(modeId: string, over: Partial<ModeChoices> = {}): MatchConfig {
+  const mode = getMode(modeId);
+  if (!mode) throw new Error(`unknown mode ${modeId}`);
+  return buildConfig(mode, normalizeChoices(mode, { ...defaultChoices(mode), ...over }, 99));
+}
+
+/** Seconds → "5:00" / "∞". */
+export const fmtDuration = (s: number): string => (s <= 0 ? 'Unlimited' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
