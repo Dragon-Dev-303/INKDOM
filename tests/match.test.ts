@@ -121,15 +121,15 @@ describe('match flow', () => {
   it('squad command cycles FOLLOW → HOLD → ATTACK and HOLD anchors at the boss', () => {
     const s = duelState();
     const events: GameEvent[] = [];
-    expect(s.squads.ATTACKER.command).toBe('FOLLOW');
+    expect(s.squads[0].command).toBe('FOLLOW');
     place(P1(s), 5, 0);
     cycleCommand(s, 'ATTACKER', events);
-    expect(s.squads.ATTACKER.command).toBe('HOLD');
-    expect(Object.values(s.squads.ATTACKER.anchors).every((a) => a.floor === 0 && Math.abs(a.x - 5) <= 1.5)).toBe(true);
+    expect(s.squads[0].command).toBe('HOLD');
+    expect(Object.values(s.squads[0].anchors).every((a) => a.floor === 0 && Math.abs(a.x - 5) <= 1.5)).toBe(true);
     cycleCommand(s, 'ATTACKER', events);
-    expect(s.squads.ATTACKER.command).toBe('ATTACK');
+    expect(s.squads[0].command).toBe('ATTACK');
     cycleCommand(s, 'ATTACKER', events);
-    expect(s.squads.ATTACKER.command).toBe('FOLLOW');
+    expect(s.squads[0].command).toBe('FOLLOW');
     expect(events.filter((e) => e.type === 'COMMAND').length).toBe(3);
   });
 

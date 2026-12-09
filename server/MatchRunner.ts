@@ -7,13 +7,13 @@ const MAX_QUEUE = 6;
 
 /**
  * Authoritative match loop (INKDOM_v2_Plan.md §4.3): 60 Hz fixed-step simulation, one queued
- * input frame per seat per tick (jitter buffer, press edges never lost), 30 Hz snapshots with
+ * input frame per seat (N seats = the config's player slots) per tick (jitter buffer, press edges never lost), 30 Hz snapshots with
  * the events since the previous snapshot. Disconnected seats are played by the AI.
  */
 export class MatchRunner {
   readonly state: MatchState;
-  private queues: [InputFrame[], InputFrame[]] = [[], []];
-  private last: [InputFrame, InputFrame] = [EMPTY_INPUT, EMPTY_INPUT];
+  private queues: InputFrame[][];
+  private last: InputFrame[];
   private pending: GameEvent[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private acc = 0;
@@ -28,6 +28,8 @@ export class MatchRunner {
     opts: { timerSeconds?: number; speed?: number } = {},
   ) {
     this.state = createMatch(config, seed);
+    this.queues = this.state.config.players.map(() => []);
+    this.last = this.state.config.players.map(() => EMPTY_INPUT);
     if (opts.timerSeconds) this.state.timeLeftTicks = Math.round(opts.timerSeconds * SIM_HZ);
     this.speed = opts.speed ?? 1;
   }
@@ -46,8 +48,9 @@ export class MatchRunner {
   }
 
   /** Queue an input frame for a seat; merges presses when the queue overflows. */
-  pushInput(seat: 0 | 1, bits: number): void {
+  pushInput(seat: number, bits: number): void {
     const q = this.queues[seat];
+    if (!q) return;
     const frame = decodeInput(bits);
     if (q.length >= MAX_QUEUE) {
       const dropped = q.shift()!;
@@ -56,8 +59,10 @@ export class MatchRunner {
     q.push(frame);
   }
 
-  setControlled(seat: 0 | 1, human: boolean): void {
-    this.state.config.controllers[seat] = human ? 'HUMAN' : 'CPU';
+  setControlled(seat: number, human: boolean): void {
+    const p = this.state.config.players[seat];
+    if (!p) return;
+    p.controller = human ? 'HUMAN' : 'CPU';
     if (!human) this.queues[seat] = [];
   }
 
@@ -74,7 +79,7 @@ export class MatchRunner {
     }
   }
 
-  private nextInput(seat: 0 | 1): InputFrame {
+  private nextInput(seat: number): InputFrame {
     const f = this.queues[seat].shift();
     if (f) {
       this.last[seat] = f;
@@ -84,7 +89,7 @@ export class MatchRunner {
   }
 
   tick(): void {
-    const inputs: [InputFrame, InputFrame] = [this.nextInput(0), this.nextInput(1)];
+    const inputs = this.queues.map((_, i) => this.nextInput(i));
     const events: GameEvent[] = [];
     stepMatch(this.state, inputs, events);
     this.pending.push(...events);

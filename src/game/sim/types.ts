@@ -1,6 +1,12 @@
 import type { Button, RelDir } from '../combat/types';
 
-export type Team = 'ATTACKER' | 'DEFENDER';
+/**
+ * Teams. Siege uses ATTACKER (red) vs DEFENDER (blue); other modes reuse the same ids as
+ * colour teams (RED, BLUE, GREEN, GOLD). Names/colours for display live in teams.ts.
+ */
+export type Team = 'ATTACKER' | 'DEFENDER' | 'EMERALD' | 'AMBER';
+export const TEAMS: readonly Team[] = ['ATTACKER', 'DEFENDER', 'EMERALD', 'AMBER'];
+export const teamRecord = <T>(v: T): Record<Team, T> => ({ ATTACKER: v, DEFENDER: v, EMERALD: v, AMBER: v });
 /** FISTS = unarmed (boxing / kickboxing / karate move set). */
 export type WeaponId = 'FISTS' | 'IRON_BAR' | 'SHORT_SWORD';
 export const WEAPON_IDS: readonly WeaponId[] = ['FISTS', 'SHORT_SWORD', 'IRON_BAR'];
@@ -50,10 +56,14 @@ export interface Fighter {
   id: number;
   team: Team;
   isBoss: boolean;
-  /** 0 = P1, 1 = P2 (bosses only). */
-  playerIndex: 0 | 1 | -1;
+  /** Player slot index for bosses (0 = P1, 1 = P2, …); -1 for bots. */
+  playerIndex: number;
+  /** Player slot whose squad this fighter belongs to (bosses own themselves). */
+  owner: number;
   /** 1..3 for bots, 0 for bosses. */
   botIndex: number;
+  /** Index into level.spawns[team] (assigned at creation, used for respawns). */
+  spawnSlot: number;
   weapon: WeaponId;
   scale: number;
 
@@ -108,7 +118,7 @@ export interface Fighter {
   buffer: { jump: number };
   /** Distance travelled — drives run-cycle animation with no foot sliding. */
   stride: number;
-  stats: { kos: number; deaths: number };
+  stats: { kos: number; deaths: number; damage: number };
 }
 
 export interface SquadState {
@@ -143,13 +153,77 @@ export type CaptureState = 'IDLE' | 'CAPTURING' | 'CONTESTED' | 'DECAYING';
 export type MatchPhase = 'COUNTDOWN' | 'PLAYING' | 'ENDED';
 export type Controller = 'HUMAN' | 'CPU';
 
+/** Win rules a match runs under (INKDOM_Game_Modes_Plan.md §4.3). */
+export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING';
+export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING'];
+/** Skill of AI fighters on teams that have no human player. */
+export type AiLevel = 'EASY' | 'NORMAL' | 'HARD';
+export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
+/** Training dummies: stand still, hold block, or fight back (easy AI). */
+export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
+export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
+export type MapId = 'tower' | 'arena' | 'foundry' | 'city';
+export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city'];
+export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
+
+/** One player: a boss (human or CPU) plus its squad of bots. */
+export interface PlayerSlot {
+  team: Team;
+  weapon: WeaponId;
+  controller: Controller;
+  /** Squad size, 0..3. */
+  bots: number;
+}
+
+export interface MatchRules {
+  objective: ObjectiveKind;
+  /** Match length; 0 = unlimited. */
+  timerSeconds: number;
+  /** Score that wins immediately; 0 = none. */
+  scoreLimit: number;
+  /** Deathmatch points for KO-ing a boss / a bot. */
+  bossKoPoints: number;
+  botKoPoints: number;
+  ai: AiLevel;
+  dummy: DummyBehavior;
+}
+
 export interface MatchConfig {
-  /** Which team player 1 controls. Player 2 controls the other. */
-  p1Team: Team;
-  /** Weapon per player [P1, P2]. */
+  /** Mode registry id (display/telemetry only: the simulation reads `rules`). */
+  mode: string;
+  map: MapId;
+  /** Index = player slot (0 = P1, 1 = P2, …). */
+  players: PlayerSlot[];
+  rules: MatchRules;
+}
+
+/** The original two-player siege config; still accepted by createMatch (normalised). */
+export interface LegacyMatchConfig {
+  p1Team: 'ATTACKER' | 'DEFENDER';
   weapons: [WeaponId, WeaponId];
-  /** Controller per player [P1, P2]; CPU = AI-driven boss (practice / soak). */
   controllers: [Controller, Controller];
+}
+
+/** Capture-the-flag: one flag per team. */
+export interface CtfFlag {
+  team: Team;
+  x: number;
+  y: number;
+  /** Fighter id carrying it, or -1. */
+  carrier: number;
+  atHome: boolean;
+  /** Tick it was dropped (for auto-return), -1 when not dropped. */
+  droppedAt: number;
+}
+
+/** Territory zone state (zone geometry lives in the level). */
+export interface ZoneState {
+  owner: Team | null;
+  /** Team currently moving the progress, or null. */
+  capturer: Team | null;
+  /** 0..1 towards the capturer's ownership. */
+  progress: number;
+  contested: boolean;
 }
 
 export interface MatchState {
@@ -163,11 +237,19 @@ export interface MatchState {
   timeLeftTicks: number;
   capture: { progress: number; state: CaptureState; peak: number; milestones: number };
   fighters: Fighter[];
-  squads: Record<Team, SquadState>;
+  /** Squad orders per player slot. */
+  squads: SquadState[];
   bots: Record<number, BotMemory>;
   attackTokens: Record<number, number[]>;
+  /** Objective score per team (KOs, captures or territory points; siege: KOs, display only). */
+  score: Record<Team, number>;
+  /** Teams taking part, in TEAMS order. */
+  teams: Team[];
+  ctf: CtfFlag[];
+  zones: ZoneState[];
+  /** Winner once ENDED; null with phase ENDED = draw. */
   winner: Team | null;
-  endReason: 'CAPTURE' | 'TIMEOUT' | null;
+  endReason: EndReason | null;
   config: MatchConfig;
   stuckEvents: number;
 }
@@ -179,13 +261,17 @@ export type GameEvent =
   | { type: 'KO'; victim: number; killer: number; x: number; y: number }
   | { type: 'RESPAWN'; fighter: number }
   | { type: 'JUMP'; fighter: number }
-  | { type: 'COMMAND'; team: Team; command: SquadCommand }
+  | { type: 'COMMAND'; team: Team; player: number; command: SquadCommand }
   | { type: 'CAPTURE_STATE'; state: CaptureState }
   | { type: 'CAPTURE_MILESTONE'; pct: 25 | 50 | 75 }
   | { type: 'TIMER_WARNING'; secondsLeft: number }
   | { type: 'STUCK'; bot: number; level: 1 | 2 | 3; x: number; y: number }
   | { type: 'COUNTDOWN'; value: number }
   | { type: 'MATCH_START' }
-  | { type: 'MATCH_END'; winner: Team; reason: 'CAPTURE' | 'TIMEOUT' };
+  | { type: 'MATCH_END'; winner: Team | null; reason: EndReason }
+  | { type: 'SCORE'; team: Team; score: number }
+  | { type: 'FLAG'; action: 'TAKEN' | 'DROPPED' | 'RETURNED' | 'CAPTURED'; flagTeam: Team; by: number; x: number; y: number }
+  | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 
+/** Siege opponent (ATTACKER ⇄ DEFENDER). */
 export const otherTeam = (t: Team): Team => (t === 'ATTACKER' ? 'DEFENDER' : 'ATTACKER');

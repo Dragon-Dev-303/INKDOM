@@ -415,7 +415,7 @@ describe('after signing in, players join the game (A-6)', () => {
     expect(wa).toMatchObject({ name: 'alice_ink', guest: false });
     expect(wb).toMatchObject({ name: 'bob_ink', guest: false });
 
-    a.send({ t: 'room.create' });
+    a.send({ t: 'room.create', mode: 'siege' });
     const room = await a.wait('room');
     b.send({ t: 'room.join', code: room.room.code });
     const full = await a.wait('room', (m) => m.room.seats.every((s) => s));
@@ -439,9 +439,9 @@ describe('after signing in, players join the game (A-6)', () => {
     await d.hello(tokenD);
     await c.wait('welcome');
     await d.wait('welcome');
-    c.send({ t: 'queue.join' });
+    c.send({ t: 'queue.join', mode: 'siege' });
     await c.wait('queue');
-    d.send({ t: 'queue.join' });
+    d.send({ t: 'queue.join', mode: 'siege' });
     const r = await d.wait('room', (m) => m.room.quick && m.room.seats.every((s) => s));
     expect(r.room.seats.map((s) => s!.name).sort()).toEqual(['cara_ink', 'dan_ink']);
     c.close();

@@ -4,7 +4,7 @@ import { controlLabels, GLOBAL_KEYS, type Bindings } from './config/controls';
 import { DT } from './config/tuning';
 import { loadBindings } from './controlsStore';
 import { KeyboardInput } from './core/input';
-import { BUILDING } from './level/building';
+import { getLevel } from './level/maps';
 import { applySnapshot, encodeInput, settle } from './net/codec';
 import type { OnlineClient } from './net/OnlineClient';
 import { SNAPSHOT_EVERY_TICKS, type ServerMsg } from './net/protocol';
@@ -49,7 +49,7 @@ export class OnlineGameController {
     private cosmetics: readonly (ResolvedCosmetics | null)[],
     private onMenu: () => void,
   ) {
-    this.renderer = new Renderer(canvas, BUILDING);
+    this.renderer = new Renderer(canvas, getLevel(start.config.map));
     this.state = createMatch(start.config, start.seed);
     this.state.timeLeftTicks = start.timeLeftTicks;
     this.names = start.names;
@@ -60,8 +60,8 @@ export class OnlineGameController {
     this.unsub = client.on((m) => this.onMessage(m));
   }
 
-  private names: [string, string];
-  readonly you: 0 | 1;
+  private names: string[];
+  readonly you: number;
 
   applySettings(s: Settings): void {
     this.settings = s;
@@ -117,7 +117,7 @@ export class OnlineGameController {
     this.fx.update(dt);
 
     const alpha = this.snapAt ? Math.min(1, (now - this.snapAt) / Math.max(16, this.snapInterval)) : 1;
-    const hints: (ReturnType<typeof controlLabels> | null)[] = [null, null];
+    const hints: (ReturnType<typeof controlLabels> | null)[] = this.state.config.players.map(() => null);
     hints[this.you] = this.hints;
     const nowMs = performance.now();
     this.renderer.render(this.state, alpha, this.fx, {

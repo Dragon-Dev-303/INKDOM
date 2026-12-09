@@ -135,6 +135,28 @@ See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) and [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md).
 
+## Game modes (0.13.0-alpha)
+
+Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (three categories, keyboard navigable), then a briefing/setup screen per mode, then a results screen with XP.
+
+| Category | Modes | Objective |
+|---|---|---|
+| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All | Deathmatch: KOs score, score limit or leader at time-out |
+| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War | Rooftop flag hold; flag runs; zone control; big-squad war score |
+| Practice & Custom | Player vs AI, Training Mode, Custom Battle Room | Difficulty choice; dummies with no timer; every setting open |
+
+| Part | Where |
+|---|---|
+| Mode data (rules, layouts, battlefields, durations, score limits, AI, matchmaking, rewards) | `src/game/modes/registry.ts` |
+| Choices → `MatchConfig`, validation (shared by client and server) | `src/game/modes/build.ts` |
+| XP rewards (pure; server computes online XP) and local career | `src/game/modes/rewards.ts`, `src/game/career.ts` |
+| Objective rules (siege, deathmatch, CTF, territory, training) | `src/game/sim/objectives.ts` |
+| Battlefields: Tower, Ink Pit, Foundry Yard, Market District | `src/game/level/building.ts`, `src/game/level/maps.ts` |
+| UI | `src/components/modes/` (select, setup, results), `src/components/online/OnlineScreen.tsx` |
+| Online protocol v2 (mode rooms, N seats, host settings, per-mode queues with CPU fill) | `src/game/net/protocol.ts`, `server/` · [docs/ONLINE.md](docs/ONLINE.md) |
+
+Add a mode: one entry in `registry.ts` (reuse an objective), or a new objective in `sim/objectives.ts` + AI goal in `ai/brain.ts` + drawing in `render/renderer.ts`. Add a battlefield: a `LevelDef` in `level/maps.ts` that passes `validateLevel` (tests check every map). `npm run soak -- 20 1 all` soaks every mode.
+
 ## v2: accounts, online 1v1, real-motion combat (0.11.0-alpha)
 
 Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
@@ -153,7 +175,7 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 | `npm run dev:all` | Web app (:3000) + game server (:3001, guests allowed) |
 | `npm run server` / `npm run dev:server` | Game server (reads `.env.local`) |
 | `npm run mocap` | Rebuild motion clips from CMU data |
-| `node scripts/online-smoke.mjs ws://host:3001/ws` | Two-client online smoke test |
+| `node scripts/online-smoke.mjs ws://host:3001/ws [mode]` | Two-client online smoke test (any online mode) |
 
 ### Extending (all modular)
 - **New move:** one entry in `src/game/combat/moves.ts` (plus an optional chain edge and clip). Move list, How to Play and AI pick it up.

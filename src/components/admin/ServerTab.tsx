@@ -6,6 +6,10 @@ import { NOTICE_MAX, UUID_RE } from '@/lib/admin/rules';
 import { Chip, Empty, ErrorNote, Loading, Panel, Stat } from '../hub/ui';
 import { adminPost, type ServerState } from './api';
 import { ConfirmDialog, fmtSince, fmtSpan, ResultNote, useAdminData } from './shared';
+import { getMode } from '@/game/modes/registry';
+import type { Team } from '@/game/sim/types';
+
+const TEAM_TAG: Record<Team, string> = { ATTACKER: 'ATK', DEFENDER: 'DEF', EMERALD: 'GRN', AMBER: 'GLD' };
 
 type Pending =
   | { kind: 'close'; code: string }
@@ -114,16 +118,16 @@ export default function ServerTab() {
               <tbody>
                 {s.rooms.map((r) => (
                   <tr key={r.code}>
-                    <td><code>{r.code}</code> {r.quick && <Chip>quick</Chip>}</td>
+                    <td><code>{r.code}</code> {r.quick && <Chip>quick</Chip>} <span className="small muted">{getMode(r.mode)?.title ?? r.mode}</span></td>
                     <td><Chip tone={PHASE_TONE[r.phase]}>{r.phase}</Chip></td>
                     <td>
                       {r.seats.map((seat, i) => seat ? (
                         <div key={i} className="small">
-                          <Chip tone={seat.side === 'ATTACKER' ? 'attacker' : 'defender'}>{seat.side === 'ATTACKER' ? 'ATK' : 'DEF'}</Chip>{' '}
+                          <Chip tone={seat.side === 'ATTACKER' ? 'attacker' : seat.side === 'DEFENDER' ? 'defender' : undefined}>{TEAM_TAG[seat.side]}</Chip>{' '}
                           {UUID_RE.test(seat.userId) ? <Link href={`/admin/players/${seat.userId}`}>{seat.name}</Link> : seat.name}
                           {!seat.connected && <span className="muted"> (disconnected)</span>}
                         </div>
-                      ) : <div key={i} className="small muted">empty seat</div>)}
+                      ) : <div key={i} className="small muted">{TEAM_TAG[r.seatTeams[i]]} · CPU</div>)}
                     </td>
                     <td className="num">{r.timeLeftSeconds === null ? '—' : `${Math.floor(r.timeLeftSeconds / 60)}:${String(r.timeLeftSeconds % 60).padStart(2, '0')}`}</td>
                     <td className="num">{fmtSince(r.createdAt, s.now)}</td>

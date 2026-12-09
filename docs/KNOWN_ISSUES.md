@@ -1,4 +1,4 @@
-# Known issues and limitations (v0.11.0-alpha)
+# Known issues and limitations (v0.13.0-alpha)
 
 | # | Severity | Issue | Workaround / plan |
 |---|---|---|---|
@@ -23,3 +23,8 @@
 | 19 | Action needed | The admin panel (`/admin`) needs migration `20261208000000_admin.sql`, `ADMIN_EMAILS` on the web app and `ADMIN_API_TOKEN` on both services. | docs/ADMIN.md §1–2. Until then `/admin` returns 404 and the Overview shows what is missing. |
 | 20 | Info | Admin kick is soft: the player can reconnect straight away. Suspending the account is the hard stop. Broadcast notices only reach players connected at that moment. Maintenance mode is in memory and resets when the game server restarts. | By design for v1 (docs/ADMIN.md §4). |
 | 21 | Info | Admin refunds of NOWPayments (crypto) payments only remove the points; the money has to be returned in the NOWPayments dashboard. Stripe refunds go through the Stripe API. | NOWPayments has no refund API. |
+| 22 | Action needed | Migration `20261209000000_game_modes.sql` (online match `mode` + `details`, draws, 4 teams, score-limit endings) is not applied yet. Until it is, only classic siege online matches are stored; other modes log "online_matches insert failed". | Apply it after the earlier migrations (Supabase SQL editor or `supabase db push`). |
+| 23 | Balance | Capture the Flag between CPU teams often ends in a time-out draw (~1 in 4 soak matches): bots defend well and carriers die on the way home. Human teams capture far more. | Levers: `TUNING.modes.ctf` (touch/base radius, return time), raider/guard split in `ai/brain.ts` `objectiveGoal`. Measure with `npm run soak -- 40 1 ctf`. |
+| 24 | Info | Career XP and levels are stored per browser (`localStorage` key `inkdom.career.v1`). Online XP is computed by the server but not saved to the account yet. | Needs a profile/XP table (out of scope of the game-modes plan). |
+| 25 | Info | Up to two humans per keyboard locally; four-team FFA and 3v3 modes fill the other bosses with the CPU. Online rooms seat up to 6 humans. | By design. |
+| 26 | Info | No browser playtest of the new mode screens, maps or online lobby was possible in the development session; automated tests cover rules, AI soak per mode, rewards, codec, server lobby/queue/CPU fill and a renderer smoke test for every mode × battlefield. | Run the manual checklist in INKDOM_Game_Modes_Plan.md §12 with `npm run dev:all`. |
