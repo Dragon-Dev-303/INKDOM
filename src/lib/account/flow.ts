@@ -75,7 +75,12 @@ export function friendlyAuthError(msg: string): string {
   if (m.includes('invalid login')) return 'Wrong email or password.';
   if (m.includes('email not confirmed')) return 'Please confirm your email first (check your inbox).';
   if (m.includes('already registered') || m.includes('already been registered')) return 'An account with this email already exists. Sign in instead.';
+  if (m.includes('email address not authorized') || m.includes('email_address_not_authorized')) {
+    return 'We could not send an email to this address yet (the game is in closed testing). Please use Continue with Google, or ask the team to add your email.';
+  }
+  if (m.includes('email rate limit')) return 'Too many sign-up emails were sent in the last hour. Please try again later or use Continue with Google.';
   if (m.includes('rate limit') || m.includes('too many')) return 'Too many attempts. Please wait a minute and try again.';
+  if (m.includes('signups not allowed') || m.includes('signup is disabled')) return 'New accounts are switched off right now. Please try again later.';
   if (m.includes('fetch') || m.includes('network')) return 'Could not reach the sign-in service. Check your connection and try again.';
   return msg;
 }

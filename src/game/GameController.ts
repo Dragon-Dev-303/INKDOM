@@ -6,20 +6,22 @@ import { loadBindings } from './controlsStore';
 import { MatchPresenter } from './presentation/MatchPresenter';
 import { KeyboardInput } from './core/input';
 import { newSeed } from './core/rng';
-import { BUILDING } from './level/building';
+import { getLevel } from './level/maps';
 import { Fx } from './render/fx';
 import { PALETTES, Renderer } from './render/renderer';
 import type { Settings } from './settings';
 import {
-  computeResults, createMatch, debugKillBots, debugSetCapture, debugSetTimer, isMatchOverForUi, stepMatch,
+  computeResults, createMatch, debugKillBots, debugSetCapture, debugSetTimer, forfeitMatch, isMatchOverForUi, stepMatch,
   type MatchResults,
 } from './sim/match';
+import { EMPTY_INPUT } from './sim/types';
 import type { GameEvent, InputFrame, MatchConfig, MatchState } from './sim/types';
 import { MatchLogger, type MatchLogPayload } from './telemetry/matchLog';
 
 export interface ControllerCallbacks {
   onPauseChange: (paused: boolean) => void;
-  onMatchOver: (results: MatchResults, log: MatchLogPayload) => void;
+  /** `log` is null for modes the anonymous playtest log does not cover. */
+  onMatchOver: (results: MatchResults, log: MatchLogPayload | null) => void;
   onMuteToggle: () => void;
 }
 
@@ -44,8 +46,9 @@ export class GameController {
   private slowMo = false;
   private stepOnce = false;
   private presenter: MatchPresenter;
-  private bindings: [Bindings, Bindings] = [loadBindings('localP1'), loadBindings('localP2')];
-  private hints: [ReturnType<typeof controlLabels>, ReturnType<typeof controlLabels>] = [controlLabels(this.bindings[0]), controlLabels(this.bindings[1])];
+  /** Bindings per player slot (null = CPU slot). */
+  private bindings: (Bindings | null)[] = [];
+  private hints: (ReturnType<typeof controlLabels> | null)[] = [];
   private fpsSmooth = 60;
   private stepMs = 0;
   private resizeObs: ResizeObserver | null = null;
@@ -60,7 +63,7 @@ export class GameController {
     private cb: ControllerCallbacks,
     debugAllowed: boolean,
   ) {
-    this.renderer = new Renderer(canvas, BUILDING);
+    this.renderer = new Renderer(canvas, getLevel(config.map));
     this.presenter = new MatchPresenter(this.fx, sfx);
     this.debug = false;
     this.debugAllowed = debugAllowed;
@@ -101,18 +104,20 @@ export class GameController {
   }
 
   /**
-   * Control schemes: vs CPU (one human) uses the one-keyboard 'solo' layout (J K U I O L);
-   * two humans share the keyboard with the local P1/P2 layouts. Remapped keys come from Settings.
+   * Control schemes: one human uses the one-keyboard 'solo' layout (J K U I O L); two humans
+   * share the keyboard with the local P1/P2 layouts (in slot order). Remapped keys come from Settings.
    */
   private loadControls(config: MatchConfig): void {
-    const solo = config.controllers[1] === 'CPU';
-    const schemes: [SchemeId, SchemeId] = solo ? ['solo', 'localP2'] : ['localP1', 'localP2'];
-    this.bindings = [loadBindings(schemes[0]), loadBindings(schemes[1])];
-    this.hints = [controlLabels(this.bindings[0]), controlLabels(this.bindings[1])];
-    this.input.setExtraBindings(this.bindings);
+    const humans = config.players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0);
+    const schemes: SchemeId[] = humans.length <= 1 ? ['solo'] : ['localP1', 'localP2'];
+    this.bindings = config.players.map(() => null);
+    humans.slice(0, 2).forEach((slot, n) => { this.bindings[slot] = loadBindings(schemes[n]); });
+    this.hints = this.bindings.map((b) => (b ? controlLabels(b) : null));
+    this.input.setExtraBindings(this.bindings.filter((b): b is Bindings => !!b));
   }
 
   newMatch(config: MatchConfig): void {
+    if (config.map !== this.config.map) this.renderer = new Renderer(this.canvas, getLevel(config.map));
     this.config = config;
     this.loadControls(config);
     this.state = createMatch(config, newSeed());
@@ -139,6 +144,14 @@ export class GameController {
 
   isPaused(): boolean {
     return this.paused;
+  }
+
+  /** End the match now (training sessions, or "end match" from the pause menu); results follow. */
+  endSession(): void {
+    const events: GameEvent[] = [];
+    forfeitMatch(this.state, null, events);
+    this.presenter.handle(this.state, events, PALETTES[this.settings.colorScheme]);
+    this.setPaused(false);
   }
 
   private onVisibility = () => {
@@ -213,13 +226,12 @@ export class GameController {
   };
 
   private tick() {
-    const p1: InputFrame = this.input.sample(this.bindings[0]);
-    const p2: InputFrame = this.input.sample(this.bindings[1]);
+    const inputs: InputFrame[] = this.bindings.map((b) => (b ? this.input.sample(b) : EMPTY_INPUT));
     this.input.endTick();
     const events: GameEvent[] = [];
-    stepMatch(this.state, [p1, p2], events);
-    const moved = (i: InputFrame) => i.left || i.right || i.up || i.down;
-    this.logger.record(this.state, events, [moved(p1), moved(p2)]);
+    stepMatch(this.state, inputs, events);
+    const moved = (i: InputFrame | undefined) => !!i && (i.left || i.right || i.up || i.down);
+    this.logger.record(this.state, events, [moved(inputs[0]), moved(inputs[1])]);
     this.presenter.handle(this.state, events, PALETTES[this.settings.colorScheme]);
     this.presenter.tickSounds(this.state);
   }

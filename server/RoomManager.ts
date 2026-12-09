@@ -1,15 +1,23 @@
-import { ROOM_CODE_ALPHABET } from '../src/game/net/protocol';
+import { defaultChoices, slotTeams } from '../src/game/modes/build';
+import { getMode } from '../src/game/modes/registry';
+import type { ModeId } from '../src/game/modes/types';
+import { ROOM_CODE_ALPHABET, type RoomSettings } from '../src/game/net/protocol';
 import type { Identity } from './auth';
 import type { MatchStore } from './persistence';
 import { Room, type Conn, type RoomOptions } from './Room';
 
-/** Rooms by code, user → room index, and the quick-match FIFO queue. */
+/** After this long with ≥ 2 players waiting, a quick match opens with CPU bosses in the empty seats. */
+export const QUEUE_FILL_MS = 30_000;
+
+interface Waiting { conn: Conn; since: number }
+
+/** Rooms by code, user → room index, and one quick-match FIFO queue per mode. */
 export class RoomManager {
   rooms = new Map<string, Room>();
   private byUser = new Map<string, string>();
-  private queue: Conn[] = [];
+  private queues = new Map<ModeId, Waiting[]>();
 
-  constructor(private store: MatchStore, private opts: RoomOptions & { maxRooms?: number } = {}) {}
+  constructor(private store: MatchStore, private opts: RoomOptions & { maxRooms?: number; queueFillMs?: number } = {}) {}
 
   private newCode(): string {
     for (;;) {
@@ -24,9 +32,11 @@ export class RoomManager {
     return code ? this.rooms.get(code) ?? null : null;
   }
 
-  create(conn: Conn, quick = false): Room | 'server_full' {
+  create(conn: Conn, modeId: ModeId, settings: Partial<RoomSettings> = {}, quick = false): Room | 'server_full' | 'bad_settings' {
+    const mode = getMode(modeId);
+    if (!mode?.online || (quick ? !mode.online.quick : !mode.online.private)) return 'bad_settings';
     if (this.rooms.size >= (this.opts.maxRooms ?? 500)) return 'server_full';
-    const room = new Room(this.newCode(), conn.identity, quick, this.store, this.opts);
+    const room = new Room(this.newCode(), conn.identity, quick, this.store, this.opts, mode, settings);
     this.rooms.set(room.code, room);
     this.bind(conn, room);
     return room;
@@ -40,11 +50,11 @@ export class RoomManager {
     return room;
   }
 
-  private bind(conn: Conn, room: Room) {
+  private bind(conn: Conn, room: Room, seat?: number) {
     const prev = this.roomOf(conn.identity.userId);
     if (prev && prev !== room) this.leave(conn.identity.userId);
     this.byUser.set(conn.identity.userId, room.code);
-    room.join(conn);
+    room.join(conn, seat);
   }
 
   /** Reconnect: put a returning socket back into its room (if the seat still exists). */
@@ -74,30 +84,70 @@ export class RoomManager {
   }
 
   // ---------------- quick match ----------------
-  enqueue(conn: Conn): void {
+  /** Seats a quick match of this mode needs (its standard layout). */
+  needed(modeId: ModeId): number {
+    const mode = getMode(modeId)!;
+    const c = defaultChoices(mode);
+    return slotTeams(c.teamCount, c.slotsPerTeam).length;
+  }
+
+  enqueue(conn: Conn, modeId: ModeId, now = Date.now()): 'bad_settings' | null {
+    const mode = getMode(modeId);
+    if (!mode?.online?.quick) return 'bad_settings';
     this.dequeue(conn.identity.userId);
-    const partner = this.queue.find((c) => c.identity.userId !== conn.identity.userId);
-    if (partner) {
-      this.dequeue(partner.identity.userId);
-      const room = this.create(partner, true);
-      if (room === 'server_full') { partner.send({ t: 'error', code: 'server_full', message: 'Server is full, try again soon.' }); return; }
-      // Random sides.
-      if (Math.random() < 0.5) room.update(partner.identity.userId, { side: 'DEFENDER' });
-      this.join(conn, room.code);
+    const q = this.queues.get(modeId) ?? [];
+    q.push({ conn, since: now });
+    this.queues.set(modeId, q);
+    if (q.length >= this.needed(modeId)) this.openQuick(modeId, q.length);
+    else this.broadcastQueue(modeId, now);
+    return null;
+  }
+
+  /** Open a quick room for the first `count` players of a queue; seats are shuffled (random teams). */
+  private openQuick(modeId: ModeId, count: number) {
+    const q = this.queues.get(modeId) ?? [];
+    const group = q.splice(0, Math.min(count, this.needed(modeId)));
+    if (group.length === 0) return;
+    const room = this.create(group[0].conn, modeId, {}, true);
+    if (room === 'server_full' || room === 'bad_settings') {
+      for (const w of group) w.conn.send({ t: 'error', code: 'server_full', message: 'Server is full, try again soon.' });
       return;
     }
-    this.queue.push(conn);
-    this.broadcastQueue();
+    // Shuffle seat order so teams are random; the first player was seated by create().
+    const order = room.seats.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    room.update(group[0].conn.identity.userId, { seat: order[0] });
+    // Every other seat is empty now, so order[1..] are free.
+    group.slice(1).forEach((w, k) => this.bind(w.conn, room, order[k + 1]));
+    this.broadcastQueue(modeId);
   }
 
   dequeue(userId: string): void {
-    const before = this.queue.length;
-    this.queue = this.queue.filter((c) => c.identity.userId !== userId);
-    if (this.queue.length !== before) this.broadcastQueue();
+    for (const [modeId, q] of this.queues) {
+      const i = q.findIndex((w) => w.conn.identity.userId === userId);
+      if (i >= 0) {
+        q.splice(i, 1);
+        this.broadcastQueue(modeId);
+      }
+    }
   }
 
-  private broadcastQueue() {
-    for (const c of this.queue) c.send({ t: 'queue', waiting: this.queue.length });
+  private broadcastQueue(modeId: ModeId, now = Date.now()) {
+    const q = this.queues.get(modeId) ?? [];
+    const fill = this.opts.queueFillMs ?? QUEUE_FILL_MS;
+    const fillInMs = q.length >= 2 ? Math.max(0, q[0].since + fill - now) : null;
+    for (const w of q) w.conn.send({ t: 'queue', waiting: q.length, mode: modeId, needed: this.needed(modeId), fillInMs });
+  }
+
+  /** CPU fill: queues where ≥ 2 players have waited long enough open with the players present. */
+  private fillQueues(now: number) {
+    const fill = this.opts.queueFillMs ?? QUEUE_FILL_MS;
+    for (const [modeId, q] of this.queues) {
+      if (q.length >= 2 && now - q[0].since >= fill) this.openQuick(modeId, q.length);
+    }
   }
 
   private cleanup(room: Room) {
@@ -109,6 +159,7 @@ export class RoomManager {
 
   /** Periodic housekeeping: forfeits, idle rooms (2 min with nobody connected). */
   sweep(now = Date.now()): void {
+    this.fillQueues(now);
     for (const room of this.rooms.values()) {
       room.sweep(now);
       if (room.isEmpty() && now - room.lastActive > 120_000 && room.phase !== 'PLAYING') {
@@ -131,7 +182,7 @@ export class RoomManager {
 
   /** Admin: everyone waiting in the quick-match queue. */
   queued(): Identity[] {
-    return this.queue.map((c) => c.identity);
+    return [...this.queues.values()].flatMap((q) => q.map((w) => w.conn.identity));
   }
 
   /** Admin: code of the room a user is seated in. */
@@ -140,7 +191,7 @@ export class RoomManager {
   }
 
   stats() {
-    return { rooms: this.rooms.size, playing: [...this.rooms.values()].filter((r) => r.phase === 'PLAYING').length, queued: this.queue.length };
+    return { rooms: this.rooms.size, playing: [...this.rooms.values()].filter((r) => r.phase === 'PLAYING').length, queued: this.queued().length };
   }
 
   shutdown(): void {

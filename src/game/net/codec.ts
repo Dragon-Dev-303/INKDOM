@@ -5,9 +5,9 @@
  */
 import { MOVES } from '../combat/moves';
 import type {
-  ActionState, CaptureState, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand, Team,
+  ActionState, CaptureState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
 } from '../sim/types';
-import { EMPTY_INPUT } from '../sim/types';
+import { EMPTY_INPUT, TEAMS } from '../sim/types';
 import type { EncodedState } from './protocol';
 
 // ---------------- input bitmask ----------------
@@ -45,7 +45,7 @@ const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
 const MOVE_IDS: readonly string[] = MOVES.map((m) => m.id);
-const TEAMS: readonly Team[] = ['ATTACKER', 'DEFENDER'];
+const REASONS: readonly EndReason[] = ['CAPTURE', 'TIMEOUT', 'SCORE'];
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -58,13 +58,18 @@ const FIGHTER_FIELDS = [
 ] as const;
 
 export function encodeState(s: MatchState): EncodedState {
+  const cpuBits = s.config.players.reduce((bits, p, i) => (p.controller === 'CPU' ? bits | (1 << i) : bits), 0);
   const m = [
     s.tick, PHASES.indexOf(s.phase), s.phaseTick, s.playTicks, s.timeLeftTicks,
     r3(s.capture.progress), CAPTURE.indexOf(s.capture.state), r3(s.capture.peak),
-    COMMANDS.indexOf(s.squads.ATTACKER.command), COMMANDS.indexOf(s.squads.DEFENDER.command),
-    s.winner ? TEAMS.indexOf(s.winner) : -1, s.endReason === 'CAPTURE' ? 0 : s.endReason === 'TIMEOUT' ? 1 : -1,
-    (s.config.controllers[0] === 'CPU' ? 1 : 0) | (s.config.controllers[1] === 'CPU' ? 2 : 0),
+    s.winner ? TEAMS.indexOf(s.winner) : -1, s.endReason ? REASONS.indexOf(s.endReason) : -1, cpuBits,
   ];
+  const o: NonNullable<EncodedState['o']> = {
+    sc: TEAMS.map((t) => r1(s.score[t])),
+    sq: s.squads.map((q) => COMMANDS.indexOf(q.command)),
+  };
+  if (s.ctf.length) o.fl = s.ctf.map((f) => [r3(f.x), r3(f.y), f.carrier, f.atHome ? 1 : 0, f.droppedAt]);
+  if (s.zones.length) o.zn = s.zones.map((z) => [z.owner ? TEAMS.indexOf(z.owner) : -1, z.capturer ? TEAMS.indexOf(z.capturer) : -1, r3(z.progress), z.contested ? 1 : 0]);
   const f = s.fighters.map((x) => [
     r3(x.pos.x), r3(x.pos.y), r1(x.vel.x), r1(x.vel.y), x.facing, x.grounded ? 1 : 0, x.floor, MODES.indexOf(x.mode),
     ACTIONS.indexOf(x.action), x.actionTick, x.actionDuration, x.moveId ? MOVE_IDS.indexOf(x.moveId) : -1,
@@ -72,7 +77,7 @@ export function encodeState(s: MatchState): EncodedState {
     Math.round(x.stamina), Math.round(x.energy), x.comboHits, REACTIONS.indexOf(x.reaction), r3(x.stride),
     x.stats.kos, x.stats.deaths, r1(x.stagger),
   ]);
-  return { m, f };
+  return { m, f, o };
 }
 
 /**
@@ -89,11 +94,27 @@ export function applySnapshot(s: MatchState, e: EncodedState): void {
   s.capture.progress = m[5];
   s.capture.state = CAPTURE[m[6]] ?? 'IDLE';
   s.capture.peak = m[7];
-  s.squads.ATTACKER.command = COMMANDS[m[8]] ?? 'FOLLOW';
-  s.squads.DEFENDER.command = COMMANDS[m[9]] ?? 'FOLLOW';
-  s.winner = m[10] >= 0 ? TEAMS[m[10]] : null;
-  s.endReason = m[11] === 0 ? 'CAPTURE' : m[11] === 1 ? 'TIMEOUT' : null;
-  s.config.controllers = [m[12] & 1 ? 'CPU' : 'HUMAN', m[12] & 2 ? 'CPU' : 'HUMAN'];
+  s.winner = m[8] >= 0 ? TEAMS[m[8]] ?? null : null;
+  s.endReason = REASONS[m[9]] ?? null;
+  s.config.players.forEach((p, i) => { p.controller = m[10] & (1 << i) ? 'CPU' : 'HUMAN'; });
+  const o = e.o;
+  if (o) {
+    TEAMS.forEach((t, i) => { s.score[t] = o.sc[i] ?? 0; });
+    o.sq.forEach((c, i) => { if (s.squads[i]) s.squads[i].command = COMMANDS[c] ?? 'FOLLOW'; });
+    o.fl?.forEach((v, i) => {
+      const f = s.ctf[i];
+      if (!f) return;
+      f.x = v[0]; f.y = v[1]; f.carrier = v[2]; f.atHome = v[3] === 1; f.droppedAt = v[4];
+    });
+    o.zn?.forEach((v, i) => {
+      const z = s.zones[i];
+      if (!z) return;
+      z.owner = v[0] >= 0 ? TEAMS[v[0]] ?? null : null;
+      z.capturer = v[1] >= 0 ? TEAMS[v[1]] ?? null : null;
+      z.progress = v[2];
+      z.contested = v[3] === 1;
+    });
+  }
   e.f.forEach((v, i) => {
     const x: Fighter | undefined = s.fighters[i];
     if (!x || v.length !== FIGHTER_FIELDS.length) return;

@@ -1,4 +1,5 @@
 import type { AABB, FloorId, Team, Vec2 } from '../sim/types';
+export type { Team };
 
 /**
  * Level data for the single beta building (plan §4.8).
@@ -32,7 +33,13 @@ export interface NavEdge {
   dir?: 1 | -1;
 }
 
+/** A territory control point (INKDOM_Game_Modes_Plan.md §4.4). */
+export interface ZoneDef { id: string; name: string; rect: AABB; floor: FloorId }
+
 export interface LevelDef {
+  id: string;
+  name: string;
+  blurb: string;
   bounds: AABB;
   camera: AABB;
   solids: AABB[];
@@ -43,14 +50,26 @@ export interface LevelDef {
   doors: { id: string; rect: AABB }[];
   windows: AABB[];
   pockets: AABB[];
-  housing: AABB;
+  housing?: AABB;
   nav: { nodes: NavNode[]; edges: NavEdge[] };
-  spawns: Record<Team, Vec2[]>;
-  flagZone: AABB;
-  flagPoleX: number;
-  /** Defender bots' match-start HOLD anchors, keyed by bot index 1..3. */
-  homeAnchors: Record<number, { floor: FloorId; x: number }>;
+  /** Spawn points per team (index = spawn slot; extra fighters are offset inward). */
+  spawns: Partial<Record<Team, Vec2[]>>;
+  /** Siege only: rooftop capture zone, flag pole and defender HOLD anchors (bot index 1..3). */
+  flagZone?: AABB;
+  flagPoleX?: number;
+  homeAnchors?: Record<number, { floor: FloorId; x: number }>;
+  /** Capture-the-flag bases (flag home positions) per team. */
+  ctfBases?: Partial<Record<Team, Vec2>>;
+  /** Territory control points. */
+  zones?: ZoneDef[];
+  /** Main structure outline (drawn as interior). */
   building: AABB;
+  /** Extra interior backdrops (drawn before solids). */
+  interiors?: AABB[];
+  /** Background skyline blocks [x, height]. */
+  skyline?: readonly (readonly [number, number])[];
+  /** World x where floor labels are drawn; omitted = no labels. */
+  labelX?: number;
 }
 
 const box = (x0: number, y0: number, x1: number, y1: number): AABB => ({ x0, y0, x1, y1 });
@@ -59,6 +78,9 @@ const pockets = [box(20, 3.7, 24, 8), box(0, 7.7, 4, 12), box(20, 11.7, 24, 16)]
 const housingMass = box(0, 15.7, 4, 19.3);
 
 export const BUILDING: LevelDef = {
+  id: 'tower',
+  name: 'The Tower',
+  blurb: 'Four floors, a roof flag, one switchback staircase and an outside ladder.',
   bounds: box(-12, -1, 26, 21),
   camera: box(-12, -1, 26, 20.2),
   building: box(0, 0, 24, 16),
@@ -155,6 +177,8 @@ export const BUILDING: LevelDef = {
   spawns: {
     ATTACKER: [{ x: -7, y: 0 }, { x: -8.5, y: 0 }, { x: -5.5, y: 0 }, { x: -10, y: 0 }],
     DEFENDER: [{ x: 11, y: 12 }, { x: 9, y: 12 }, { x: 13, y: 12 }, { x: 10, y: 12 }],
+    EMERALD: [{ x: 7, y: 4 }, { x: 6, y: 4 }, { x: 8, y: 4 }, { x: 9, y: 4 }],
+    AMBER: [{ x: 14, y: 8 }, { x: 13, y: 8 }, { x: 15, y: 8 }, { x: 16, y: 8 }],
   },
   flagZone: box(14, 16, 20, 18),
   flagPoleX: 17,
@@ -163,6 +187,8 @@ export const BUILDING: LevelDef = {
     2: { floor: 2, x: 12 },
     3: { floor: 4, x: 17 },
   },
+  skyline: [[-12, 6], [-9.5, 9], [-7, 5], [-5, 11], [-2.5, 7], [25, 8], [27, 12]],
+  labelX: 24.7,
 };
 
 export const floorY = (level: LevelDef, floor: FloorId): number => level.floors[floor].y;

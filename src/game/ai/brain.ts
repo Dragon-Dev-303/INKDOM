@@ -4,13 +4,24 @@ import type { Button } from '../combat/types';
 import { nextRandom, randomInt } from '../core/rng';
 import type { LevelDef } from '../level/building';
 import { attackPhase, currentMove, isAlive, releaseTokensFor } from '../sim/combat';
+import { bodyBox, overlaps } from '../sim/physics';
+import { spawnPoint } from '../sim/spawn';
 import { preferredRange, usableRoutines } from './routines';
 import {
-  EMPTY_INPUT, type BotMemory, type Fighter, type FloorId, type GameEvent, type InputFrame, type MatchState,
+  EMPTY_INPUT, type AiLevel, type BotMemory, type DummyBehavior, type Fighter, type FloorId, type GameEvent, type InputFrame,
+  type MatchState,
 } from '../sim/types';
 import { navigate, type NavGoal, type NavStep } from './nav';
 
 const AI = TUNING.ai;
+
+/** Skill of this AI fighter: the match's AI level for teams without a human, NORMAL otherwise. */
+function skill(state: MatchState, f: Fighter): (typeof TUNING.aiLevels)[AiLevel] {
+  const human = state.config.players.some((p) => p.team === f.team && p.controller === 'HUMAN');
+  return TUNING.aiLevels[human ? 'NORMAL' : state.config.rules.ai];
+}
+
+const isSiege = (state: MatchState) => state.config.rules.objective === 'SIEGE';
 
 export function createBotMemory(): BotMemory {
   return {
@@ -22,8 +33,9 @@ export function createBotMemory(): BotMemory {
 
 const sameSurface = (a: Fighter, b: Fighter) => a.floor === b.floor && a.mode !== 'LADDER' && b.mode !== 'LADDER';
 
+/** The boss leading this fighter's squad. */
 function boss(state: MatchState, f: Fighter): Fighter {
-  return state.fighters.find((o) => o.team === f.team && o.isBoss)!;
+  return state.fighters.find((o) => o.isBoss && o.playerIndex === f.owner) ?? state.fighters.find((o) => o.team === f.team && o.isBoss)!;
 }
 
 /** Convert a nav step into held inputs. */
@@ -90,8 +102,18 @@ function pickTarget(state: MatchState, f: Fighter, mem: BotMemory): Fighter | nu
 /** Decide whether the bot may engage `target` under its current orders (plan §4.7.5). */
 function mayEngage(state: MatchState, f: Fighter, target: Fighter): boolean {
   const dx = Math.abs(target.pos.x - f.pos.x);
-  if (f.isBoss) return f.team === 'ATTACKER' ? dx <= AI.engageRange + 1 : dx <= AI.visionRange;
-  const squad = state.squads[f.team];
+  // CTF: a flag carrier runs home (unless cornered); raiders push for the flag and only
+  // fight what blocks their way; everyone hunts an enemy carrying their flag.
+  if (state.config.rules.objective === 'CTF') {
+    if (carriesFlag(state, f)) return dx <= 1.5;
+    if (state.ctf.some((fl) => fl.carrier === target.id)) return true;
+    if (ctfRaider(state, f)) return dx <= 2.5;
+  }
+  if (f.isBoss) {
+    if (isSiege(state)) return f.team === 'ATTACKER' ? dx <= AI.engageRange + 1 : dx <= AI.visionRange;
+    return dx <= AI.visionRange;
+  }
+  const squad = state.squads[f.owner];
   const b = boss(state, f);
   switch (squad.command) {
     case 'FOLLOW': {
@@ -106,14 +128,97 @@ function mayEngage(state: MatchState, f: Fighter, target: Fighter): boolean {
       return tFromAnchor <= AI.holdEngage || (dx <= 1.5 && tFromAnchor <= AI.holdLeash);
     }
     case 'ATTACK':
-      return f.team === 'ATTACKER' ? dx <= AI.engageRange : true;
+      return isSiege(state) && f.team === 'ATTACKER' ? dx <= AI.engageRange : true;
+  }
+}
+
+const carriesFlag = (state: MatchState, f: Fighter) => state.ctf.some((fl) => fl.carrier === f.id);
+/** CTF roles: one fighter in three guards the base; the others raid (unless their own flag is out). */
+const ctfGuard = (f: Fighter) => f.id % 3 === 2;
+function ctfRaider(state: MatchState, f: Fighter): boolean {
+  if (ctfGuard(f)) return false;
+  const mine = state.ctf.find((fl) => fl.team === f.team);
+  return !mine || mine.atHome || f.id % 2 === 1;
+}
+
+/** Nearest living enemy by a cheap path estimate (|dx| + 8 per floor of difference). */
+function nearestEnemy(state: MatchState, f: Fighter): Fighter | null {
+  let best: Fighter | null = null;
+  let bestCost = Infinity;
+  for (const o of state.fighters) {
+    if (o.team === f.team || !isAlive(o)) continue;
+    const c = Math.abs(o.pos.x - f.pos.x) + 8 * Math.abs(o.floor - f.floor) + (o.isBoss ? 0 : 1);
+    if (c < bestCost) { bestCost = c; best = o; }
+  }
+  return best;
+}
+
+/**
+ * Where an AI fighter heads to play the objective (non-siege modes): CPU bosses always, bots
+ * under the ATTACK order. Deterministic: depends only on the match state.
+ */
+export function objectiveGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | null {
+  const hunt = (): NavGoal | null => {
+    const e = nearestEnemy(state, f);
+    return e ? { floor: e.floor, x: e.pos.x } : null;
+  };
+  switch (state.config.rules.objective) {
+    case 'CTF': {
+      const base = level.ctfBases?.[f.team];
+      const mine = state.ctf.find((fl) => fl.team === f.team);
+      const theirs = state.ctf.find((fl) => fl.team !== f.team);
+      const at = (x: number, y: number): NavGoal => ({ floor: Math.round(y / 4) as FloorId, x });
+      if (carriesFlag(state, f) && base) return at(base.x, base.y);
+      // Our flag is out: chase the carrier or pick it up from the ground.
+      if (mine && !mine.atHome) {
+        if (mine.carrier >= 0) { const c = state.fighters[mine.carrier]; return { floor: c.floor, x: c.pos.x }; }
+        if (f.id % 2 === 0 || !theirs) return at(mine.x, mine.y);
+      }
+      // One fighter in three guards the base; the rest raid the enemy flag (or escort its carrier).
+      if (ctfGuard(f) && base) return at(base.x + (base.x < 0 ? 2 : -2), base.y);
+      if (theirs) {
+        if (theirs.carrier >= 0) { const c = state.fighters[theirs.carrier]; return { floor: c.floor, x: c.pos.x - c.facing * 1.5 }; }
+        // Half the raiders take the upper lane (to its far end, then drop down) so attacks
+        // arrive from two directions instead of jamming the ground lane.
+        const upper = level.floors[1];
+        if (upper && f.id % 2 === 0) {
+          const dir = Math.sign(theirs.x - f.pos.x) || 1;
+          const laneEnd = dir > 0 ? upper.x1 - 1 : upper.x0 + 1;
+          if ((laneEnd - f.pos.x) * dir > 1 && !(f.floor === 1 && (laneEnd - f.pos.x) * dir <= 1)) return { floor: 1, x: laneEnd };
+        }
+        return at(theirs.x, theirs.y);
+      }
+      return hunt();
+    }
+    case 'TERRITORY': {
+      const zones = level.zones ?? [];
+      let best: NavGoal | null = null;
+      let bestCost = Infinity;
+      zones.forEach((z, i) => {
+        const st = state.zones[i];
+        if (!st) return;
+        const inside = overlaps(bodyBox(f), z.rect);
+        const secured = st.owner === f.team && st.progress >= 1 && !st.contested;
+        // One fighter in four stays to guard a zone it already holds; the rest push on.
+        if (secured && !(inside && f.id % 4 === 0)) return;
+        const x = (z.rect.x0 + z.rect.x1) / 2 + ((f.id % 3) - 1) * 0.9;
+        // Spread out: each fighter prefers a different zone when costs are close.
+        const c = Math.abs(x - f.pos.x) + 8 * Math.abs(z.floor - f.floor) + ((f.id + i) % zones.length) * 3 - (inside ? 6 : 0);
+        if (c < bestCost) { bestCost = c; best = { floor: z.floor, x }; }
+      });
+      return best ?? hunt();
+    }
+    default:
+      return hunt();
   }
 }
 
 /** Where the bot should go when not fighting. Null = stay put. */
 function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | null {
-  const flagX = level.flagPoleX;
+  const flagX = level.flagPoleX ?? 0;
+  const siege = isSiege(state);
   if (f.isBoss) {
+    if (!siege) return objectiveGoal(state, f, level);
     // CPU boss behaviour (practice mode and soak tests).
     if (f.team === 'ATTACKER') return { floor: 4, x: flagX + (state.tick % 600 < 300 ? -1 : 1) };
     const threat = state.capture.progress > 0
@@ -122,7 +227,7 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
     const prey = nearestEnemyByPath(state, f, level);
     return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: 4, x: flagX };
   }
-  const squad = state.squads[f.team];
+  const squad = state.squads[f.owner];
   const slot = f.botIndex - 2; // -1, 0, 1
   switch (squad.command) {
     case 'FOLLOW': {
@@ -135,11 +240,24 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
       return a ? { floor: a.floor, x: a.x } : null;
     }
     case 'ATTACK': {
+      if (!siege) return objectiveGoal(state, f, level);
       if (f.team === 'ATTACKER') return { floor: 4, x: flagX + slot * 1.2 };
       const prey = nearestEnemyByPath(state, f, level);
       return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: 4, x: flagX + slot * 1.2 };
     }
   }
+}
+
+/** Training dummy input: stand still, or hold a guard facing the nearest enemy. */
+export function dummyInput(state: MatchState, f: Fighter, behavior: DummyBehavior): InputFrame {
+  const input: InputFrame = { ...EMPTY_INPUT };
+  if (behavior !== 'BLOCK' || !isAlive(f)) return input;
+  const e = nearestEnemy(state, f);
+  if (!e) return input;
+  const towards: 1 | -1 = e.pos.x >= f.pos.x ? 1 : -1;
+  if (f.facing !== towards && f.action === 'NONE') pressFacing(towards, input);
+  else { input.block = true; input.down = e.crouching; }
+  return input;
 }
 
 function nearestEnemyByPath(state: MatchState, f: Fighter, level: LevelDef): Fighter | null {
@@ -171,7 +289,7 @@ function dropTokens(state: MatchState, f: Fighter, exceptTarget: number): void {
 }
 
 function forceRespawnBot(state: MatchState, f: Fighter, level: LevelDef): void {
-  const sp = level.spawns[f.team][f.isBoss ? 0 : f.botIndex];
+  const sp = spawnPoint(level, f.team, f.spawnSlot);
   f.pos = { x: sp.x, y: sp.y };
   f.prevPos = { x: sp.x, y: sp.y };
   f.vel = { x: 0, y: 0 };
@@ -237,7 +355,8 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   if (decide) {
     const t = pickTarget(state, f, mem);
     if (t && t.id !== mem.targetId) {
-      mem.reactionReadyTick = tick + randomInt(state, AI.reactionMinTicks, AI.reactionMaxTicks);
+      const sk = skill(state, f);
+      mem.reactionReadyTick = tick + randomInt(state, sk.reactionMin, sk.reactionMax);
     }
     target = t && mayEngage(state, f, t) ? t : null;
     mem.targetId = target ? target.id : -1;
@@ -254,8 +373,8 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   // --- Move to command goal ---
   const goal = commandGoal(state, f, level);
   if (!goal) { mem.fsm = 'IDLE'; resetStuck(mem, tick); return input; }
-  mem.fsm = f.isBoss || state.squads[f.team].command !== 'FOLLOW' ? 'MOVE' : 'FOLLOW';
-  const allowDrops = f.team === 'DEFENDER';
+  mem.fsm = f.isBoss || state.squads[f.owner]?.command !== 'FOLLOW' ? 'MOVE' : 'FOLLOW';
+  const allowDrops = !isSiege(state) || f.team === 'DEFENDER';
   const r = navigate(level, f, goal, allowDrops, AI.nodeReach);
   if (r.step.kind === 'arrived' || r.cost < 1) {
     mem.fsm = 'IDLE';
@@ -279,6 +398,7 @@ function fightInput(
   const towards: 1 | -1 = dx >= 0 ? 1 : -1;
   const away: 1 | -1 = dx >= 0 ? -1 : 1;
   const hasToken = holdsToken(state, f, target.id);
+  const sk = skill(state, f);
 
   if (f.mode === 'STAIR') {
     // Fighting on stairs: walk along the slope toward the target.
@@ -290,11 +410,11 @@ function fightInput(
     const def = currentMove(target);
     if (def && dist <= 0.6 + def.hit.reach * target.scale + 0.4) {
       const roll = nextRandom(state);
-      if (roll < AI.dodgeChance && f.stamina > 40 && f.mode === 'GROUND') {
+      if (roll < AI.dodgeChance * sk.dodge && f.stamina > 40 && f.mode === 'GROUND') {
         input.dodgePressed = true;
         return input;
       }
-      if (roll < AI.dodgeChance + AI.blockChance) {
+      if (roll < AI.dodgeChance * sk.dodge + AI.blockChance * sk.block) {
         mem.blockUntil = tick + (def.frames.startup - target.actionTick) + def.frames.active + 2;
         input.block = true;
         mem.blockLow = def.hit.height === 'low';
@@ -320,7 +440,7 @@ function fightInput(
   }
   if (f.facing !== towards) { pressFacing(towards, input); return input; }
 
-  if (decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision) {
+  if (decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
     const routine = chooseRoutine(state, f, dist);
     if (routine) {
       mem.routine = [...routine];

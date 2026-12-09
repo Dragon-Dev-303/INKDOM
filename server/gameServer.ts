@@ -6,7 +6,7 @@ import { handleAdminRequest, type AdminContext, type Maintenance } from './admin
 import type { Authenticator, Identity } from './auth';
 import type { MatchStore } from './persistence';
 import { RoomManager } from './RoomManager';
-import type { Conn, RoomOptions } from './Room';
+import type { Conn, RoomError, RoomOptions } from './Room';
 
 export interface GameServerOptions extends RoomOptions {
   port: number;
@@ -18,6 +18,8 @@ export interface GameServerOptions extends RoomOptions {
   log?: (msg: string) => void;
   /** Bearer token for the /admin HTTP API (ADMIN_API_TOKEN). Unset = admin API disabled. */
   adminToken?: string;
+  /** Quick-match CPU fill delay (default QUEUE_FILL_MS = 30 s). */
+  queueFillMs?: number;
 }
 
 export interface GameServer { http: Server; wss: WebSocketServer; rooms: RoomManager; port: number; maintenance: Maintenance; close(): Promise<void> }
@@ -111,7 +113,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         if (msg.v !== PROTOCOL_VERSION) { fail('bad_version', `Server speaks protocol ${PROTOCOL_VERSION}. Please reload the page.`); ws.close(4002); return; }
         const id = await opts.auth.verify(msg.token);
         if (id === 'banned') { fail('banned', 'This account is suspended. Contact support if you think this is a mistake.'); ws.close(4005); return; }
-        if (!id) { fail('unauthorized', 'Please sign in to play online.'); ws.close(4003); return; }
+        if (!id) { fail('unauthorized', msg.token ? 'Your sign-in could not be verified. Sign out, sign in again, then retry.' : 'Please sign in to play online.'); ws.close(4003); return; }
         identity = id;
         clearTimeout(helloTimer);
         // One live socket per user: the newest wins.
@@ -142,6 +144,10 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
     return maintenance.message || 'The server is in maintenance: new matches are paused. Matches in progress continue.';
   }
 
+  function reply(conn: Conn, err: RoomError | null | undefined) {
+    if (err) conn.send({ t: 'error', ...err });
+  }
+
   function handle(conn: Conn, msg: ClientMsg) {
     const uid = conn.identity.userId;
     // Maintenance: no new rooms, joins or queueing. Seated players (and reconnects) are unaffected.
@@ -152,8 +158,9 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
     switch (msg.t) {
       case 'ping': conn.send({ t: 'pong', c: msg.c, s: Date.now() }); return;
       case 'room.create': {
-        const r = rooms.create(conn);
+        const r = rooms.create(conn, msg.mode, msg.settings);
         if (r === 'server_full') conn.send({ t: 'error', code: 'server_full', message: 'Server is full, try again soon.' });
+        else if (r === 'bad_settings') conn.send({ t: 'error', code: 'bad_settings', message: 'That mode cannot be played in an online room.' });
         return;
       }
       case 'room.join': {
@@ -162,10 +169,14 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         else if (r === 'room_full') conn.send({ t: 'error', code: 'room_full', message: 'That room is full or already playing.' });
         return;
       }
-      case 'queue.join': rooms.enqueue(conn); return;
+      case 'queue.join':
+        if (rooms.enqueue(conn, msg.mode)) conn.send({ t: 'error', code: 'bad_settings', message: 'That mode has no quick match.' });
+        return;
       case 'queue.leave': rooms.dequeue(uid); return;
       case 'room.leave': rooms.leave(uid); conn.send({ t: 'room.closed', reason: 'left' }); return;
-      case 'room.update': rooms.roomOf(uid)?.update(uid, msg); return;
+      case 'room.update': reply(conn, rooms.roomOf(uid)?.update(uid, msg)); return;
+      case 'room.settings': reply(conn, rooms.roomOf(uid)?.changeSettings(uid, msg.settings)); return;
+      case 'room.start': reply(conn, rooms.roomOf(uid)?.hostStart(uid)); return;
       case 'rematch': rooms.roomOf(uid)?.rematch(uid); return;
       case 'input': rooms.roomOf(uid)?.input(uid, msg.bits); return;
       case 'hello': return;

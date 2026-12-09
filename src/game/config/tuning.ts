@@ -5,7 +5,7 @@
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 
-export const BUILD_VERSION = '0.11.0-alpha';
+export const BUILD_VERSION = '0.13.0-alpha';
 
 export const TUNING = {
   match: {
@@ -97,6 +97,22 @@ export const TUNING = {
     stuck: { repathTicks: 120, teleportTicks: 300, respawnTicks: 600, progressEpsilon: 0.5 },
   },
   fx: { shakeAmount: 0.08, shakeTicks: 6, maxParticles: 200, hitFlashTicks: 5 },
+  /** Objective rules for the game modes (INKDOM_Game_Modes_Plan.md §4.3). */
+  modes: {
+    ctf: { touchRadius: 0.9, baseRadius: 1.2, returnSeconds: 20 },
+    territory: { captureSeconds: 5, pointsPerSecond: 1 },
+    /** Extra fighters beyond a team's spawn list are offset this far inward per wrap. */
+    spawnSpread: 0.7,
+  },
+  /**
+   * AI skill multipliers, applied to AI fighters on teams with no human player.
+   * Reaction ticks replace ai.reactionMin/MaxTicks; chances multiply ai.*Chance.
+   */
+  aiLevels: {
+    EASY: { reactionMin: 16, reactionMax: 24, block: 0.5, attack: 0.6, dodge: 0.5 },
+    NORMAL: { reactionMin: 9, reactionMax: 15, block: 1, attack: 1, dodge: 1 },
+    HARD: { reactionMin: 6, reactionMax: 10, block: 1.6, attack: 1.3, dodge: 1.5 },
+  },
 } as const;
 
 export const secondsToTicks = (s: number): number => Math.round(s * TICK_RATE);

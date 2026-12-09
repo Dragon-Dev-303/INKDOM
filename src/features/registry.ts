@@ -41,7 +41,7 @@ export const STATUS_LABELS: Record<FeatureStatus, string> = { live: 'Live', prev
 export const FEATURES: readonly FeatureDef[] = [
   // Play
   { id: 'hub', title: 'Hub', route: '/', group: 'play', status: 'live', icon: '🏠', description: 'Your boss, quick play, daily rewards and news.', gdd: '§16 Main hub' },
-  { id: 'play', title: 'Play local', route: '/play', group: 'play', status: 'live', icon: '⚔️', description: 'Local siege: solo vs bots or two players on one keyboard.', gdd: '§2, §13', fullScreen: true },
+  { id: 'play', title: 'Game modes', route: '/play', group: 'play', status: 'live', icon: '⚔️', description: '11 modes: duels, team battles, free-for-all, siege, capture the flag, territory, alliance war, vs AI, training and custom battles.', gdd: '§2, §13', fullScreen: true },
   { id: 'online', title: 'Play online', route: '/online', group: 'play', status: 'live', icon: '🌐', description: 'Quick match or a private room with a friend.', gdd: '§13, Plan §4', fullScreen: true },
   { id: 'tutorial', title: 'Training', route: '/tutorial', group: 'play', status: 'preview', icon: '🎓', description: 'Movement, combat, combos, squad orders and flag capture.', gdd: '§13 Tutorial' },
   { id: 'moves', title: 'Move list', route: '/moves', group: 'play', status: 'live', icon: '🥋', description: 'Every move with inputs and frame data, from the move database.', gdd: 'Plan §2.2' },

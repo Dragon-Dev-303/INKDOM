@@ -4,6 +4,7 @@ import { TUNING } from '../config/tuning';
 import type { LevelDef } from '../level/building';
 import type { ResolvedCosmetics, WeaponStyle } from '../config/shop';
 import { attackPhase, hitbox, hurtbox, isAlive } from '../sim/combat';
+import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
 import { drawHat } from './cosmetics';
@@ -14,12 +15,29 @@ const BLEND_TICKS = 4;
 /** Impacts and strikes must read instantly: blending into them would soften the hit. */
 const FAST_BLEND: Partial<Record<Fighter['action'], number>> = { HITSTUN: 1, BLOCKSTUN: 1, GUARDBREAK: 1, ATTACK: 2 };
 
-export interface Palette { attacker: string; defender: string; attackerDark: string; defenderDark: string; outline: number }
+export interface Palette {
+  attacker: string; defender: string; attackerDark: string; defenderDark: string;
+  emerald: string; amber: string; emeraldDark: string; amberDark: string;
+  outline: number;
+}
 
 export const PALETTES: Record<'standard' | 'highContrast', Palette> = {
-  standard: { attacker: '#E4572E', defender: '#2E86DE', attackerDark: '#9E3A1E', defenderDark: '#1D5C9C', outline: 0 },
-  highContrast: { attacker: '#FFB000', defender: '#00B3FF', attackerDark: '#B37B00', defenderDark: '#007DB3', outline: 1 },
+  standard: {
+    attacker: '#E4572E', defender: '#2E86DE', attackerDark: '#9E3A1E', defenderDark: '#1D5C9C',
+    emerald: '#22C55E', amber: '#EAB308', emeraldDark: '#15803D', amberDark: '#A16207', outline: 0,
+  },
+  highContrast: {
+    attacker: '#FFB000', defender: '#00B3FF', attackerDark: '#B37B00', defenderDark: '#007DB3',
+    emerald: '#7CFF6B', amber: '#FF6BD6', emeraldDark: '#3DA82F', amberDark: '#B3329A', outline: 1,
+  },
 };
+
+export function teamColor(pal: Palette, team: Team): string {
+  return team === 'ATTACKER' ? pal.attacker : team === 'DEFENDER' ? pal.defender : team === 'EMERALD' ? pal.emerald : pal.amber;
+}
+export function teamDark(pal: Palette, team: Team): string {
+  return team === 'ATTACKER' ? pal.attackerDark : team === 'DEFENDER' ? pal.defenderDark : team === 'EMERALD' ? pal.emeraldDark : pal.amberDark;
+}
 
 export interface Banner { text: string; sub?: string; color: string; until: number; start: number }
 export interface Toast { text: string; color: string; until: number }
@@ -62,7 +80,6 @@ const COLORS = {
   muted: '#9CA3AF',
 };
 
-const SKYLINE = [[-12, 6], [-9.5, 9], [-7, 5], [-5, 11], [-2.5, 7], [25, 8], [27, 12]] as const;
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -119,7 +136,7 @@ export class Renderer {
     ctx.save();
     ctx.translate(shake.x * this.scale, shake.y * this.scale);
     this.drawWorld(state);
-    this.drawFlag(state, opt);
+    this.drawObjective(state, opt);
     const order = [...state.fighters].sort((a, b) => Number(isAlive(a)) - Number(isAlive(b)) || Number(a.isBoss) - Number(b.isBoss));
     for (const f of order) this.drawFighter(state, f, alpha, opt);
     this.drawFx(fx);
@@ -154,11 +171,11 @@ export class Renderer {
     g.addColorStop(1, COLORS.skyBottom);
     ctx.fillStyle = g;
     ctx.fillRect(this.sx(cam.x0), this.sy(cam.y1), (cam.x1 - cam.x0) * this.scale, (cam.y1 - cam.y0) * this.scale);
-    for (const [x, hgt] of SKYLINE) this.rect(x, 0, x + 2.2, hgt, COLORS.skyline);
+    for (const [x, hgt] of L.skyline ?? []) this.rect(x, 0, x + 2.2, hgt, COLORS.skyline);
 
     this.rect(cam.x0, cam.y0, cam.x1, 0, COLORS.street);
-    this.rect(L.building.x0, 0, L.building.x1, L.building.y1, COLORS.interior);
-    this.rect(L.housing.x0, L.housing.y0, L.housing.x1, L.housing.y1, COLORS.interior);
+    const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
+    for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, COLORS.interior);
 
     // Solids (skip ground and invisible world walls).
     for (let i = 3; i < L.solids.length; i++) {
@@ -219,13 +236,91 @@ export class Renderer {
     ctx.font = `600 ${Math.max(10, 0.45 * this.scale)}px system-ui, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    for (const f of L.floors) ctx.fillText(f.name, this.sx(24.7), this.sy(f.y + 0.8));
+    if (L.labelX !== undefined) for (const f of L.floors) ctx.fillText(f.name, this.sx(L.labelX), this.sy(f.y + 0.8));
     void state;
+  }
+
+  private drawObjective(state: MatchState, opt: RenderOptions) {
+    switch (state.config.rules.objective) {
+      case 'SIEGE': this.drawFlag(state, opt); break;
+      case 'CTF': this.drawCtf(state, opt); break;
+      case 'TERRITORY': this.drawZones(state, opt); break;
+      default: break;
+    }
+  }
+
+  /** A pennant on a pole standing at (x, y). */
+  private pennant(x: number, y: number, color: string, now: number, height = 2.4) {
+    const ctx = this.ctx;
+    this.line({ x, y }, { x, y: y + height }, 0.07, '#D1D5DB');
+    const wave = Math.sin(now / 200 + x) * 0.08;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(this.sx(x), this.sy(y + height));
+    ctx.lineTo(this.sx(x + 1.2), this.sy(y + height - 0.25 + wave));
+    ctx.lineTo(this.sx(x), this.sy(y + height - 0.6));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawCtf(state: MatchState, opt: RenderOptions) {
+    const L = this.level;
+    for (const team of state.teams) {
+      const b = L.ctfBases?.[team];
+      if (!b) continue;
+      const col = teamColor(opt.palette, team);
+      this.ctx.globalAlpha = 0.25;
+      this.rect(b.x - 1.2, b.y, b.x + 1.2, b.y + 0.12, col);
+      this.ctx.globalAlpha = 0.1;
+      this.rect(b.x - 1.2, b.y, b.x + 1.2, b.y + 2.6, col);
+      this.ctx.globalAlpha = 1;
+    }
+    for (const fl of state.ctf) {
+      const col = teamColor(opt.palette, fl.team);
+      if (fl.carrier >= 0) {
+        const c = state.fighters[fl.carrier];
+        if (c) this.pennant(c.pos.x - c.facing * 0.35, c.pos.y + 1.2 * c.scale, col, opt.now, 1.6);
+      } else {
+        this.pennant(fl.x, fl.y, col, opt.now);
+        if (!fl.atHome) {
+          const ctx = this.ctx;
+          ctx.font = `800 ${Math.max(9, 0.32 * this.scale)}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = COLORS.text;
+          ctx.fillText('DROPPED', this.sx(fl.x + 0.5), this.sy(fl.y + 2.8));
+        }
+      }
+    }
+  }
+
+  private drawZones(state: MatchState, opt: RenderOptions) {
+    const ctx = this.ctx;
+    (this.level.zones ?? []).forEach((z, i) => {
+      const st = state.zones[i];
+      if (!st) return;
+      const r = z.rect;
+      const owner = st.owner ? teamColor(opt.palette, st.owner) : '#9CA3AF';
+      const pulse = st.contested ? 0.2 + 0.1 * Math.sin(opt.now / 90) : 0.14;
+      ctx.globalAlpha = pulse;
+      this.rect(r.x0, r.y0, r.x1, r.y1, st.contested ? '#ff5577' : owner);
+      ctx.globalAlpha = 1;
+      this.rect(r.x0, r.y0, r.x1, r.y0 + 0.08, owner);
+      // Progress bar under the label, in the capturing team's colour.
+      const bw = r.x1 - r.x0;
+      this.rect(r.x0, r.y1 + 0.15, r.x1, r.y1 + 0.3, 'rgba(0,0,0,0.6)');
+      if (st.capturer) this.rect(r.x0, r.y1 + 0.15, r.x0 + bw * st.progress, r.y1 + 0.3, teamColor(opt.palette, st.capturer));
+      ctx.font = `900 ${Math.max(10, 0.5 * this.scale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = owner;
+      ctx.fillText(`${z.id}`, this.sx((r.x0 + r.x1) / 2), this.sy(r.y1 + 0.75));
+    });
   }
 
   private drawFlag(state: MatchState, opt: RenderOptions) {
     const L = this.level;
     const z = L.flagZone;
+    if (!z || L.flagPoleX === undefined) return;
     const cap = state.capture;
     const pulse = cap.state === 'CAPTURING' ? 0.12 + 0.08 * Math.sin(opt.now / 120) : cap.state === 'CONTESTED' ? 0.18 : 0.08;
     this.ctx.globalAlpha = pulse + 0.1;
@@ -234,15 +329,16 @@ export class Renderer {
     this.rect(z.x0, z.y0, z.x1, z.y0 + 0.08, COLORS.flag);
 
     const x = L.flagPoleX;
-    this.line({ x, y: 16 }, { x, y: 19.4 }, 0.08, '#D1D5DB');
+    const py = z.y0;
+    this.line({ x, y: py }, { x, y: py + 3.4 }, 0.08, '#D1D5DB');
     const color = mixColor(opt.palette.defender, opt.palette.attacker, cap.progress);
     const ctx = this.ctx;
     ctx.fillStyle = color;
     ctx.beginPath();
     const wave = Math.sin(opt.now / 200) * 0.08;
-    ctx.moveTo(this.sx(x), this.sy(19.4));
-    ctx.lineTo(this.sx(x + 1.6), this.sy(19.1 + wave));
-    ctx.lineTo(this.sx(x), this.sy(18.6));
+    ctx.moveTo(this.sx(x), this.sy(py + 3.4));
+    ctx.lineTo(this.sx(x + 1.6), this.sy(py + 3.1 + wave));
+    ctx.lineTo(this.sx(x), this.sy(py + 2.6));
     ctx.closePath();
     ctx.fill();
   }
@@ -261,8 +357,8 @@ export class Renderer {
     } else if (f.spawnProtected && Math.floor(state.tick / 6) % 2 === 0) a = 0.4;
 
     const flashing = state.tick < f.flashUntil;
-    const base = f.team === 'ATTACKER' ? pal.attacker : pal.defender;
-    const dark = f.team === 'ATTACKER' ? pal.attackerDark : pal.defenderDark;
+    const base = teamColor(pal, f.team);
+    const dark = teamDark(pal, f.team);
     const front = flashing ? '#FFFFFF' : base;
     const back = flashing ? '#DDDDDD' : dark;
     const pose = this.blendedPose(f, poseFor(f, state.tick), state.tick);
@@ -368,7 +464,7 @@ export class Renderer {
   private drawMarkers(state: MatchState, f: Fighter, x: number, y: number, j: Joints, opt: RenderOptions, a: number) {
     const ctx = this.ctx;
     const pal = opt.palette;
-    const color = f.team === 'ATTACKER' ? pal.attacker : pal.defender;
+    const color = teamColor(pal, f.team);
     const topY = y + Math.max(j.head.y + 0.25, 0.6) + 0.15;
     const cx = this.sx(x);
     const cy = this.sy(topY + 0.25);
@@ -381,8 +477,12 @@ export class Renderer {
     ctx.beginPath();
     if (f.team === 'ATTACKER') {
       ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy + r * 0.8); ctx.lineTo(cx - r, cy + r * 0.8); ctx.closePath();
-    } else {
+    } else if (f.team === 'DEFENDER') {
       ctx.rect(cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7);
+    } else if (f.team === 'EMERALD') {
+      ctx.arc(cx, cy, r * 0.95, 0, Math.PI * 2);
+    } else {
+      ctx.moveTo(cx, cy - r * 1.1); ctx.lineTo(cx + r, cy); ctx.lineTo(cx, cy + r * 1.1); ctx.lineTo(cx - r, cy); ctx.closePath();
     }
     ctx.fill();
     ctx.stroke();
@@ -398,12 +498,13 @@ export class Renderer {
       ctx.moveTo(cx - r, crY + r * 0.5); ctx.lineTo(cx - r, crY - r * 0.3); ctx.lineTo(cx - r * 0.5, crY + r * 0.1);
       ctx.lineTo(cx, crY - r * 0.5); ctx.lineTo(cx + r * 0.5, crY + r * 0.1); ctx.lineTo(cx + r, crY - r * 0.3);
       ctx.lineTo(cx + r, crY + r * 0.5); ctx.closePath(); ctx.fill();
-      const tag = state.config.controllers[f.playerIndex as 0 | 1] === 'CPU' ? 'CPU' : `P${f.playerIndex + 1}`;
+      const full = playerLabel(state, f.playerIndex, this.names);
+      const tag = full.length > 10 ? `${full.slice(0, 9)}…` : full;
       ctx.fillStyle = COLORS.text;
       ctx.fillText(tag, cx + r * 2.3, cy);
     } else {
       ctx.fillStyle = COLORS.text;
-      const cmd = state.squads[f.team].command[0];
+      const cmd = state.squads[f.owner]?.command[0] ?? '';
       ctx.fillText(`${f.botIndex}${cmd}`, cx + r * 2.6, cy);
     }
     // Health bar.
@@ -491,37 +592,47 @@ export class Renderer {
     const pal = opt.palette;
     ctx.textBaseline = 'middle';
 
-    const panelW = Math.min(w * 0.36, 460);
-    this.teamPanel(state, 'ATTACKER', 10, 8, panelW, fs, pal.attacker);
-    this.teamPanel(state, 'DEFENDER', w - panelW - 10, 8, panelW, fs, pal.defender);
+    const classic = state.config.rules.objective === 'SIEGE' && state.config.players.length === 2;
+    if (classic) {
+      const panelW = Math.min(w * 0.36, 460);
+      this.teamPanel(state, 'ATTACKER', 10, 8, panelW, fs, pal.attacker);
+      this.teamPanel(state, 'DEFENDER', w - panelW - 10, 8, panelW, fs, pal.defender);
+    } else {
+      this.squadPanels(state, fs, pal);
+    }
 
     // Timer.
+    const unlimited = state.config.rules.timerSeconds <= 0;
     const secs = Math.ceil(state.timeLeftTicks / 60);
-    const timer = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-    const tw = fs * 5.2;
+    const timer = unlimited ? 'TRAINING' : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    const tw = unlimited ? fs * 8 : fs * 5.2;
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     roundRect(ctx, w / 2 - tw / 2, 8, tw, fs * 2.3, 8);
     ctx.fill();
-    ctx.fillStyle = secs <= 30 ? '#ef4444' : COLORS.text;
-    ctx.font = `800 ${fs * 1.6}px system-ui, sans-serif`;
+    ctx.fillStyle = !unlimited && secs <= 30 ? '#ef4444' : COLORS.text;
+    ctx.font = `800 ${fs * (unlimited ? 1.2 : 1.6)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(timer, w / 2, 8 + fs * 1.15);
 
-    // Capture bar.
-    const cap = state.capture;
-    const bw = Math.min(w * 0.24, 320);
     const by = 8 + fs * 2.6;
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, w / 2 - bw / 2 - 6, by, bw + 12, fs * 2.2, 6);
-    ctx.fill();
-    ctx.fillStyle = '#374151';
-    ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw, fs * 0.75);
-    ctx.fillStyle = cap.state === 'CONTESTED' ? '#ff5577' : COLORS.flag;
-    ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw * cap.progress, fs * 0.75);
-    ctx.font = `700 ${fs * 0.8}px system-ui, sans-serif`;
-    ctx.fillStyle = COLORS.text;
-    const label = cap.state === 'IDLE' ? 'FLAG' : cap.state;
-    ctx.fillText(`${label}  ${Math.round(cap.progress * 100)}%`, w / 2, by + fs * 0.55);
+    if (state.config.rules.objective === 'SIEGE') {
+      // Capture bar.
+      const cap = state.capture;
+      const bw = Math.min(w * 0.24, 320);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      roundRect(ctx, w / 2 - bw / 2 - 6, by, bw + 12, fs * 2.2, 6);
+      ctx.fill();
+      ctx.fillStyle = '#374151';
+      ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw, fs * 0.75);
+      ctx.fillStyle = cap.state === 'CONTESTED' ? '#ff5577' : COLORS.flag;
+      ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw * cap.progress, fs * 0.75);
+      ctx.font = `700 ${fs * 0.8}px system-ui, sans-serif`;
+      ctx.fillStyle = COLORS.text;
+      const label = cap.state === 'IDLE' ? 'FLAG' : cap.state;
+      ctx.fillText(`${label}  ${Math.round(cap.progress * 100)}%`, w / 2, by + fs * 0.55);
+    } else {
+      this.scoreBoard(state, w / 2, by, fs, pal);
+    }
 
     // Toasts.
     let ty = by + fs * 3;
@@ -537,9 +648,10 @@ export class Renderer {
       ty += fs * 1.6;
     }
 
-    // Player footers.
-    this.playerFooter(state, 0, fs, opt);
-    this.playerFooter(state, 1, fs, opt);
+    // Player footers: both slots in two-player matches, otherwise the (up to two) humans.
+    const players = state.config.players;
+    const footers = players.length <= 2 ? players.map((_, i) => i) : players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0).slice(0, 2);
+    footers.forEach((p, side) => this.playerFooter(state, p, side as 0 | 1, fs, opt));
 
     // Banners.
     for (const b of opt.banners) {
@@ -588,10 +700,8 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.font = `800 ${fs}px system-ui, sans-serif`;
     ctx.fillStyle = color;
-    const shape = team === 'ATTACKER' ? '▲' : '■';
-    const ctrl = state.config.controllers[boss.playerIndex as 0 | 1];
-    const name = this.names?.[boss.playerIndex as 0 | 1];
-    const who = ctrl === 'CPU' ? 'CPU' : name ? name : `P${boss.playerIndex + 1}`;
+    const shape = TEAM_SHAPE[team];
+    const who = playerLabel(state, boss.playerIndex, this.names);
     ctx.fillText(`${shape} ${team === 'ATTACKER' ? 'ATTACKERS' : 'DEFENDERS'} · ${who}`, x + 10, y + fs * 0.9);
 
     const barX = x + 10;
@@ -636,22 +746,136 @@ export class Renderer {
     });
   }
 
-  private playerFooter(state: MatchState, player: 0 | 1, fs: number, opt: RenderOptions) {
+  /** Generic team panels: teams alternate left/right; each boss gets a health row and squad pips. */
+  private squadPanels(state: MatchState, fs: number, pal: Palette) {
     const ctx = this.ctx;
-    const boss = state.fighters.find((f) => f.isBoss && f.playerIndex === player)!;
-    const ctrl = state.config.controllers[player];
-    const color = boss.team === 'ATTACKER' ? opt.palette.attacker : opt.palette.defender;
+    const w = this.w;
+    const pw = Math.min(w * 0.3, 380);
+    const colY: [number, number] = [8, 8];
+    state.teams.forEach((team, ti) => {
+      const side = ti % 2;
+      const x = side === 0 ? 10 : w - pw - 10;
+      const y = colY[side];
+      const color = teamColor(pal, team);
+      const bosses = state.fighters.filter((f) => f.isBoss && f.team === team);
+      const rowH = fs * 1.55;
+      const ph = fs * 1.6 + bosses.length * rowH + fs * 0.3;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      roundRect(ctx, x, y, pw, ph, 8);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${fs * 0.95}px system-ui, sans-serif`;
+      ctx.fillStyle = color;
+      ctx.fillText(`${TEAM_SHAPE[team]} ${teamLabel(state, team, this.names)}`, x + 10, y + fs * 0.85);
+      ctx.textAlign = 'right';
+      ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+      ctx.fillText(String(Math.floor(state.score[team])), x + pw - 10, y + fs * 0.85);
+      bosses.forEach((b, i) => {
+        const ry = y + fs * 1.6 + i * rowH;
+        const barX = x + 10;
+        const barW = pw - 20;
+        ctx.textAlign = 'left';
+        ctx.font = `700 ${fs * 0.62}px system-ui, sans-serif`;
+        ctx.fillStyle = COLORS.muted;
+        const bots = state.fighters.filter((f) => f.owner === b.playerIndex && !f.isBoss);
+        const up = bots.filter((f) => isAlive(f)).length;
+        const name = playerLabel(state, b.playerIndex, this.names);
+        ctx.fillText(`${name}${bots.length ? ` · squad ${up}/${bots.length}` : ''} · ${b.stats.kos} KO`, barX, ry + fs * 0.3);
+        ctx.fillStyle = '#1f2937';
+        ctx.fillRect(barX, ry + fs * 0.65, barW, fs * 0.55);
+        ctx.fillStyle = isAlive(b) ? color : '#4b5563';
+        ctx.fillRect(barX, ry + fs * 0.65, barW * (b.hp / b.maxHp), fs * 0.55);
+        if (!isAlive(b)) {
+          ctx.fillStyle = COLORS.text;
+          ctx.font = `700 ${fs * 0.5}px system-ui, sans-serif`;
+          ctx.fillText(`KO — respawn ${Math.max(0, Math.ceil((b.respawnAt - state.tick) / 60))}`, barX + 4, ry + fs * 0.93);
+        }
+      });
+      colY[side] += ph + 6;
+    });
+  }
+
+  /** Objective scoreboard under the timer for non-siege modes. */
+  private scoreBoard(state: MatchState, cx: number, y: number, fs: number, pal: Palette) {
+    const ctx = this.ctx;
+    const rules = state.config.rules;
+    const zones = this.level.zones ?? [];
+    let line2 = '';
+    if (rules.objective === 'TRAINING') line2 = '';
+    else if (rules.scoreLimit > 0) line2 = `FIRST TO ${rules.scoreLimit}`;
+    else line2 = 'MOST POINTS WINS';
+    if (rules.objective === 'CTF') line2 = `CAPTURE ${rules.scoreLimit}`;
+    const items = state.teams.map((t) => ({ text: `${TEAM_SHAPE[t]} ${Math.floor(state.score[t])}`, color: teamColor(pal, t) }));
+    if (rules.objective === 'TRAINING') {
+      const t = state.config.players.find((p) => p.controller === 'HUMAN')?.team ?? state.teams[0];
+      items.splice(0, items.length, { text: `KOs ${state.score[t]}`, color: COLORS.text });
+    }
+    ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+    const gap = fs * 1.2;
+    const widths = items.map((it) => ctx.measureText(it.text).width);
+    const total = widths.reduce((a, b) => a + b, 0) + gap * (items.length - 1);
+    const bw = Math.max(total + fs * 1.6, fs * 9);
+    const extraRow = rules.objective === 'CTF' || (rules.objective === 'TERRITORY' && zones.length > 0);
+    const bh = fs * (line2 ? 2.2 : 1.5) + (extraRow ? fs * 1.1 : 0);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    roundRect(ctx, cx - bw / 2, y, bw, bh, 6);
+    ctx.fill();
+    ctx.textBaseline = 'middle';
+    let x = cx - total / 2;
+    items.forEach((it, i) => {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = it.color;
+      ctx.fillText(it.text, x, y + fs * 0.75);
+      x += widths[i] + gap;
+    });
+    if (line2) {
+      ctx.textAlign = 'center';
+      ctx.font = `700 ${fs * 0.6}px system-ui, sans-serif`;
+      ctx.fillStyle = COLORS.muted;
+      ctx.fillText(line2, cx, y + fs * 1.65);
+    }
+    if (!extraRow) return;
+    const ry = y + fs * (line2 ? 2.2 : 1.5) + fs * 0.35;
+    ctx.font = `800 ${fs * 0.62}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    if (rules.objective === 'CTF') {
+      const parts = state.ctf.map((fl) => ({
+        text: `${TEAM_SHAPE[fl.team]} ${fl.carrier >= 0 ? 'TAKEN' : fl.atHome ? 'HOME' : 'DROPPED'}`,
+        color: teamColor(pal, fl.team),
+      }));
+      parts.forEach((p, i) => {
+        ctx.fillStyle = p.color;
+        ctx.fillText(p.text, cx + (i - (parts.length - 1) / 2) * fs * 6, ry);
+      });
+    } else {
+      zones.forEach((z, i) => {
+        const st = state.zones[i];
+        ctx.fillStyle = st?.contested ? '#ff5577' : st?.owner ? teamColor(pal, st.owner) : COLORS.muted;
+        ctx.fillText(`${z.id}${st?.contested ? '!' : ''}`, cx + (i - (zones.length - 1) / 2) * fs * 2.4, ry);
+      });
+    }
+  }
+
+  private playerFooter(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {
+    const ctx = this.ctx;
+    const boss = state.fighters.find((f) => f.isBoss && f.playerIndex === player);
+    if (!boss) return;
+    const ctrl = state.config.players[player]?.controller ?? 'CPU';
+    const color = teamColor(opt.palette, boss.team);
     // Online: only the local player's hints are given (null = don't show).
-    const L = opt.controlHints ? opt.controlHints[player] : (player === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
-    const cmd = state.squads[boss.team].command;
+    const L = opt.controlHints ? opt.controlHints[player] : (side === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
+    const hasSquad = state.fighters.some((f) => f.owner === player && !f.isBoss);
+    const cmd = state.squads[player]?.command ?? 'FOLLOW';
     const weapon = boss.weapon === 'IRON_BAR' ? 'IRON BAR' : boss.weapon === 'SHORT_SWORD' ? 'SWORD' : 'FISTS';
-    const who = this.names?.[player] ?? `P${player + 1}`;
+    const who = playerLabel(state, player, this.names);
+    const squadText = hasSquad ? ` · squad ${cmd}` : '';
     const main = ctrl === 'CPU'
-      ? `CPU · ${boss.team} · squad ${cmd} · ${weapon}`
-      : `${who} · squad ${cmd}${L ? ` [${L.command}]` : ''} · ${weapon}`;
+      ? `CPU · ${teamLabel(state, boss.team, this.names)}${squadText} · ${weapon}`
+      : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''} · ${weapon}`;
     const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : 'weapon'} · ${L.special} special · ${L.block} block · ${L.dodge} dodge`;
-    const x = player === 0 ? 12 : this.w - 12;
-    ctx.textAlign = player === 0 ? 'left' : 'right';
+    const x = side === 0 ? 12 : this.w - 12;
+    ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
     ctx.fillStyle = color;
     const showHint = opt.showHints && ctrl === 'HUMAN' && !!hint;

@@ -4,11 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
 import { formatInputs, listMoveDocs } from '@/game/combat/movelist';
 import { BUILD_VERSION, TUNING } from '@/game/config/tuning';
-import type { MatchResults } from '@/game/sim/match';
-import type { Controller, MatchConfig, WeaponId } from '@/game/sim/types';
 import { DEFAULT_SETTINGS, type Settings } from '@/game/settings';
 import type { FeedbackPayload } from '@/lib/api';
-import MapPreview from './MapPreview';
+import { modesByCategory } from '@/game/modes/registry';
 
 /** Keyboard navigation for menus: arrows move focus, Esc goes back, first button autofocuses. */
 export function MenuCard({ children, onBack, narrow, overlay }: { children: ReactNode; onBack?: () => void; narrow?: boolean; overlay?: boolean }) {
@@ -57,7 +55,7 @@ export function HomeScreen(props: {
       <p className="subtitle">Beta</p>
       {props.touchOnly && <div className="notice">This beta needs a desktop keyboard (two players share one keyboard).</div>}
       <div className="menu">
-        <button className="btn primary" onClick={props.onPlay} data-autofocus>PLAY LOCAL</button>
+        <button className="btn primary" onClick={props.onPlay} data-autofocus>GAME MODES</button>
         <button className="btn" onClick={props.onShop}>SHOP</button>
         <button className="btn" onClick={props.onHowTo}>HOW TO PLAY</button>
         <button className="btn" onClick={props.onSettings}>SETTINGS</button>
@@ -107,7 +105,19 @@ function ComboTable() {
 export function HowToContent() {
   return (
     <>
-      <h3>Objective</h3>
+      <h3>Game modes</h3>
+      <ul className="tips">
+        {modesByCategory().map((c) => (
+          <li key={c.category}>
+            <strong>{c.title}</strong>: {c.modes.map((m) => m.title).join(', ')}.
+          </li>
+        ))}
+        <li><strong>Deathmatch</strong> modes score KOs; the first team to the score limit wins, the leader wins at time-out, a tie is a draw.</li>
+        <li><strong>Capture the Flag</strong>: touch the enemy flag to carry it, bring it to your own base while your flag is home. A KO drops it; touching your dropped flag returns it (it also returns by itself after {TUNING.modes.ctf.returnSeconds} s).</li>
+        <li><strong>Territory</strong>: stand alone in a zone for {TUNING.modes.territory.captureSeconds} s to take it. Each zone you hold scores {TUNING.modes.territory.pointsPerSecond} point per second. Two teams in a zone freeze it.</li>
+        <li>Each mode&apos;s briefing lists its rules, battlefields, durations and XP rewards. Ranked modes add XP to your career level.</li>
+      </ul>
+      <h3>Building Siege</h3>
       <p>
         <strong style={{ color: 'var(--attacker)' }}>▲ Attackers</strong> start in the street. Fight up through four floors and stand in the
         rooftop flag zone. Hold it with <strong>no defender inside</strong> for {TUNING.match.captureSeconds} seconds to win.
@@ -126,9 +136,9 @@ export function HowToContent() {
       </div>
       <h3>Squad commands (cycle with your command key)</h3>
       <ul className="tips">
-        <li><strong>FOLLOW</strong>: your 3 bots stay with you and fight enemies near you.</li>
+        <li><strong>FOLLOW</strong>: your bots stay with you and fight enemies near you.</li>
         <li><strong>HOLD</strong>: bots guard the spot where you gave the order.</li>
-        <li><strong>ATTACK</strong>: attacker bots push to the flag; defender bots hunt the nearest attacker.</li>
+        <li><strong>ATTACK</strong>: bots play the objective: in siege attackers push to the flag and defenders hunt; in other modes they hunt, raid flags or take zones.</li>
       </ul>
       <h3>Tips</h3>
       <ul className="tips">
@@ -193,85 +203,12 @@ function Toggle({ id, label, checked, onChange }: { id: string; label: string; c
   );
 }
 
-// ---------------- Match setup ----------------
-export function SetupScreen({ config, onChange, onStart, onBack, cosmetics }: {
-  config: MatchConfig; onChange: (c: MatchConfig) => void; onStart: () => void; onBack: () => void;
-  /** Shown when the signed-in player has equipped cosmetics. */
-  cosmetics?: { player: 0 | 1; onPlayer: (p: 0 | 1) => void };
-}) {
-  const teamOf = (p: 0 | 1) => (p === 0 ? config.p1Team : config.p1Team === 'ATTACKER' ? 'DEFENDER' : 'ATTACKER');
-  const setWeapon = (p: 0 | 1, w: WeaponId) => {
-    const weapons = [...config.weapons] as [WeaponId, WeaponId];
-    weapons[p] = w;
-    onChange({ ...config, weapons });
-  };
-  const setController = (c: Controller) => onChange({ ...config, controllers: ['HUMAN', c] });
-  const box = (p: 0 | 1) => {
-    const team = teamOf(p);
-    const cls = team === 'ATTACKER' ? 'attacker' : 'defender';
-    return (
-      <div className={`player-box ${cls}`}>
-        <h4>
-          <span>{p === 0 ? 'Player 1 (WASD)' : 'Player 2 (Arrows)'}</span>
-          <span className={`tag ${cls}`}>{team === 'ATTACKER' ? '▲ ATTACKER' : '■ DEFENDER'}</span>
-        </h4>
-        {p === 0 && (
-          <div className="field">
-            <label>Side</label>
-            <div className="segmented">
-              <button className={`btn${config.p1Team === 'ATTACKER' ? ' active' : ''}`} onClick={() => onChange({ ...config, p1Team: 'ATTACKER' })}>Attacker</button>
-              <button className={`btn${config.p1Team === 'DEFENDER' ? ' active' : ''}`} onClick={() => onChange({ ...config, p1Team: 'DEFENDER' })}>Defender</button>
-            </div>
-          </div>
-        )}
-        {p === 1 && (
-          <div className="field">
-            <label>Controlled by</label>
-            <div className="segmented">
-              <button className={`btn${config.controllers[1] === 'HUMAN' ? ' active' : ''}`} onClick={() => setController('HUMAN')}>Human</button>
-              <button className={`btn${config.controllers[1] === 'CPU' ? ' active' : ''}`} onClick={() => setController('CPU')}>CPU (practice)</button>
-            </div>
-          </div>
-        )}
-        <div className="field">
-          <label>Weapon</label>
-          <div className="segmented">
-            <button className={`btn${config.weapons[p] === 'FISTS' ? ' active' : ''}`} onClick={() => setWeapon(p, 'FISTS')}>Fists</button>
-            <button className={`btn${config.weapons[p] === 'SHORT_SWORD' ? ' active' : ''}`} onClick={() => setWeapon(p, 'SHORT_SWORD')}>Short sword</button>
-            <button className={`btn${config.weapons[p] === 'IRON_BAR' ? ' active' : ''}`} onClick={() => setWeapon(p, 'IRON_BAR')}>Iron bar</button>
-          </div>
-        </div>
-      </div>
-    );
-  };
-  return (
-    <MenuCard onBack={onBack}>
-      <h2>Match setup</h2>
-      <div className="setup-grid">{box(0)}{box(1)}</div>
-      {cosmetics && (
-        <div className="field center-field">
-          <label>My cosmetics on</label>
-          <div className="segmented">
-            <button className={`btn${cosmetics.player === 0 ? ' active' : ''}`} onClick={() => cosmetics.onPlayer(0)}>Player 1</button>
-            <button className={`btn${cosmetics.player === 1 ? ' active' : ''}`} onClick={() => cosmetics.onPlayer(1)}>Player 2</button>
-          </div>
-        </div>
-      )}
-      <div className="preview"><MapPreview /></div>
-      <p className="muted small" style={{ textAlign: 'center' }}>
-        Capture: {TUNING.match.captureSeconds}s uncontested · Timer: {Math.floor(TUNING.match.timerSeconds / 60)}:00 · Each boss leads 3 bots ·
-        Fists use the full combo set; the sword is quick with reach; the bar breaks blocks. Vs CPU you play with J/K/U/I/O/L.
-      </p>
-      <div className="row spread">
-        <button className="btn" onClick={onBack}>BACK</button>
-        <button className="btn primary" onClick={onStart} data-autofocus>START MATCH</button>
-      </div>
-    </MenuCard>
-  );
-}
-
 // ---------------- Pause ----------------
-export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => void; onRestart: () => void; onQuit: () => void }) {
+export function PauseMenu({ onResume, onRestart, onQuit, onEndSession }: {
+  onResume: () => void; onRestart: () => void; onQuit: () => void;
+  /** Training: finish the session and show its results. */
+  onEndSession?: () => void;
+}) {
   const [showControls, setShowControls] = useState(false);
   if (showControls) {
     return (
@@ -287,49 +224,11 @@ export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => voi
       <h2 className="pause-title">PAUSED</h2>
       <div className="menu">
         <button className="btn primary" onClick={onResume} data-autofocus>RESUME</button>
+        {onEndSession && <button className="btn" onClick={onEndSession}>END SESSION</button>}
         <button className="btn" onClick={onRestart}>RESTART MATCH</button>
         <button className="btn" onClick={() => setShowControls(true)}>CONTROLS</button>
         <button className="btn" onClick={onQuit}>QUIT TO HOME</button>
       </div>
-    </MenuCard>
-  );
-}
-
-// ---------------- Results ----------------
-export function ResultsScreen(props: {
-  results: MatchResults; score: [number, number]; uploadStatus: string;
-  onRematch: () => void; onSwap: () => void; onHome: () => void; onFeedback: () => void; onDownload: () => void;
-}) {
-  const r = props.results;
-  const cls = r.winner === 'ATTACKER' ? 'attacker' : 'defender';
-  const mins = Math.floor(r.durationSeconds / 60);
-  const secs = Math.floor(r.durationSeconds % 60);
-  const label = (p: (typeof r.players)[number]) => (p.controller === 'CPU' ? 'CPU' : `P${p.player + 1}`);
-  return (
-    <MenuCard onBack={props.onHome}>
-      <p className={`winner ${cls}`}>{r.winner === 'ATTACKER' ? '▲ ATTACKERS WIN' : '■ DEFENDERS WIN'}</p>
-      <p className="reason">{r.reason === 'CAPTURE' ? 'FLAG CAPTURED' : 'BUILDING HELD'}</p>
-      <table className="stats">
-        <tbody>
-          <tr><th>Duration</th><td>{mins}:{String(secs).padStart(2, '0')}</td></tr>
-          <tr><th>Peak capture</th><td>{Math.round(r.peakCapture * 100)}%</td></tr>
-          <tr><th>Team KOs</th><td>Attackers {r.kos.ATTACKER} · Defenders {r.kos.DEFENDER}</td></tr>
-          {r.players.map((p) => (
-            <tr key={p.player}><th>{label(p)} ({p.team === 'ATTACKER' ? 'ATK' : 'DEF'})</th><td>{p.kos} KOs / {p.deaths} deaths</td></tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="score">Session score · P1 {props.score[0]} – {props.score[1]} P2</p>
-      <div className="row">
-        <button className="btn primary" onClick={props.onRematch} data-autofocus>REMATCH</button>
-        <button className="btn" onClick={props.onSwap}>SWAP SIDES</button>
-        <button className="btn" onClick={props.onHome}>HOME</button>
-      </div>
-      <div className="row">
-        <button className="link" onClick={props.onFeedback}>Give feedback</button>
-        <button className="link" onClick={props.onDownload}>Download match log</button>
-      </div>
-      <p className="status-line">{props.uploadStatus}</p>
     </MenuCard>
   );
 }

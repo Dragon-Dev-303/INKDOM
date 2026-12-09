@@ -197,7 +197,10 @@ describe('sign-in / sign-up form validation (A-2)', () => {
     expect(friendlyAuthError('Invalid login credentials')).toBe('Wrong email or password.');
     expect(friendlyAuthError('Email not confirmed')).toMatch(/confirm your email/);
     expect(friendlyAuthError('User already registered')).toMatch(/already exists/);
-    expect(friendlyAuthError('Email rate limit exceeded')).toMatch(/Too many attempts/);
+    expect(friendlyAuthError('Email rate limit exceeded')).toMatch(/Too many sign-up emails/);
+    expect(friendlyAuthError('Request rate limit reached')).toMatch(/Too many attempts/);
+    expect(friendlyAuthError('Email address not authorized')).toMatch(/closed testing/);
+    expect(friendlyAuthError('Signups not allowed for this instance')).toMatch(/switched off/);
     expect(friendlyAuthError('Failed to fetch')).toMatch(/Could not reach/);
     expect(friendlyAuthError('Something odd')).toBe('Something odd');
   });
@@ -387,8 +390,16 @@ describe('after signing in, players join the game (A-6)', () => {
     const p = new Player(server.port);
     const closed = p.closed();
     await p.hello(null);
-    expect((await p.wait('error')).code).toBe('unauthorized');
+    const e = await p.wait('error');
+    expect(e.code).toBe('unauthorized');
+    expect(e.message).toMatch(/Please sign in/);
     expect(await closed).toBe(4003);
+  });
+
+  it('a stale or unverifiable sign-in gets a clear message', async () => {
+    const p = new Player(server.port);
+    await p.hello('expired-token');
+    expect((await p.wait('error')).message).toMatch(/could not be verified/);
   });
 
   it('two new accounts sign up, sign in, join a private room and start a match', async () => {
@@ -404,7 +415,7 @@ describe('after signing in, players join the game (A-6)', () => {
     expect(wa).toMatchObject({ name: 'alice_ink', guest: false });
     expect(wb).toMatchObject({ name: 'bob_ink', guest: false });
 
-    a.send({ t: 'room.create' });
+    a.send({ t: 'room.create', mode: 'siege' });
     const room = await a.wait('room');
     b.send({ t: 'room.join', code: room.room.code });
     const full = await a.wait('room', (m) => m.room.seats.every((s) => s));
@@ -428,9 +439,9 @@ describe('after signing in, players join the game (A-6)', () => {
     await d.hello(tokenD);
     await c.wait('welcome');
     await d.wait('welcome');
-    c.send({ t: 'queue.join' });
+    c.send({ t: 'queue.join', mode: 'siege' });
     await c.wait('queue');
-    d.send({ t: 'queue.join' });
+    d.send({ t: 'queue.join', mode: 'siege' });
     const r = await d.wait('room', (m) => m.room.quick && m.room.seats.every((s) => s));
     expect(r.room.seats.map((s) => s!.name).sort()).toEqual(['cara_ink', 'dan_ink']);
     c.close();

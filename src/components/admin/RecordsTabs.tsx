@@ -2,13 +2,18 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { getMode } from '@/game/modes/registry';
 import { UUID_RE } from '@/lib/admin/rules';
 import { fmtDuration } from '../hub/format';
 import { Chip, Empty, ErrorNote, Loading, Pips } from '../hub/ui';
 import { adminUrl, type AuditRow, type FeedbackRow, type OnlineMatchRow, type Paged, type PlaytestMatchRow } from './api';
 import { fmtWhen, Pager, shortId, useAdminData } from './shared';
 
-const Side = ({ team }: { team: string }) => <Chip tone={team === 'ATTACKER' ? 'attacker' : 'defender'}>{team === 'ATTACKER' ? 'Attacker' : 'Defender'}</Chip>;
+const TEAM_LABEL: Record<string, string> = { ATTACKER: 'Attacker', DEFENDER: 'Defender', EMERALD: 'Green', AMBER: 'Gold' };
+const Side = ({ team }: { team: string | null }) => (team
+  ? <Chip tone={team === 'ATTACKER' ? 'attacker' : team === 'DEFENDER' ? 'defender' : undefined}>{TEAM_LABEL[team] ?? team}</Chip>
+  : <Chip>Draw</Chip>);
+const REASON: Record<string, string> = { CAPTURE: 'flag capture', TIMEOUT: 'timeout', SCORE: 'score limit' };
 
 const PlayerLink = ({ id, name }: { id: string | null; name: string | null }) =>
   id ? <Link href={`/admin/players/${id}`}>{name ?? shortId(id)}</Link> : <span className="muted">{name ?? 'guest'}</span>;
@@ -17,15 +22,16 @@ export function OnlineMatchTable({ rows }: { rows: OnlineMatchRow[] }) {
   return (
     <div className="hub-table-wrap">
       <table className="hub-table">
-        <thead><tr><th>When</th><th>Attacker</th><th>Defender</th><th>Winner</th><th className="hub-hide-sm">Ended by</th><th className="num">Length</th><th className="num hub-hide-sm">KOs A–D</th><th className="num hub-hide-sm">Drops</th></tr></thead>
+        <thead><tr><th>When</th><th>Mode</th><th>Team 1</th><th>Team 2</th><th>Winner</th><th className="hub-hide-sm">Ended by</th><th className="num">Length</th><th className="num hub-hide-sm">KOs 1–2</th><th className="num hub-hide-sm">Drops</th></tr></thead>
         <tbody>
           {rows.map((m) => (
             <tr key={m.id}>
               <td className="small">{fmtWhen(m.created_at)}{m.room_code && <div className="muted adm-mono">{m.room_code}</div>}</td>
+              <td className="small">{getMode(m.mode ?? 'siege')?.title ?? m.mode}</td>
               <td><PlayerLink id={m.attacker_user} name={m.attacker_name} /></td>
               <td><PlayerLink id={m.defender_user} name={m.defender_name} /></td>
               <td><Side team={m.winner} /></td>
-              <td className="hub-hide-sm small">{m.reason === 'CAPTURE' ? 'flag capture' : 'timeout'}</td>
+              <td className="hub-hide-sm small">{REASON[m.reason] ?? m.reason}</td>
               <td className="num">{fmtDuration(Number(m.duration_seconds))}</td>
               <td className="num hub-hide-sm">{m.attacker_kos}–{m.defender_kos}</td>
               <td className="num hub-hide-sm">{m.disconnects || ''}</td>
