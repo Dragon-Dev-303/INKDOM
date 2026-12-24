@@ -5,37 +5,31 @@ import { DT } from './config/tuning';
 import { loadBindings } from './controlsStore';
 import { KeyboardInput } from './core/input';
 import { getLevel } from './level/maps';
-import { applySnapshot, encodeInput, settle } from './net/codec';
+import { encodeInput } from './net/codec';
+import { OnlineView } from './net/onlineView';
 import type { OnlineClient } from './net/OnlineClient';
-import { SNAPSHOT_EVERY_TICKS, type ServerMsg } from './net/protocol';
+import type { ServerMsg } from './net/protocol';
 import { MatchPresenter } from './presentation/MatchPresenter';
 import { Fx } from './render/fx';
 import { PALETTES, Renderer } from './render/renderer';
 import type { Settings } from './settings';
-import { createMatch } from './sim/match';
-import type { MatchState } from './sim/types';
 
 /**
  * Online match view (INKDOM_v2_Plan.md §4.3): samples the local keyboard at 60 Hz and sends
- * input frames; renders the server's 30 Hz snapshots with interpolation; plays server events
- * through the shared presenter. No local simulation (the server is authoritative).
- * Client-side prediction can be added behind `predict()` later without changing the server.
+ * input frames, draws what net/onlineView.ts makes of the server's snapshots, and plays the
+ * events through the shared presenter. The server is authoritative.
  */
 export class OnlineGameController {
   private renderer: Renderer;
   private input = new KeyboardInput();
   private fx = new Fx();
   private presenter: MatchPresenter;
-  private state: MatchState;
+  private view: OnlineView;
   private bindings: Bindings = loadBindings('solo');
   private hints = controlLabels(this.bindings);
   private raf = 0;
   private last = 0;
   private acc = 0;
-  private seq = 0;
-  private snapAt = 0;
-  private snapInterval = (SNAPSHOT_EVERY_TICKS * 1000) / 60;
-  private first = true;
   private unsub: () => void;
   private resizeObs: ResizeObserver | null = null;
   private fps = 60;
@@ -50,8 +44,7 @@ export class OnlineGameController {
     private onMenu: () => void,
   ) {
     this.renderer = new Renderer(canvas, getLevel(start.config.map));
-    this.state = createMatch(start.config, start.seed);
-    this.state.timeLeftTicks = start.timeLeftTicks;
+    this.view = new OnlineView(start);
     this.names = start.names;
     this.you = start.you;
     this.presenter = new MatchPresenter(this.fx, sfx, () => this.names);
@@ -70,14 +63,7 @@ export class OnlineGameController {
   }
 
   private onMessage(m: ServerMsg) {
-    if (m.t !== 'snap') return;
-    applySnapshot(this.state, m.s);
-    if (this.first) { settle(this.state); this.first = false; }
-    const now = performance.now();
-    if (this.snapAt) this.snapInterval = this.snapInterval * 0.9 + Math.min(200, now - this.snapAt) * 0.1;
-    this.snapAt = now;
-    this.presenter.handle(this.state, m.ev, PALETTES[this.settings.colorScheme]);
-    this.presenter.tickSounds(this.state);
+    if (m.t === 'snap') this.view.receive(m, performance.now());
   }
 
   start(): void {
@@ -109,18 +95,22 @@ export class OnlineGameController {
     while (this.acc >= DT && n < 4) {
       const frame = this.input.sample(this.bindings);
       this.input.endTick();
-      this.client.send({ t: 'input', seq: this.seq++, bits: encodeInput(frame) });
+      const { seq, events } = this.view.input(frame);
+      this.client.sendInput(seq, encodeInput(frame));
+      this.presenter.handle(this.view.state, events, PALETTES[this.settings.colorScheme]);
       this.acc -= DT;
       n++;
     }
     if (n === 4) this.acc = 0;
     this.fx.update(dt);
 
-    const alpha = this.snapAt ? Math.min(1, (now - this.snapAt) / Math.max(16, this.snapInterval)) : 1;
-    const hints: (ReturnType<typeof controlLabels> | null)[] = this.state.config.players.map(() => null);
-    hints[this.you] = this.hints;
     const nowMs = performance.now();
-    this.renderer.render(this.state, alpha, this.fx, {
+    const state = this.view.state;
+    this.presenter.handle(state, this.view.advance(nowMs), PALETTES[this.settings.colorScheme]);
+    this.presenter.tickSounds(state);
+    const hints: (ReturnType<typeof controlLabels> | null)[] = state.config.players.map(() => null);
+    hints[this.you] = this.hints;
+    this.view.drawn(nowMs, this.acc / DT, () => this.renderer.render(state, this.view.alpha(nowMs), this.fx, {
       palette: PALETTES[this.settings.colorScheme],
       showHints: this.settings.showHints,
       debug: false,
@@ -133,9 +123,10 @@ export class OnlineGameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: hints,
+      you: this.you,
       follow: this.settings.closeCamera ? [this.you] : undefined,
       playerNames: this.names,
-    });
+    }));
     this.presenter.prune(nowMs);
   };
 }

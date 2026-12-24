@@ -1,6 +1,7 @@
 /**
  * Inkdom game server entry point.  Run: `npm run server` (dev: `npm run dev:server`).
- * Env: PORT (default 3001), ALLOWED_ORIGINS (comma list), ALLOW_GUESTS=true (dev only),
+ * Env: PORT (default 3001), ALLOWED_ORIGINS (comma list), ALLOW_GUESTS=true (development and home-network games),
+ * SNAPSHOT_HZ (30 or 60, default 30), LAN_URL (address shown in invites; set by scripts/lan.mjs),
  * SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SECRET_KEY (verify players, save results),
  * ADMIN_API_TOKEN (enables the /admin HTTP API used by the web admin panel; long random string).
  */
@@ -22,7 +23,7 @@ if (!process.env.SUPABASE_SECRET_KEY) {
 
 async function main() {
   const server = await startGameServer({
-    port, origins, auth: supabaseAuthenticator({ allowGuests }), store: supabaseMatchStore, adminToken,
+    port, origins, lanUrl: process.env.LAN_URL || undefined, snapshotEvery: process.env.SNAPSHOT_HZ === '60' ? 1 : undefined, auth: supabaseAuthenticator({ allowGuests }), store: supabaseMatchStore, adminToken,
   });
   const shutdown = async () => {
     console.log('[game] shutting down');

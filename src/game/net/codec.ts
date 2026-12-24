@@ -1,21 +1,25 @@
 /**
- * Binary-friendly encodings for the online protocol (INKDOM_v2_Plan.md §4.2, T-N01):
- * InputFrame ⇄ 15-bit mask, MatchState → compact numeric snapshot → applied onto a client
+ * Numeric encodings for the online protocol (INKDOM_v2_Plan.md §4.2, T-N01), packed by binary.ts:
+ * InputFrame ⇄ 17-bit mask, MatchState → compact numeric snapshot → applied onto a client
  * MatchState. Only render-relevant fields travel; AI memory, RNG and input logs stay on the server.
  */
-import { MOVES } from '../combat/moves';
+import { MOVES, OBJECT_MOVES } from '../combat/moves';
 import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
   ActionState, CaptureState, DoorState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
 } from '../sim/types';
 import { EMPTY_INPUT, TEAMS } from '../sim/types';
+import { getLevel } from '../level/maps';
+import { partsOf } from '../sim/damage';
+import { GONE } from '../sim/objects';
 import { addBot, startingBots } from '../sim/match';
-import type { EncodedState } from './protocol';
+import type { Button, RelDir } from '../combat/types';
+import type { EncodedState, OwnState } from './protocol';
 
 // ---------------- input bitmask ----------------
 const INPUT_KEYS: readonly (keyof InputFrame)[] = [
   'left', 'right', 'up', 'down', 'jumpPressed', 'punchPressed', 'kickPressed', 'heavyPressed',
-  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed',
+  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed', 'repair', 'grabPressed',
 ];
 /** Edge-triggered fields (must never be dropped; merged when frames are coalesced). */
 export const PRESS_KEYS: readonly (keyof InputFrame)[] = INPUT_KEYS.filter((k) => k.endsWith('Pressed'));
@@ -46,10 +50,14 @@ const COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK'];
 const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
-const MOVE_IDS: readonly string[] = MOVES.map((m) => m.id);
+const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES].map((m) => m.id);
 const REASONS: readonly EndReason[] = ['CAPTURE', 'TIMEOUT', 'SCORE'];
 
 const DOORS: readonly DoorState['state'][] = ['LOCKED', 'UNLOCKED', 'BROKEN'];
+
+/** Building damage travels as 0..20 per part (-1 = carried off), 24 parts to a row. */
+const PART_STEPS = 20;
+const PARTS_PER_ROW = 24;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -58,8 +66,38 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 const FIGHTER_FIELDS = [
   'x', 'y', 'vx', 'vy', 'facing', 'grounded', 'floor', 'mode', 'action', 'actionTick', 'actionDuration', 'move',
   'hp', 'invulnUntil', 'spawnProtected', 'flashUntil', 'deathTick', 'respawnAt', 'crouching', 'stamina', 'energy',
-  'comboHits', 'reaction', 'stride', 'kos', 'deaths', 'stagger', 'ammo', 'reloadAt', 'aim',
+  'comboHits', 'reaction', 'stride', 'kos', 'deaths', 'stagger', 'ammo', 'reloadAt', 'aim', 'repairing', 'carry',
 ] as const;
+/** Steps per unit of each field above in the binary packets (binary.ts). */
+export const FIGHTER_SCALE: readonly number[] = FIGHTER_FIELDS.map((k) => ({
+  x: 1000, y: 1000, stride: 1000, aim: 1000, vx: 10, vy: 10, hp: 10, stagger: 10,
+} as Partial<Record<string, number>>)[k] ?? 1);
+
+// ---------------- a player's own fighter ----------------
+const BUTTONS: readonly Button[] = ['P', 'K', 'H', 'W', 'S'];
+const DIRS: readonly RelDir[] = ['N', 'F', 'B', 'D', 'U'];
+/** Scales of OwnState.v, in the order written by encodeOwn. */
+export const OWN_SCALE: readonly number[] = [1, 1000, 1000, 100, 100, 1, 1, 1, 10000, 1, 1, 1, 1, 1, 1, 1];
+
+/** The fields only the owner needs, to continue their own fighter ahead of the server. */
+export function encodeOwn(f: Fighter, ack: number): OwnState {
+  return {
+    v: [ack, f.vel.x, f.vel.y, f.stamina, f.energy, f.hitstop, f.dashTicks, f.stairId, f.stairS, f.ladderId, f.buffer.jump,
+      f.staminaRegenAt, f.dodgeReadyAt, f.lastGroundedTick, f.lastHitTick, f.attackHitIds.length],
+    log: f.inputLog.map((p) => [BUTTONS.indexOf(p.b), DIRS.indexOf(p.dir), p.air ? 1 : 0, p.tick, p.used ? 1 : 0]),
+  };
+}
+
+export function applyOwn(f: Fighter, own: OwnState): void {
+  const v = own.v;
+  if (v.length !== OWN_SCALE.length) return;
+  f.vel = { x: v[1], y: v[2] };
+  f.stamina = v[3]; f.energy = v[4]; f.hitstop = v[5]; f.dashTicks = v[6];
+  f.stairId = v[7]; f.stairS = v[8]; f.ladderId = v[9]; f.buffer.jump = v[10];
+  f.staminaRegenAt = v[11]; f.dodgeReadyAt = v[12]; f.lastGroundedTick = v[13]; f.lastHitTick = v[14];
+  f.attackHitIds = Array.from({ length: Math.min(64, v[15]) }, () => -1); // only "did it land" matters here
+  f.inputLog = own.log.map(([b, dir, air, tick, used]) => ({ b: BUTTONS[b] ?? 'P', dir: DIRS[dir] ?? DIRS[0], air: air === 1, tick, used: used === 1 }));
+}
 
 export function encodeState(s: MatchState): EncodedState {
   const cpuBits = s.config.players.reduce((bits, p, i) => (p.controller === 'CPU' ? bits | (1 << i) : bits), 0);
@@ -75,7 +113,14 @@ export function encodeState(s: MatchState): EncodedState {
   if (s.ctf.length) o.fl = s.ctf.map((f) => [r3(f.x), r3(f.y), f.carrier, f.atHome ? 1 : 0, f.droppedAt]);
   if (s.zones.length) o.zn = s.zones.map((z) => [z.owner ? TEAMS.indexOf(z.owner) : -1, z.capturer ? TEAMS.indexOf(z.capturer) : -1, r3(z.progress), z.contested ? 1 : 0]);
   if (s.doors.length) o.dr = s.doors.map((d) => [DOORS.indexOf(d.state), r1(d.hp), d.hitTick]);
-  if (s.shots.length) o.sh = s.shots.map((b) => [b.id, b.owner, MOVE_IDS.indexOf(b.move), r3(b.x), r3(b.y), r1(b.vx), r1(b.vy)]);
+  if (s.parts.length) {
+    const max = partsOf(getLevel(s.config.map));
+    o.pt = [];
+    for (let i = 0; i < max.length; i += PARTS_PER_ROW) {
+      o.pt.push(Array.from({ length: PARTS_PER_ROW }, (_, k) => (i + k >= max.length ? 0 : s.parts[i + k] < 0 ? -1 : Math.ceil((s.parts[i + k] / max[i + k].hp) * PART_STEPS))));
+    }
+  }
+  if (s.shots.length) o.sh = s.shots.map((b) => [b.id, b.owner, MOVE_IDS.indexOf(b.move), r3(b.x), r3(b.y), r1(b.vx), r1(b.vy), b.prop]);
   o.rs = s.reserves.map((r) => [r.left, r.readyTick, BOT_TYPE_IDS.indexOf(r.pick)]);
   const started = s.config.players.reduce((n, p) => n + 1 + startingBots(p), 0);
   if (s.fighters.length > started) o.ad = s.fighters.slice(started).map((x) => [x.owner, BOT_TYPE_IDS.indexOf(x.botType ?? 'basic')]);
@@ -84,7 +129,7 @@ export function encodeState(s: MatchState): EncodedState {
     ACTIONS.indexOf(x.action), x.actionTick, x.actionDuration, x.moveId ? MOVE_IDS.indexOf(x.moveId) : -1,
     r1(x.hp), x.invulnUntil, x.spawnProtected ? 1 : 0, x.flashUntil, x.deathTick, x.respawnAt, x.crouching ? 1 : 0,
     Math.round(x.stamina), Math.round(x.energy), x.comboHits, REACTIONS.indexOf(x.reaction), r3(x.stride),
-    x.stats.kos, x.stats.deaths, r1(x.stagger), x.ammo, x.reloadAt, r3(x.aim),
+    x.stats.kos, x.stats.deaths, r1(x.stagger), x.ammo, x.reloadAt, r3(x.aim), x.repairing ? 1 : 0, x.carry,
   ]);
   return { m, f, o };
 }
@@ -92,8 +137,9 @@ export function encodeState(s: MatchState): EncodedState {
 /**
  * Apply a snapshot onto a client-side MatchState created with the same config/seed.
  * prevPos is set to the previous position so the renderer can interpolate between snapshots.
+ * `skip` = a fighter the client moves itself (online prediction).
  */
-export function applySnapshot(s: MatchState, e: EncodedState): void {
+export function applySnapshot(s: MatchState, e: EncodedState, skip = -1): void {
   const m = e.m;
   s.tick = m[0];
   s.phase = PHASES[m[1]] ?? 'PLAYING';
@@ -125,9 +171,9 @@ export function applySnapshot(s: MatchState, e: EncodedState): void {
     });
   }
   const flying = new Map(s.shots.map((b) => [b.id, b]));
-  s.shots = (o?.sh ?? []).map(([id, owner, move, x, y, vx, vy]) => {
+  s.shots = (o?.sh ?? []).map(([id, owner, move, x, y, vx, vy, prop]) => {
     const was = flying.get(id);
-    return { id, owner, move: MOVE_IDS[move] ?? '', x, y, px: was?.x ?? x, py: was?.y ?? y, vx, vy, left: 0 };
+    return { id, owner, move: MOVE_IDS[move] ?? '', x, y, px: was?.x ?? x, py: was?.y ?? y, vx, vy, left: 0, prop };
   });
   if (o) {
     o.dr?.forEach((v, i) => {
@@ -135,6 +181,10 @@ export function applySnapshot(s: MatchState, e: EncodedState): void {
       if (!d) return;
       d.state = DOORS[v[0]] ?? 'LOCKED'; d.hp = v[1]; d.hitTick = v[2];
     });
+    if (o.pt && s.parts.length) {
+      const flat = o.pt.flat();
+      partsOf(getLevel(s.config.map)).forEach((p, i) => { const step = flat[i] ?? PART_STEPS; s.parts[i] = step < 0 ? GONE : (step / PART_STEPS) * p.hp; });
+    }
     o.rs?.forEach((v, i) => {
       const r = s.reserves[i];
       if (r) { r.left = v[0]; r.readyTick = v[1]; r.pick = BOT_TYPE_IDS[v[2]] ?? 'basic'; }
@@ -148,38 +198,44 @@ export function applySnapshot(s: MatchState, e: EncodedState): void {
     }
   }
   e.f.forEach((v, i) => {
-    const x: Fighter | undefined = s.fighters[i];
-    if (!x || v.length !== FIGHTER_FIELDS.length) return;
-    x.prevPos = { x: x.pos.x, y: x.pos.y };
-    x.pos = { x: v[0], y: v[1] };
-    x.vel = { x: v[2], y: v[3] };
-    x.facing = v[4] === -1 ? -1 : 1;
-    x.grounded = v[5] === 1;
-    x.floor = v[6] as Fighter['floor'];
-    x.mode = MODES[v[7]] ?? 'GROUND';
-    x.action = ACTIONS[v[8]] ?? 'NONE';
-    x.actionTick = v[9];
-    x.actionDuration = v[10];
-    x.moveId = v[11] >= 0 ? MOVE_IDS[v[11]] ?? null : null;
-    x.hp = v[12];
-    x.invulnUntil = v[13];
-    x.spawnProtected = v[14] === 1;
-    x.flashUntil = v[15];
-    x.deathTick = v[16];
-    x.respawnAt = v[17];
-    x.crouching = v[18] === 1;
-    x.stamina = v[19];
-    x.energy = v[20];
-    x.comboHits = v[21];
-    x.reaction = REACTIONS[v[22]] ?? 'high';
-    x.stride = v[23];
-    x.stats.kos = v[24];
-    x.stats.deaths = v[25];
-    x.stagger = v[26];
-    x.ammo = v[27];
-    x.reloadAt = v[28];
-    x.aim = v[29];
+    if (s.fighters[i] && i !== skip) applyFighter(s.fighters[i], v);
   });
+}
+
+/** One fighter row of a snapshot. */
+export function applyFighter(x: Fighter, v: readonly number[]): void {
+  if (v.length !== FIGHTER_FIELDS.length) return;
+  x.prevPos = { x: x.pos.x, y: x.pos.y };
+  x.pos = { x: v[0], y: v[1] };
+  x.vel = { x: v[2], y: v[3] };
+  x.facing = v[4] === -1 ? -1 : 1;
+  x.grounded = v[5] === 1;
+  x.floor = v[6] as Fighter['floor'];
+  x.mode = MODES[v[7]] ?? 'GROUND';
+  x.action = ACTIONS[v[8]] ?? 'NONE';
+  x.actionTick = v[9];
+  x.actionDuration = v[10];
+  x.moveId = v[11] >= 0 ? MOVE_IDS[v[11]] ?? null : null;
+  x.hp = v[12];
+  x.invulnUntil = v[13];
+  x.spawnProtected = v[14] === 1;
+  x.flashUntil = v[15];
+  x.deathTick = v[16];
+  x.respawnAt = v[17];
+  x.crouching = v[18] === 1;
+  x.stamina = v[19];
+  x.energy = v[20];
+  x.comboHits = v[21];
+  x.reaction = REACTIONS[v[22]] ?? 'high';
+  x.stride = v[23];
+  x.stats.kos = v[24];
+  x.stats.deaths = v[25];
+  x.stagger = v[26];
+  x.ammo = v[27];
+  x.reloadAt = v[28];
+  x.aim = v[29];
+  x.repairing = v[30] === 1;
+  x.carry = v[31];
 }
 
 /** Snap prevPos to pos (after a teleport-like jump, e.g. first snapshot or reconnect). */

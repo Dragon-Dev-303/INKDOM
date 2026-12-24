@@ -62,7 +62,7 @@ export default function SquadSelect({ mode, choices, onPick, onStart, onBack }: 
         )}
         <div className={css.actions}>
           {cpu && slot.squad && <button type="button" className="btn" onClick={() => onPick(active, undefined)}>Random squad</button>}
-          <span className={css.hint}>During the battle you can call {TUNING.reinforcements.perMatch} more bots, starting with the “Joins later” type.</span>
+          <span className={css.hint}>During the battle you can call {choices.slotsPerTeam >= 3 ? "1 more bot" : `${TUNING.reinforcements.perMatch} more bots`}, starting with the “Joins later” type.</span>
           <button className={css.start} onClick={onStart}>START BATTLE</button>
         </div>
       </div>

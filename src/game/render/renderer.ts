@@ -7,8 +7,13 @@ import { TUNING } from '../config/tuning';
 import type { LevelDef } from '../level/building';
 import type { ResolvedCosmetics } from '../config/shop';
 import { attackPhase, hitbox, hurtbox, isAlive } from '../sim/combat';
-import { defendersInRoom, frontFloor, nextDoor } from '../sim/siege';
+import { floorCondition, partsOf, repairSpot } from '../sim/damage';
+import { defendersInRoom, nextDoor } from '../sim/siege';
 import { drawDecor } from './decorArt';
+import { drawHelicopter, drawTruck } from './ridesArt';
+import { grabSpot, kindOf } from '../sim/objects';
+import { entrance, helicopter, roofDrop, truck } from '../sim/rides';
+import { getStyle } from '../config/styles';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
@@ -78,6 +83,8 @@ export interface RenderOptions {
   cosmetics?: readonly (ResolvedCosmetics | null)[];
   /** Close camera: player slots to keep in view. Omitted = the whole level. */
   follow?: readonly number[];
+  /** Online: the only player whose status line is shown. */
+  you?: number;
   /** Key hints per player (defaults to the local two-player layouts). */
   controlHints?: readonly (ReturnType<typeof controlLabels> | null)[];
   /** Player names shown in the HUD (online). */
@@ -103,6 +110,12 @@ const COLORS = {
   muted: '#9CA3AF',
 };
 
+
+/** Repeatable random numbers, so damage looks the same every frame and on every screen. */
+function seeded(seed: number): () => number {
+  let s = (seed * 2654435761) >>> 0 || 1;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
 
 /** Height of the world shown around one player by the close camera. */
 const CLOSE_VIEW = 9.5;
@@ -218,10 +231,21 @@ export class Renderer {
     ctx.translate(shake.x * this.scale, shake.y * this.scale);
     this.drawWorld(state, opt.now);
     this.drawObjective(state, opt);
+    this.drawRides(state, opt);
     const order = [...state.fighters].sort((a, b) => Number(isAlive(a)) - Number(isAlive(b)) || Number(a.isBoss) - Number(b.isBoss));
     this.drawProps(fx, opt.now);
-    for (const f of order) this.drawFighter(state, f, alpha, opt);
+    for (const f of order) {
+      const at = state.phase === 'COUNTDOWN' ? entrance(state, f, state.fighters.filter((o) => o.team === f.team && (f.team === 'ATTACKER' || o.isBoss) && o.id < f.id).length, this.level) : null;
+      if (state.phase === 'COUNTDOWN' && !at) continue;
+      if (!at || (!at.x && !at.y)) { this.drawFighter(state, f, alpha, opt); continue; }
+      ctx.save();
+      ctx.translate(at.x * this.scale, -at.y * this.scale);
+      this.drawFighter(state, f, alpha, opt);
+      ctx.restore();
+    }
     this.drawShots(state, alpha);
+    this.drawRepairs(state, opt);
+    this.drawGrabHints(state, opt);
     this.drawFx(fx);
     if (opt.debug) this.drawDebug(state);
     ctx.restore();
@@ -262,9 +286,9 @@ export class Renderer {
     const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
     for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, C.interior);
 
+    this.drawWallDamage(state);
     this.drawPanes(state);
-    const paint = this.rect.bind(this);
-    for (const d of L.decor ?? []) drawDecor(d, paint, L.theme, now);
+    this.drawFurniture(state, now);
 
     // Solids (skip ground and invisible world walls).
     for (let i = 3; i < L.solids.length; i++) {
@@ -328,6 +352,16 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     if (L.labelX !== undefined) for (const f of L.floors) ctx.fillText(f.name, this.sx(L.labelX), this.sy(f.y + 0.8));
+    // How much of each floor is still in one piece.
+    if (L.labelX !== undefined && state.parts.length) {
+      ctx.font = `700 ${Math.max(9, 0.32 * this.scale)}px system-ui, sans-serif`;
+      L.floors.slice(0, -1).forEach((f, i) => {
+        const pct = Math.ceil(floorCondition(state, L, i) * 100);
+        if (pct >= 100) return;
+        ctx.fillStyle = pct > 66 ? COLORS.muted : pct > 33 ? '#fbbf24' : '#f87171';
+        ctx.fillText(`${pct}%`, this.sx(L.labelX!), this.sy(f.y + 0.35));
+      });
+    }
   }
 
   /** The building's name on a board above the street. */
@@ -347,14 +381,207 @@ export class Renderer {
     ctx.fillText(text, this.sx(x1 - w / 2), this.sy(7.68), (w - 0.5) * this.scale);
   }
 
-  /** Back-wall windows: lit while the floor is held, dark and shattered once it has fallen. */
+  /** Cracks, then bare bricks and a hole, in every damaged piece of back wall. */
+  private drawWallDamage(state: MatchState) {
+    if (!state.parts.length) return;
+    const ctx = this.ctx;
+    partsOf(this.level).forEach((p, i) => {
+      const hurt = 1 - state.parts[i] / p.hp;
+      if (p.kind !== 'wall' || hurt < 0.08) return;
+      const rnd = seeded(i * 131 + 7);
+      const w = p.rect.x1 - p.rect.x0;
+      const spots = hurt >= 1 ? 3 : hurt > 0.5 ? 2 : 1;
+      for (let s = 0; s < spots; s++) {
+        const cx = p.rect.x0 + w * (0.2 + 0.6 * ((s * 0.37 + rnd()) % 1));
+        const cy = p.rect.y0 + 0.9 + rnd() * 1.7;
+        const size = 0.35 + 0.65 * hurt * (s ? 0.7 : 1);
+        if (hurt > 0.45) {
+          // The plaster has come off.
+          this.blob(cx, cy, size * 0.95, rnd, '#7a4a38');
+          for (let r = -2; r <= 2; r++) {
+            const half = size * 0.6 * (1 - Math.abs(r) / 3.4);
+            this.line({ x: cx - half, y: cy + r * size * 0.26 }, { x: cx + half, y: cy + r * size * 0.26 }, 0.03, '#4d2c20');
+          }
+        }
+        if (hurt >= 1 && s === 0) this.blob(cx, cy, size * 0.6, rnd, '#0b0d13');
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2 + rnd();
+          let from = { x: cx + Math.cos(a) * size * 0.3, y: cy + Math.sin(a) * size * 0.3 };
+          for (let n = 1; n <= 3; n++) {
+            const b = a + (rnd() - 0.5) * 1.1;
+            const to = { x: from.x + Math.cos(b) * size * 0.4, y: Math.max(p.rect.y0 + 0.05, Math.min(p.rect.y1 - 0.05, from.y + Math.sin(b) * size * 0.4)) };
+            this.line(from, to, 0.05 / n + 0.015, '#0d0f15');
+            from = to;
+          }
+        }
+      }
+      if (hurt > 0.45) {
+        // Rubble along the foot of the wall.
+        for (let k = 0; k < 7; k++) {
+          const x = p.rect.x0 + w * rnd();
+          const h = 0.08 + rnd() * 0.16;
+          this.rect(x, p.rect.y0, x + 0.12 + rnd() * 0.2, p.rect.y0 + h, k % 2 ? '#7a4a38' : '#6b7280');
+        }
+      }
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  /** A ragged round patch. */
+  private blob(cx: number, cy: number, r: number, rnd: () => number, color: string) {
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let k = 0; k < 11; k++) {
+      const a = (k / 11) * Math.PI * 2;
+      const q = r * (0.72 + rnd() * 0.4);
+      const x = this.sx(cx + Math.cos(a) * q);
+      const y = this.sy(cy + Math.sin(a) * q * 0.85);
+      if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /** Furniture as it stands: whole, knocked crooked, or a flattened heap. Pictures hang off broken walls. */
+  private drawFurniture(state: MatchState, now: number) {
+    const ctx = this.ctx;
+    const L = this.level;
+    const health = new Map<number, number>();
+    const walls: { x0: number; x1: number; floor: number; hp: number }[] = [];
+    if (state.parts.length) partsOf(L).forEach((p, i) => {
+      if (p.decor !== undefined) health.set(p.decor, state.parts[i] / p.hp);
+      else if (p.kind === 'wall') walls.push({ x0: p.rect.x0, x1: p.rect.x1, floor: p.floor, hp: state.parts[i] });
+    });
+    (L.decor ?? []).forEach((d, i) => {
+      const sx = this.sx(d.x);
+      const sy = this.sy(d.y);
+      const hp = health.get(i);
+      if (hp !== undefined && hp < 0) return; // carried off
+      const loose = hp === undefined && walls.some((w) => w.hp <= 0 && w.floor === Math.round(d.y / 4) && d.x >= w.x0 && d.x < w.x1);
+      if (!loose && (hp === undefined || hp > 0.6)) { drawDecor(ctx, d, sx, sy, this.scale, this.dpr, L.theme, now); return; }
+      const side = i % 2 ? 1 : -1;
+      ctx.save();
+      if (loose) {
+        const up = 2.4 * this.scale;
+        ctx.translate(sx, sy - up);
+        ctx.rotate(side * 0.35);
+        ctx.translate(0, up);
+      } else {
+        ctx.translate(sx, sy);
+        ctx.rotate(side * (hp! > 0 ? 0.07 : 0.04));
+        if (hp! <= 0) ctx.scale(1.12, 0.32);
+      }
+      drawDecor(ctx, d, 0, 0, this.scale, this.dpr, L.theme, now);
+      ctx.restore();
+      if (hp !== undefined && hp <= 0) {
+        // Splintered boards sticking out of the heap.
+        const rnd = seeded(i * 97 + 3);
+        for (let k = 0; k < 6; k++) {
+          const x = d.x + (rnd() - 0.5) * 1.8;
+          const a = rnd() * Math.PI;
+          const l = 0.25 + rnd() * 0.4;
+          this.line({ x, y: d.y + 0.08 }, { x: x + Math.cos(a) * l, y: d.y + 0.1 + Math.sin(a) * l }, 0.08, k % 2 ? '#8a6234' : '#5f4020');
+        }
+      }
+    });
+  }
+
+  /** Vehicles that bring the teams: truck in the street, helicopter over the roof. */
+  private drawRides(state: MatchState, opt: RenderOptions) {
+    const t = truck(state);
+    const h = helicopter(state);
+    if (!t && !h) return;
+    const ctx = this.ctx;
+    const cam = this.level.camera;
+    const brush = { ctx, sx: (x: number) => this.sx(x), sy: (y: number) => this.sy(y), scale: this.scale };
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(this.sx(cam.x0), this.sy(cam.y1), (cam.x1 - cam.x0) * this.scale, (cam.y1 - cam.y0) * this.scale);
+    ctx.clip();
+    if (t) drawTruck(brush, TUNING.rides.truckX - t.dx, -t.dx, t.moving, teamColor(opt.palette, 'ATTACKER'), opt.now);
+    if (h) {
+      const d = roofDrop(this.level);
+      drawHelicopter(brush, d.x + h.dx, d.y + 2.95, Math.max(-0.18, Math.min(0.18, -h.dx * 0.03)), h.rope ? d.y : null, teamColor(opt.palette, 'DEFENDER'), opt.now);
+    }
+    ctx.restore();
+  }
+
+  /** A room object away from its place: carried, or spinning through the air. */
+  private drawObject(part: number, x: number, y: number, turn: number, now: number) {
+    const kind = kindOf(this.level, part);
+    if (!kind) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(this.sx(x), this.sy(y));
+    ctx.rotate(turn);
+    drawDecor(ctx, { kind, x: part, y: 0 }, 0, 0.45 * this.scale, this.scale, this.dpr, this.level.theme, now);
+    ctx.restore();
+  }
+
+  /** For the player at this screen: which key uses the object next to them. */
+  private drawGrabHints(state: MatchState, opt: RenderOptions) {
+    if (!opt.showHints || !state.parts.length || state.phase !== 'PLAYING') return;
+    const ctx = this.ctx;
+    for (const f of state.fighters) {
+      if (!f.isBoss || !isAlive(f) || f.repairing || f.action !== 'NONE' || state.config.players[f.playerIndex]?.controller !== 'HUMAN') continue;
+      if (opt.you !== undefined && opt.you !== f.playerIndex) continue;
+      const labels = opt.controlHints ? opt.controlHints[f.playerIndex] : (f.playerIndex === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
+      const s = f.carry >= 0 ? null : grabSpot(state, this.level, f);
+      if (!labels || (!s && f.carry < 0)) continue;
+      ctx.font = `700 ${Math.max(10, 0.27 * this.scale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000';
+      ctx.fillStyle = '#fde68a';
+      const text = `[${labels.grab}] ${f.carry >= 0 ? 'throw' : s!.heavy ? 'push over' : 'grab'}`;
+      const y = this.sy(f.pos.y) + 0.3 * this.scale;
+      ctx.strokeText(text, this.sx(f.pos.x), y);
+      ctx.fillText(text, this.sx(f.pos.x), y);
+    }
+  }
+
+  /** Repairs: a progress bar over the thing being mended, and the key for a player who could mend something. */
+  private drawRepairs(state: MatchState, opt: RenderOptions) {
+    if (!state.parts.length || state.phase !== 'PLAYING') return;
+    const ctx = this.ctx;
+    for (const f of state.fighters) {
+      if (f.team !== 'DEFENDER' || !isAlive(f)) continue;
+      const mine = f.isBoss && state.config.players[f.playerIndex]?.controller === 'HUMAN' && (opt.you === undefined || opt.you === f.playerIndex);
+      if (!f.repairing && !mine) continue;
+      const s = repairSpot(state, this.level, f);
+      if (!s) continue;
+      const x = f.repairing ? s.x : f.pos.x;
+      const y = f.pos.y + (f.repairing ? 1.75 : 2.95) + (f.id % 3) * 0.12;
+      if (f.repairing) {
+        this.rect(x - 0.62, y - 0.02, x + 0.62, y + 0.18, 'rgba(0,0,0,0.7)');
+        this.rect(x - 0.58, y + 0.02, x - 0.58 + (1.16 * s.hp) / s.maxHp, y + 0.14, '#4ade80');
+      } else if (s.hp < s.maxHp * 0.9) {
+        const labels = opt.controlHints ? opt.controlHints[f.playerIndex] : (f.playerIndex === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
+        if (!labels) continue;
+        ctx.font = `800 ${Math.max(11, 0.36 * this.scale)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#000';
+        ctx.fillStyle = '#4ade80';
+        const text = `Hold [${labels.repair}] repair${s.door >= 0 ? ' door' : ''}`;
+        ctx.strokeText(text, this.sx(x), this.sy(y));
+        ctx.fillText(text, this.sx(x), this.sy(y));
+      }
+    }
+  }
+
+  /** Back-wall windows: lit while whole, cracked when hit, dark with shards once smashed. */
   private drawPanes(state: MatchState) {
     const ctx = this.ctx;
-    const siege = state.doors.length > 0;
-    const front = siege ? frontFloor(state, this.level) : 0;
+    const health = new Map<object, number>();
+    if (state.parts.length) partsOf(this.level).forEach((p, i) => { if (p.kind === 'window') health.set(p.rect, state.parts[i] / p.hp); });
     const glass = this.level.theme?.glass ?? '#41557a';
-    for (const { floor, rect: r } of this.level.panes ?? []) {
-      const fallen = siege && floor < front;
+    for (const { rect: r } of this.level.panes ?? []) {
+      const hp = health.get(r) ?? 1;
+      const fallen = hp <= 0;
       this.rect(r.x0 - 0.12, r.y0 - 0.12, r.x1 + 0.12, r.y1 + 0.12, '#20252f');
       this.rect(r.x0, r.y0, r.x1, r.y1, fallen ? '#141824' : glass);
       if (!fallen) {
@@ -378,6 +605,15 @@ export class Renderer {
       this.line({ x: mx, y: r.y0 }, { x: mx, y: r.y1 }, 0.07, '#20252f');
       if (!fallen) this.line({ x: r.x0, y: my }, { x: r.x1, y: my }, 0.05, '#20252f');
       this.rect(r.x0 - 0.2, r.y0 - 0.24, r.x1 + 0.2, r.y0 - 0.12, COLORS.slab);
+      if (!fallen && hp < 0.95) {
+        const rnd = seeded(Math.round(r.x0 * 10 + r.y0 * 100));
+        const c = { x: mx + (rnd() - 0.5) * 0.7, y: my + (rnd() - 0.5) * 0.7 };
+        for (let k = 0; k < 7; k++) {
+          const a = (k / 7) * Math.PI * 2 + rnd() * 0.5;
+          const l = (0.35 + rnd() * 0.5) * (1.3 - hp);
+          this.line(c, { x: Math.max(r.x0, Math.min(r.x1, c.x + Math.cos(a) * l)), y: Math.max(r.y0, Math.min(r.y1, c.y + Math.sin(a) * l)) }, 0.03, '#eaf2ff');
+        }
+      }
     }
   }
 
@@ -594,12 +830,15 @@ export class Renderer {
     let target = poseFor(f, state.tick);
     if (cheering) target = cheerPose(baseStance(f), state.tick);
     else if (weak && f.action === 'NONE' && f.mode === 'GROUND' && Math.abs(f.vel.x) > 1.5) target = panicArms(target, state.tick);
+    const usingObject = f.carry >= 0 || (f.action === 'ATTACK' && !!getMove(f.moveId)?.prop);
+    if (f.carry >= 0 && f.action !== 'ATTACK') target = { ...target, aF: 2.9, eF: 0.35, aB: 2.9, eB: 0.35, wpn: 0 };
     const pose = this.blendedPose(f, target, state.tick);
     const grounded = f.mode === 'GROUND' || f.mode === 'STAIR';
     let j = solveRig(pose, f.scale, grounded, WEAPON_LENGTH[f.weapon]);
     const down = f.action === 'DEAD' || f.action === 'KNOCKDOWN';
-    const holding = f.action !== 'DEAD';
-    if (!down && f.action !== 'HITSTUN' && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
+    // Repairing: the weapon is put away for a hammer.
+    const holding = f.action !== 'DEAD' && !f.repairing && !usingObject;
+    if (!down && f.action !== 'HITSTUN' && !f.repairing && !usingObject && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
     // Frozen in the blow: both sides tremble during hit-stop.
     const jitter = f.hitstop > 0 ? (state.tick % 2 ? 0.045 : -0.045) : 0;
     let W = (p: Vec): Vec => ({ x: x + jitter + f.facing * p.x, y: y + p.y });
@@ -622,6 +861,21 @@ export class Renderer {
       else if (type) drawHeadgear(ctx, hx, hy, r, f.facing, type.id, type.color);
     }, () => {
       const tip = W(j.weaponTip);
+      if (f.carry >= 0) {
+        const l = W(j.handF);
+        const r = W(j.handB);
+        this.drawObject(f.carry, (l.x + r.x) / 2, (l.y + r.y) / 2 + 0.35, 0, opt.now);
+      }
+      if (f.repairing) {
+        // A claw hammer in line with the forearm.
+        const h = W(j.handF);
+        const e = W(j.elbowF);
+        const n = Math.hypot(h.x - e.x, h.y - e.y) || 1;
+        const u = { x: (h.x - e.x) / n, y: (h.y - e.y) / n };
+        const head = { x: h.x + u.x * 0.34, y: h.y + u.y * 0.34 };
+        this.line({ x: h.x - u.x * 0.08, y: h.y - u.y * 0.08 }, head, 0.07, '#b98247');
+        this.line({ x: head.x - u.y * 0.15, y: head.y + u.x * 0.15 }, { x: head.x + u.y * 0.15, y: head.y - u.x * 0.15 }, 0.14, '#cbd5e1');
+      }
       if (f.weapon !== 'FISTS' && holding) {
         const hand = W(j.handF);
         const at: [number, number] = [this.sx(hand.x), this.sy(hand.y)];
@@ -784,6 +1038,7 @@ export class Renderer {
       const x = s.px + (s.x - s.px) * alpha;
       const y = s.py + (s.y - s.py) * alpha;
       const owner = state.fighters[s.owner];
+      if (s.prop >= 0) { this.drawObject(s.prop, x, y, (state.tick + alpha) * 0.22 * Math.sign(s.vx || 1), state.tick * 16); continue; }
       // Still inside the barrel.
       if (owner && Math.abs(x - owner.pos.x) < 0.9) continue;
       if (s.move === 'rocket_shot') {
@@ -1077,9 +1332,10 @@ export class Renderer {
       ty += fs * 1.6;
     }
 
-    // Player footers: both slots in two-player matches, otherwise the (up to two) humans.
+    // Player footers: online only this player's; both slots in two-player matches, otherwise the (up to two) humans.
     const players = state.config.players;
-    const footers = players.length <= 2 ? players.map((_, i) => i) : players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0).slice(0, 2);
+    const footers = opt.you !== undefined ? [opt.you]
+      : players.length <= 2 ? players.map((_, i) => i) : players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0).slice(0, 2);
     footers.forEach((p, side) => this.playerFooter(state, p, side as 0 | 1, fs, opt));
 
     // Banners.
@@ -1308,8 +1564,8 @@ export class Renderer {
       : r.left > 0 ? `[${L.addBot}] add ${getBotType(r.pick).icon} ${getBotType(r.pick).name}${wait > 0 ? ` in ${wait}s` : ''} (${r.left} left) · [${L.nextBot}] change type` : 'No reinforcements left';
     const main = ctrl === 'CPU'
       ? `CPU · ${teamLabel(state, boss.team, this.names)}${squadText} · ${weapon}`
-      : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''} · ${weapon}`;
-    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.block} block · ${L.dodge} dodge`;
+      : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''}${boss.style && boss.style !== 'street' ? ` · ${getStyle(boss.style).name.toUpperCase()}` : ''} · ${weapon}`;
+    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.block} block · ${L.dodge} dodge${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
     const x = side === 0 ? 12 : this.w - 12;
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;

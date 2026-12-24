@@ -91,7 +91,7 @@ export function groundProbe(level: LevelDef, f: Fighter): boolean {
 }
 
 export function runSpeed(f: Fighter): number {
-  return (f.isBoss ? M.bossRunSpeed : M.botRunSpeed) * fighterKit(f).speed;
+  return (f.isBoss ? M.bossRunSpeed : M.botRunSpeed) * fighterKit(f).speed * (f.carry >= 0 ? TUNING.objects.carrySpeed : 1);
 }
 
 function enterStair(level: LevelDef, f: Fighter, idx: number, atTop: boolean) {

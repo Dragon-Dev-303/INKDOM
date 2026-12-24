@@ -1,4 +1,5 @@
 import { DEFAULT_SQUAD, isSquad, type BotTypeId } from './config/botTypes';
+import { isStyleId, type StyleId } from './config/styles';
 import { isCharacterId, type CharacterId } from './config/characters';
 
 /** The fighter type this browser picked last (preselected for P1 in every mode). */
@@ -17,6 +18,26 @@ export function loadFighter(): CharacterId {
 export function saveFighter(id: CharacterId): void {
   try {
     window.localStorage.setItem(KEY, id);
+  } catch {
+    // Storage blocked: the pick still applies to this session.
+  }
+}
+
+const STYLE_KEY = 'inkdom.style.v1';
+
+/** Fighting method picked last. */
+export function loadStyle(): StyleId {
+  try {
+    const v = window.localStorage.getItem(STYLE_KEY);
+    return isStyleId(v) ? v : 'street';
+  } catch {
+    return 'street';
+  }
+}
+
+export function saveStyle(id: StyleId): void {
+  try {
+    window.localStorage.setItem(STYLE_KEY, id);
   } catch {
     // Storage blocked: the pick still applies to this session.
   }

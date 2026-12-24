@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { SnapshotDecoder } from '@/game/net/binary';
 import { supabaseAuthenticator } from '../server/auth';
 import { startGameServer, type GameServer } from '../server/gameServer';
 import { memoryMatchStore } from '../server/persistence';
@@ -106,14 +107,16 @@ vi.mock('@/lib/server/auth', () => ({ getServerSupabase: async () => serverSb.cl
 
 class Player {
   ws: WebSocket;
+  private snapshots = new SnapshotDecoder();
   msgs: ServerMsg[] = [];
   private opened: Promise<void>;
   private waiters: { pred: (m: ServerMsg) => boolean; done: (m: ServerMsg) => void }[] = [];
   constructor(port: number) {
     this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     this.opened = new Promise<void>((r) => this.ws.once('open', () => r()));
-    this.ws.on('message', (d) => {
-      const m = JSON.parse(d.toString()) as ServerMsg;
+    this.ws.on('message', (d, isBinary) => {
+      const snap = isBinary ? this.snapshots.decode(d as Buffer) : null;
+      const m = snap ? { t: 'snap' as const, ...snap } : (JSON.parse(d.toString()) as ServerMsg);
       this.msgs.push(m);
       this.waiters = this.waiters.filter((w) => (w.pred(m) ? (w.done(m), false) : true));
     });

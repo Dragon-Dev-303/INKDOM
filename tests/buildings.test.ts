@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { navigate } from '@/game/ai/nav';
+import { decorWidth, isTall } from '@/game/level/furnish';
 import { getLevel, MAPS, SIEGE_MAPS } from '@/game/level/maps';
 import { applySnapshot, encodeState } from '@/game/net/codec';
 import { defaultConfig, mapSupports } from '@/game/modes/build';
@@ -32,6 +33,24 @@ describe.each([...SIEGE_MAPS])('building: %s', (id) => {
       expect(rect.x1 < a || rect.x0 > b).toBe(true);
       expect(rect.x0).toBeGreaterThan(0);
       expect(rect.x1).toBeLessThan(L.building.x1);
+    }
+  });
+
+  it('furnishes every floor without blocking windows, stairs or other furniture', () => {
+    for (let k = 0; k < roof; k++) {
+      const st = L.stairs[k];
+      const [a, b] = [Math.min(st.foot.x, st.top.x), Math.max(st.foot.x, st.top.x)];
+      const pieces = L.decor!.filter((d) => d.y === L.floors[k].y && decorWidth(d.kind) > 0)
+        .map((d) => ({ ...d, x0: d.x - decorWidth(d.kind) / 2, x1: d.x + decorWidth(d.kind) / 2 })).sort((p, q) => p.x0 - q.x0);
+      expect(pieces.length).toBeGreaterThanOrEqual(4);
+      expect(new Set(pieces.map((p) => p.kind)).size).toBeGreaterThanOrEqual(3);
+      pieces.forEach((p, i) => {
+        expect(p.x0).toBeGreaterThan(0);
+        expect(p.x1).toBeLessThan(L.building.x1);
+        expect(p.x1 <= a || p.x0 >= b).toBe(true);
+        if (i) expect(p.x0).toBeGreaterThanOrEqual(pieces[i - 1].x1);
+        if (isTall(p.kind)) for (const w of L.panes!.filter((q) => q.floor === k)) expect(p.x1 <= w.rect.x0 || p.x0 >= w.rect.x1).toBe(true);
+      });
     }
   });
 

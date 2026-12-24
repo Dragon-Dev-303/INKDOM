@@ -1,12 +1,22 @@
+import { createHash } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 /** Who is connecting: verified from the Supabase access token sent in `hello`. */
-export interface Identity { userId: string; name: string; guest: boolean }
+export interface Identity {
+  userId: string;
+  name: string;
+  guest: boolean;
+  /** Career level the browser reported: only used to sort the room list. */
+  level?: number;
+}
+
+/** What a guest's browser tells us: its own secret id and a nickname. */
+export interface GuestHint { id?: string; name?: string }
 
 /** `'banned'` = a real account that an admin suspended (INKDOM_Admin_Plan.md §5.4). */
 export type VerifyResult = Identity | null | 'banned';
 
-export interface Authenticator { verify(token: string | null): Promise<VerifyResult> }
+export interface Authenticator { verify(token: string | null, hint?: GuestHint): Promise<VerifyResult> }
 
 let admin: SupabaseClient | null | undefined;
 function getAdmin(): SupabaseClient | null {
@@ -30,19 +40,22 @@ function asPlayer(token: string): SupabaseClient | null {
 
 /**
  * Production authenticator: Supabase checks the JWT (`auth.getUser`), the username comes
- * from `profiles`. With `allowGuests` (local development only) a missing/invalid token gets
- * a temporary guest identity so two browser tabs can test without accounts.
+ * from `profiles`. With `allowGuests` a missing/invalid token gets
+ * a guest identity: local testing and games on a home network (scripts/lan.mjs).
  */
 export function supabaseAuthenticator(opts: { allowGuests: boolean; db?: () => SupabaseClient | null }): Authenticator {
   const clientFor = (token: string) => (opts.db ? opts.db() : getAdmin() ?? asPlayer(token));
   let guestN = 0;
-  const guest = (): Identity => {
+  const guest = (hint: GuestHint = {}): Identity => {
+    const name = hint.name || `Guest${(1000 + Math.floor(Math.random() * 9000))}`;
+    // Other players see user ids, so the id a guest reconnects with is stored as a hash.
+    if (hint.id) return { userId: `guest-${createHash('sha256').update(hint.id).digest('hex').slice(0, 20)}`, name, guest: true };
     guestN++;
     const id = `guest-${Date.now().toString(36)}-${guestN}`;
-    return { userId: id, name: `Guest${(1000 + Math.floor(Math.random() * 9000))}`, guest: true };
+    return { userId: id, name, guest: true };
   };
   return {
-    async verify(token) {
+    async verify(token, hint) {
       const sb = token ? clientFor(token) : null;
       if (token && sb) {
         const { data, error } = await sb.auth.getUser(token);
@@ -53,7 +66,7 @@ export function supabaseAuthenticator(opts: { allowGuests: boolean; db?: () => S
           return { userId: data.user.id, name: name.slice(0, 20), guest: false };
         }
       }
-      return opts.allowGuests ? guest() : null;
+      return opts.allowGuests ? guest(hint) : null;
     },
   };
 }

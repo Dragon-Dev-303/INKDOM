@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { getMove, MOVES, moveTotal } from '@/game/combat/moves';
 import { getBotType, type BotTypeId } from '@/game/config/botTypes';
 import { getCharacter, type CharacterId } from '@/game/config/characters';
+import { getStyle, type StyleId } from '@/game/config/styles';
 import { TUNING } from '@/game/config/tuning';
 import { drawFigure } from '@/game/render/figure';
 import { drawWeapon, gripWithBothHands, screenDir } from '@/game/render/weaponArt';
@@ -28,10 +29,10 @@ function pose(weapon: WeaponId, move: string | null, t: number, tick: number) {
 }
 
 /** A fighter or bot type drawn with the in-game rig. `animate` loops its signature move. */
-export default function FighterFigure({ id, bot, team, weapon = 'FISTS', animate = false, className }: {
+export default function FighterFigure({ id, bot, team, weapon = 'FISTS', style, animate = false, className }: {
   id: CharacterId | null;
   /** Show a squad bot of this type instead of a boss. */
-  bot?: BotTypeId; team: Team; weapon?: WeaponId; animate?: boolean; className?: string;
+  bot?: BotTypeId; team: Team; weapon?: WeaponId; /** Show this fighting method's signature move. */ style?: StyleId; animate?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
@@ -41,7 +42,7 @@ export default function FighterFigure({ id, bot, team, weapon = 'FISTS', animate
     if (!canvas || !ctx) return;
     const def = getCharacter(id);
     // Armed: show what the weapon does; bare hands: the type's signature move.
-    const move = MOVES.find((m) => m.trigger?.button === 'W' && weapon !== 'FISTS' && m.requires?.weapons?.includes(weapon)) ?? (def ? getMove(def.showMove) : null);
+    const move = (style && style !== 'street' ? getMove(getStyle(style).showMove) : null) ?? MOVES.find((m) => m.trigger?.button === 'W' && weapon !== 'FISTS' && m.requires?.weapons?.includes(weapon)) ?? (def ? getMove(def.showMove) : null);
     const total = move ? moveTotal(move) : 0;
     const look = def ?? (bot ? getBotType(bot) : null);
     const front = look ? teamColor(PALETTES.standard, team) : '#4b5563';
@@ -89,7 +90,7 @@ export default function FighterFigure({ id, bot, team, weapon = 'FISTS', animate
       raf = requestAnimationFrame(loop);
     });
     return () => cancelAnimationFrame(raf);
-  }, [id, bot, team, weapon, animate]);
+  }, [id, bot, team, weapon, style, animate]);
 
   return <canvas ref={ref} className={className} aria-hidden="true" />;
 }

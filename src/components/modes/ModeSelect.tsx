@@ -17,9 +17,9 @@ export const BAND_COLOR: Record<ModeCategory, string> = {
 export function layoutLabel(m: ModeDef): string {
   if (m.id === 'training') return 'Solo vs dummies';
   if (m.id === 'vs-ai') return 'You vs CPU';
-  if (m.id === 'custom') return 'Up to 12 bosses';
+  if (m.id === 'custom') return 'Up to 8 bosses';
   const per = m.slotsPerTeam[0];
-  const base = m.teamCounts[0] === 4 ? `${m.teamCounts[0]}-way FFA` : `${per}v${per}`;
+  const base = m.teamCounts[0] === 4 ? `${m.teamCounts[0]}-way FFA` : m.slotsPerTeam.length > 1 ? `${per}v${per} to ${m.slotsPerTeam.at(-1)}v${m.slotsPerTeam.at(-1)}` : `${per}v${per}`;
   const bots = Math.max(...m.bots);
   return bots ? `${base} + ${m.bots.length > 1 ? `0–${bots}` : bots} bot${bots === 1 ? '' : 's'} each` : base;
 }

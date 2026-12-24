@@ -1,5 +1,6 @@
 import type { Button, RelDir } from '../combat/types';
 import type { BotTypeId } from '../config/botTypes';
+import type { StyleId } from '../config/styles';
 import type { CharacterId } from '../config/characters';
 
 /**
@@ -40,12 +41,16 @@ export interface InputFrame {
   /** Call in a reinforcement bot / change which type comes next. */
   addBotPressed: boolean;
   nextBotPressed: boolean;
+  /** Held: mend the building (siege defenders). */
+  repair: boolean;
+  /** Lift, throw or push over a room object. */
+  grabPressed: boolean;
 }
 
 export const EMPTY_INPUT: Readonly<InputFrame> = Object.freeze({
   left: false, right: false, up: false, down: false, jumpPressed: false,
   punchPressed: false, kickPressed: false, heavyPressed: false, weaponPressed: false, specialPressed: false,
-  block: false, dodgePressed: false, commandPressed: false, addBotPressed: false, nextBotPressed: false,
+  block: false, dodgePressed: false, commandPressed: false, addBotPressed: false, nextBotPressed: false, repair: false, grabPressed: false,
 });
 
 /** Locomotion mode. */
@@ -80,6 +85,8 @@ export interface Fighter {
   aim: number;
   /** Fighter type of a boss (config/characters.ts); null for bots and untyped bosses. */
   character: CharacterId | null;
+  /** Fighting method of a boss (config/styles.ts); null = street. */
+  style: StyleId | null;
   /** Bot type (config/botTypes.ts); null for bosses and plain bots. */
   botType: BotTypeId | null;
   scale: number;
@@ -133,6 +140,10 @@ export interface Fighter {
   respawnAt: number;
 
   buffer: { jump: number };
+  /** Mending the building right now (sim/damage.ts). */
+  repairing: boolean;
+  /** Room object held overhead: index into partsOf(level), or -1 (sim/objects.ts). */
+  carry: number;
   /** Distance travelled — drives run-cycle animation with no foot sliding. */
   stride: number;
   stats: { kos: number; deaths: number; damage: number };
@@ -197,6 +208,8 @@ export interface PlayerSlot {
   bots: number;
   /** Fighter type; omitted = the plain boss. */
   character?: CharacterId;
+  /** Fighting method; omitted = street. */
+  style?: StyleId;
   /** Bot types: the starting bots in order, then the first reinforcement. Omitted = plain soldiers. */
   squad?: BotTypeId[];
 }
@@ -267,6 +280,8 @@ export interface Shot {
   vx: number; vy: number;
   /** Ticks of flight left. */
   left: number;
+  /** Thrown room object (index into partsOf(level)); -1 = a bullet or rocket. */
+  prop: number;
 }
 
 /** Reinforcement bots a player can still call. */
@@ -297,6 +312,8 @@ export interface MatchState {
   zones: ZoneState[];
   /** Siege doors, street to roof; empty in other modes. */
   doors: DoorState[];
+  /** Siege: health of every wall, window and piece of furniture (index = partsOf(level)); empty in other modes. */
+  parts: number[];
   /** Reinforcements per player slot. */
   reserves: ReserveState[];
   /** Winner once ENDED; null with phase ENDED = draw. */
@@ -327,6 +344,10 @@ export type GameEvent =
   | { type: 'SCORE'; team: Team; score: number }
   | { type: 'FLAG'; action: 'TAKEN' | 'DROPPED' | 'RETURNED' | 'CAPTURED'; flagTeam: Team; by: number; x: number; y: number }
   | { type: 'DOOR'; door: number; action: 'BLOCKED' | 'HIT' | 'UNLOCKED' | 'BROKEN'; by: number; x: number; y: number }
+  | { type: 'BREAK'; part: 'wall' | 'window' | 'furniture'; x: number; y: number }
+  | { type: 'PICKUP'; fighter: number; part: number }
+  | { type: 'TOPPLE'; part: number; x: number; y: number }
+  | { type: 'REPAIRED'; by: number; door: number; x: number; y: number }
   | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 

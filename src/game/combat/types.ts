@@ -2,6 +2,7 @@
  * Combat data types (INKDOM_v2_Plan.md §2). Pure: no browser or framework code.
  * A move is data; the engine (resolver + sim/combat) never needs code changes to add one.
  */
+import type { StyleId } from '../config/styles';
 import type { WeaponId } from '../sim/types';
 import type { HitHeight, MoveCategory } from './movelist';
 
@@ -42,6 +43,10 @@ export interface MoveHit {
   guardBreak?: boolean;
   /** Extra stamina removed from a blocking victim (guard crush). */
   guardCrush?: number;
+  /** Throw or takedown: ignores a block, but only takes hold of someone standing on the ground. */
+  grab?: boolean;
+  /** The victim flies to the other side of the attacker. */
+  behind?: boolean;
 }
 
 /** Gun moves fire these during their active frames; `hit` then describes one bullet. */
@@ -66,11 +71,13 @@ export interface MoveDef {
   description: string;
   /** How the move starts from neutral; null = only reachable through a chain. */
   trigger: Trigger | null;
-  requires?: { weapons?: readonly WeaponId[]; energy?: number; stamina?: number };
+  requires?: { style?: StyleId; weapons?: readonly WeaponId[]; energy?: number; stamina?: number };
   cost?: { energy?: number; stamina?: number };
   frames: { startup: number; active: number; recovery: number };
   hit: MoveHit;
   shot?: ShotDef;
+  /** Uses a room object instead of the weapon in hand. */
+  prop?: boolean;
   /** Forward travel in units spread over the startup frames (lunges). Negative = backwards. */
   dash?: number;
   /** Turn around before striking (back kick). */
