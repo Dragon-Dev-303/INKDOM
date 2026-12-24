@@ -1,4 +1,5 @@
 import type { AABB, MapId, Vec2 } from '../sim/types';
+import { CASTLE, HOTEL, OFFICE, SKYSCRAPER, WAREHOUSE } from './buildings';
 import { BUILDING, type LevelDef, type NavEdge, type NavNode } from './building';
 
 /**
@@ -211,7 +212,13 @@ export const CITY: LevelDef = {
   labelX: 26.6,
 };
 
-export const MAPS: Record<MapId, LevelDef> = { tower: BUILDING, arena: ARENA, foundry: FOUNDRY, city: CITY };
+export const MAPS: Record<MapId, LevelDef> = {
+  tower: BUILDING, arena: ARENA, foundry: FOUNDRY, city: CITY,
+  office: OFFICE, hotel: HOTEL, warehouse: WAREHOUSE, castle: CASTLE, skyscraper: SKYSCRAPER,
+};
+
+/** Siege buildings, in the order they are offered. */
+export const SIEGE_MAPS: readonly MapId[] = ['office', 'tower', 'warehouse', 'castle', 'hotel', 'skyscraper'];
 
 export function getLevel(id: MapId | string | undefined): LevelDef {
   return MAPS[(id ?? 'tower') as MapId] ?? BUILDING;

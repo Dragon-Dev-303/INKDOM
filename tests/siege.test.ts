@@ -10,7 +10,7 @@ import { EMPTY_INPUT, type GameEvent, type MatchState } from '@/game/sim/types';
 import { duelState, input, level, P1, P2, place, run } from './helpers';
 
 const siege = (over: Partial<ReturnType<typeof defaultConfig>['players'][0]> = {}, seed = 9): MatchState => {
-  const c = defaultConfig('siege');
+  const c = defaultConfig('siege', { map: 'tower' });
   const s = createMatch({ ...c, players: c.players.map((p) => ({ ...p, controller: 'HUMAN' as const, ...over })) }, seed);
   s.phase = 'PLAYING';
   return s;
@@ -159,7 +159,7 @@ describe('bot types', () => {
     let x = 1;
     const rnd = () => (x = (x * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 200; i++) expect(squadCost(drawSquad(rnd))).toBeLessThanOrEqual(SQUAD_BUDGET);
-    const c = drawFighters(defaultConfig('siege'), rnd);
+    const c = drawFighters(defaultConfig('siege', { map: 'tower' }), rnd);
     expect(c.players.every((p) => isSquad(p.squad))).toBe(true);
   });
 
@@ -196,7 +196,7 @@ describe('reinforcements', () => {
   });
 
   it('the CPU answers a human reinforcement but never calls first', () => {
-    const c = defaultConfig('siege');
+    const c = defaultConfig('siege', { map: 'tower' });
     const s = createMatch(c, 4);
     s.phase = 'PLAYING';
     expect(c.players.map((p) => p.controller)).toEqual(['HUMAN', 'CPU']);

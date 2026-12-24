@@ -281,7 +281,7 @@ export function updateLocomotion(
   if (f.grounded) {
     f.mode = 'GROUND';
     f.lastGroundedTick = tick;
-    f.floor = floorFromY(f.pos.y);
+    f.floor = floorFromY(level, f.pos.y);
     if (f.vel.y < 0) f.vel.y = 0;
     f.stride += Math.abs(f.pos.x - x0);
   } else {

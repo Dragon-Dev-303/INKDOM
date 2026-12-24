@@ -8,6 +8,7 @@ import type { LevelDef } from '../level/building';
 import type { ResolvedCosmetics } from '../config/shop';
 import { attackPhase, hitbox, hurtbox, isAlive } from '../sim/combat';
 import { defendersInRoom, frontFloor, nextDoor } from '../sim/siege';
+import { drawDecor } from './decorArt';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
@@ -215,7 +216,7 @@ export class Renderer {
     const shake = fx.shakeOffset();
     ctx.save();
     ctx.translate(shake.x * this.scale, shake.y * this.scale);
-    this.drawWorld(state);
+    this.drawWorld(state, opt.now);
     this.drawObjective(state, opt);
     const order = [...state.fighters].sort((a, b) => Number(isAlive(a)) - Number(isAlive(b)) || Number(a.isBoss) - Number(b.isBoss));
     this.drawProps(fx, opt.now);
@@ -245,8 +246,9 @@ export class Renderer {
     ctx.stroke();
   }
 
-  private drawWorld(state: MatchState) {
+  private drawWorld(state: MatchState, now: number) {
     const L = this.level;
+    const C = { ...COLORS, ...L.theme };
     const ctx = this.ctx;
     const cam = L.camera;
     const g = ctx.createLinearGradient(0, this.sy(cam.y1), 0, this.sy(0));
@@ -254,23 +256,25 @@ export class Renderer {
     g.addColorStop(1, COLORS.skyBottom);
     ctx.fillStyle = g;
     ctx.fillRect(this.sx(cam.x0), this.sy(cam.y1), (cam.x1 - cam.x0) * this.scale, (cam.y1 - cam.y0) * this.scale);
-    for (const [x, hgt] of L.skyline ?? []) this.rect(x, 0, x + 2.2, hgt, COLORS.skyline);
+    for (const [x, hgt] of L.skyline ?? []) if (x < cam.x1) this.rect(x, 0, Math.min(x + 2.2, cam.x1), hgt, COLORS.skyline);
 
     this.rect(cam.x0, cam.y0, cam.x1, 0, COLORS.street);
     const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
-    for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, COLORS.interior);
+    for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, C.interior);
 
     this.drawPanes(state);
+    const paint = this.rect.bind(this);
+    for (const d of L.decor ?? []) drawDecor(d, paint, L.theme, now);
 
     // Solids (skip ground and invisible world walls).
     for (let i = 3; i < L.solids.length; i++) {
       const s = L.solids[i];
       const isSlab = s.y1 - s.y0 < 0.35;
-      this.rect(s.x0, s.y0, s.x1, s.y1, isSlab ? COLORS.slab : COLORS.wall);
+      this.rect(s.x0, s.y0, s.x1, s.y1, isSlab ? C.slab : C.wall);
     }
     for (const p of L.pockets) {
-      this.rect(p.x0, p.y0, p.x1, p.y1, COLORS.pocket);
-      ctx.strokeStyle = COLORS.pocketLine;
+      this.rect(p.x0, p.y0, p.x1, p.y1, C.pocket);
+      ctx.strokeStyle = C.pocketLine;
       ctx.lineWidth = Math.max(1, 0.04 * this.scale);
       for (let x = p.x0; x < p.x1 - 0.1; x += 2) {
         ctx.strokeRect(this.sx(x + 0.1), this.sy(p.y0 + 1.6), 1.8 * this.scale, 1.5 * this.scale);
@@ -280,6 +284,7 @@ export class Renderer {
         ctx.stroke();
       }
     }
+    if (L.siegeOnly) this.drawSign(L.name, C.accent ?? COLORS.flag);
     // Opening edge markers.
     for (const o of L.openings) {
       this.rect(o.x0 - 0.15, o.y1 - 0.06, o.x0, o.y1, COLORS.flag);
@@ -325,22 +330,40 @@ export class Renderer {
     if (L.labelX !== undefined) for (const f of L.floors) ctx.fillText(f.name, this.sx(L.labelX), this.sy(f.y + 0.8));
   }
 
+  /** The building's name on a board above the street. */
+  private drawSign(name: string, accent: string) {
+    const ctx = this.ctx;
+    const text = name.toUpperCase();
+    const w = Math.max(4.6, text.length * 0.44 + 0.8);
+    const x1 = -0.55;
+    this.rect(x1, 7.1, -0.4, 7.25, COLORS.pocketLine);
+    this.rect(x1, 8.15, -0.4, 8.3, COLORS.pocketLine);
+    this.rect(x1 - w, 6.9, x1, 8.5, accent);
+    this.rect(x1 - w + 0.1, 7, x1 - 0.1, 8.4, '#12161f');
+    ctx.fillStyle = accent;
+    ctx.font = `900 ${0.62 * this.scale}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, this.sx(x1 - w / 2), this.sy(7.68), (w - 0.5) * this.scale);
+  }
+
   /** Back-wall windows: lit while the floor is held, dark and shattered once it has fallen. */
   private drawPanes(state: MatchState) {
     const ctx = this.ctx;
     const siege = state.doors.length > 0;
     const front = siege ? frontFloor(state, this.level) : 0;
+    const glass = this.level.theme?.glass ?? '#41557a';
     for (const { floor, rect: r } of this.level.panes ?? []) {
       const fallen = siege && floor < front;
       this.rect(r.x0 - 0.12, r.y0 - 0.12, r.x1 + 0.12, r.y1 + 0.12, '#20252f');
-      this.rect(r.x0, r.y0, r.x1, r.y1, fallen ? '#141824' : '#41557a');
+      this.rect(r.x0, r.y0, r.x1, r.y1, fallen ? '#141824' : glass);
       if (!fallen) {
         ctx.globalAlpha = 0.35;
         this.rect(r.x0, r.y0, r.x1, r.y0 + (r.y1 - r.y0) * 0.45, '#e8c97a');
         ctx.globalAlpha = 1;
       } else {
         // Shards left in the frame.
-        ctx.fillStyle = '#41557a';
+        ctx.fillStyle = glass;
         for (const [x, y, dx, dy] of [[r.x0, r.y0, 0.7, 0.5], [r.x1, r.y0, -0.5, 0.8], [r.x0, r.y1, 0.4, -0.6], [r.x1, r.y1, -0.8, -0.35]]) {
           ctx.beginPath();
           ctx.moveTo(this.sx(x), this.sy(y));
@@ -430,7 +453,8 @@ export class Renderer {
       }
     });
     // The ladder window is shuttered for attackers until the F2 door is broken.
-    if (state.doors.length && state.doors[2]?.state !== 'BROKEN') for (const w of this.level.windows) {
+    const shutter = this.level.gates?.findIndex((g) => g.from === this.level.ladders[0]?.topFloor) ?? -1;
+    if (state.doors.length && state.doors[shutter]?.state !== 'BROKEN') for (const w of this.level.windows) {
       this.rect(w.x0, w.y0, w.x1, w.y1, '#59606d');
       for (let y = w.y0 + 0.3; y < w.y1; y += 0.4) this.rect(w.x0, y, w.x1, y + 0.08, '#2b2f38');
     }

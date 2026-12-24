@@ -1,3 +1,4 @@
+import { SIEGE_MAPS } from '../level/maps';
 import type { ModeCategory, ModeDef, ModeId } from './types';
 
 /**
@@ -77,11 +78,11 @@ export const MODES: readonly ModeDef[] = [
   // ---------------- Strategic Warfare ----------------
   {
     id: 'siege', category: 'STRATEGIC', title: 'Building Siege', glyph: '▲',
-    tagline: 'Storm the tower. Hold the roof.',
+    tagline: 'Six buildings. Storm one, or hold the roof.',
     description: 'Fight a building floor by floor. A locked door closes every floor: beat everyone on it, smash the door and climb. At the top waits the rooftop flag.',
     objectives: ['SIEGE'], teamCounts: [2], slotsPerTeam: [1], bots: [3],
-    maps: ['tower'],
-    durations: [3 * MIN, 5 * MIN, 7 * MIN], defaultDuration: 5 * MIN,
+    maps: [...SIEGE_MAPS],
+    durations: [3 * MIN, 5 * MIN, 7 * MIN, 10 * MIN], defaultDuration: 5 * MIN,
     scoreLimits: [], defaultScore: 0, koPoints: { boss: 0, bot: 0 },
     aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 2 },
     online: { quick: true, private: true },
@@ -141,7 +142,7 @@ export const MODES: readonly ModeDef[] = [
     tagline: 'You and your squad against a CPU commander.',
     description: 'Fight a CPU boss and its squad at the difficulty you choose: a skirmish to a KO limit, or a full siege.',
     objectives: ['DEATHMATCH', 'SIEGE'], teamCounts: [2], slotsPerTeam: [1], bots: [3, 0, 1, 2],
-    maps: ['arena', 'foundry', 'city', 'tower'],
+    maps: ['arena', 'foundry', 'city', ...SIEGE_MAPS],
     durations: [3 * MIN, 5 * MIN, 8 * MIN], defaultDuration: 5 * MIN,
     scoreLimits: [5, 10, 20], defaultScore: 10, koPoints: { boss: 3, bot: 1 },
     aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 1 },
@@ -171,7 +172,7 @@ export const MODES: readonly ModeDef[] = [
     tagline: 'Your rules, your teams, your battlefield.',
     description: 'Pick the objective, teams, squad sizes, battlefield, timer, score limit and AI skill. Play locally or open a private online room.',
     objectives: ['DEATHMATCH', 'SIEGE', 'CTF', 'TERRITORY'], teamCounts: [2, 4], slotsPerTeam: [1, 2, 3], bots: [0, 1, 2, 3],
-    maps: ['arena', 'foundry', 'city', 'tower'],
+    maps: ['arena', 'foundry', 'city', ...SIEGE_MAPS],
     durations: [2 * MIN, 3 * MIN, 5 * MIN, 8 * MIN, 12 * MIN, 0], defaultDuration: 5 * MIN,
     scoreLimits: [], defaultScore: 0, koPoints: { boss: 1, bot: 1 },
     aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 0, max: 2 },

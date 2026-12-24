@@ -10,7 +10,7 @@ import type { MatchResults } from '../sim/match';
 import type { GameEvent, MatchConfig, Team, WeaponId } from '../sim/types';
 import { AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, OBJECTIVES, WEAPON_IDS } from '../sim/types';
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 /** Server simulation rate and snapshot rate. */
 export const SIM_HZ = 60;
 export const SNAPSHOT_EVERY_TICKS = 2; // 30 Hz

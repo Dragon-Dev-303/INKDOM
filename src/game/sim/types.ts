@@ -17,7 +17,7 @@ export const WEAPON_IDS: readonly WeaponId[] = [
   'FISTS', 'SHORT_SWORD', 'IRON_BAR', 'BASEBALL_BAT', 'HAMMER', 'SPEAR', 'FRYING_PAN', 'PISTOL', 'SMG', 'SHOTGUN', 'SNIPER', 'ROCKET',
 ];
 export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK';
-export type FloorId = 0 | 1 | 2 | 3 | 4; // F1, F2, F3, F4, ROOF
+export type FloorId = number; // index into level.floors: 0 = F1, last = the roof of a siege building
 
 export interface Vec2 { x: number; y: number }
 export interface AABB { x0: number; y0: number; x1: number; y1: number }
@@ -184,8 +184,8 @@ export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
 /** Training dummies: stand still, hold block, or fight back (easy AI). */
 export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
 export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
-export type MapId = 'tower' | 'arena' | 'foundry' | 'city';
-export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city'];
+export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper';
+export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper'];
 export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
 
 /** One player: a boss (human or CPU) plus its squad of bots. */

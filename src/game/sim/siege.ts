@@ -1,6 +1,6 @@
 import { botKit } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
-import type { GateDef, LevelDef } from '../level/building';
+import { topFloor, type GateDef, type LevelDef } from '../level/building';
 import type { Fighter, FloorId, GameEvent, MatchState, Vec2 } from './types';
 
 /**
@@ -28,7 +28,7 @@ export function initDoors(state: MatchState, level: LevelDef): void {
 /** Floor being fought over: the lowest one whose exit is still locked; the roof once none is. */
 export function frontFloor(state: MatchState, level: LevelDef): FloorId {
   const i = state.doors.findIndex((d) => d.state === 'LOCKED');
-  return i < 0 ? 4 : Math.max(0, level.gates![i].from) as FloorId;
+  return i < 0 ? topFloor(level) : Math.max(0, level.gates![i].from) as FloorId;
 }
 
 /** Index of the next door in the attackers' way, or -1. */
@@ -131,19 +131,24 @@ export function post(level: LevelDef, f: Fighter, floor: FloorId): { floor: Floo
   return { floor, x: (level.garrison?.[floor] ?? 12) + spread };
 }
 
-/** Floor a defender guards at the start: bots from the bottom up, the boss on F4. */
-const homeFloor = (f: Fighter): FloorId => (f.isBoss ? 3 : Math.min(3, f.botIndex - 1)) as FloorId;
+/** Floor a defender guards at the start: bots from the bottom up, the boss right under the roof. */
+function homeFloor(level: LevelDef, f: Fighter): FloorId {
+  const last = topFloor(level) - 1;
+  return f.isBoss ? last : Math.min(last, f.botIndex - 1);
+}
 
 /** Where a fighter enters: null = the level's normal spawn point. */
 export function siegeEntry(state: MatchState, level: LevelDef, f: Fighter, start = false): (Vec2 & { facing: 1 | -1 }) | null {
   if (!hasDoors(state)) return null;
   if (f.team === 'ATTACKER') return null;
   const front = frontFloor(state, level);
-  // Roof fight: come up from F4. Otherwise wait on the floor above the fight.
-  const floor = start ? homeFloor(f) : (front === 4 ? 3 : Math.min(4, Math.max(homeFloor(f), front + 1))) as FloorId;
+  const roof = topFloor(level);
+  const home = homeFloor(level, f);
+  // Roof fight: come up from the floor below. Otherwise wait on the floor above the fight.
+  const floor = start ? home : front === roof ? roof - 1 : Math.min(roof, Math.max(home, front + 1));
   const squad = state.squads[f.owner];
   const at = post(level, f, floor);
-  if (!f.isBoss && squad?.command === 'HOLD') squad.anchors[f.id] = front === 4 ? post(level, f, 4) : at;
+  if (!f.isBoss && squad?.command === 'HOLD') squad.anchors[f.id] = front === roof ? post(level, f, roof) : at;
   // Face the way the attackers come in.
   const exit = level.gates!.find((g) => g.from === floor);
   return { x: at.x, y: level.floors[floor].y, facing: exit?.dir === -1 ? 1 : -1 };

@@ -36,6 +36,7 @@ export const OBJECTIVE_INFO: Record<ObjectiveKind, ObjectiveInfo> = {
 /** Can this map host the objective? */
 export function mapSupports(map: MapId, objective: ObjectiveKind, teamCount: number): boolean {
   const L = getLevel(map);
+  if (L.siegeOnly && objective !== 'SIEGE') return false;
   if (teamCount > 2 && !(L.spawns.EMERALD?.length && L.spawns.AMBER?.length)) return false;
   switch (objective) {
     case 'SIEGE': return !!L.flagZone && !!L.homeAnchors;
@@ -43,6 +44,14 @@ export function mapSupports(map: MapId, objective: ObjectiveKind, teamCount: num
     case 'TERRITORY': return (L.zones?.length ?? 0) > 0;
     default: return true;
   }
+}
+
+/** Battle length to suggest: big buildings need longer sieges. */
+export function suggestedTimer(mode: ModeDef, map: MapId, objective: ObjectiveKind): number {
+  const want = objective === 'SIEGE' ? getLevel(map).siegeSeconds : undefined;
+  if (!want) return mode.defaultDuration;
+  const timed = mode.durations.filter((d) => d > 0).sort((a, b) => a - b);
+  return timed.find((d) => d >= want) ?? timed[timed.length - 1] ?? mode.defaultDuration;
 }
 
 export interface ModeOptions {
@@ -95,6 +104,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
   const slotsPerTeam = opts.slotsPerTeam[0];
   const n = teamCount * slotsPerTeam;
   const info = OBJECTIVE_INFO[objective];
+  const suggested = suggestedTimer(mode, opts.maps[0], objective);
   const scoreDefault = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
   return {
     map: opts.maps[0],
@@ -102,7 +112,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
     teamCount,
     slotsPerTeam,
     bots: mode.bots[0],
-    timerSeconds: opts.durations.includes(mode.defaultDuration) ? mode.defaultDuration : opts.durations[0],
+    timerSeconds: opts.durations.includes(suggested) ? suggested : opts.durations[0],
     scoreLimit: opts.scoreLimits.length ? (opts.scoreLimits.includes(scoreDefault) ? scoreDefault : opts.scoreLimits[0]) : 0,
     ai: 'NORMAL',
     dummy: mode.dummies?.[0] ?? 'IDLE',
@@ -135,13 +145,14 @@ export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, max
   if (humans === 0 && mode.humans.min > 0) slots[0].controller = 'HUMAN';
   const info = OBJECTIVE_INFO[objective];
   const scoreFallback = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
+  const map = pick(input.map, o.maps, d.map);
   return {
-    map: pick(input.map, o.maps, d.map),
+    map,
     objective,
     teamCount,
     slotsPerTeam,
     bots: pick(input.bots, o.bots, d.bots),
-    timerSeconds: pick(input.timerSeconds, o.durations, mode.defaultDuration),
+    timerSeconds: pick(input.timerSeconds, o.durations, suggestedTimer(mode, map, objective)),
     scoreLimit: o.scoreLimits.length ? pick(input.scoreLimit, o.scoreLimits, scoreFallback) : 0,
     ai: mode.aiLevels.length ? pick(input.ai, mode.aiLevels, 'NORMAL') : 'NORMAL',
     dummy: mode.dummies?.length ? pick(input.dummy, mode.dummies, mode.dummies[0]) : 'IDLE',
@@ -227,7 +238,7 @@ export function drawFighters(config: MatchConfig, random: () => number = Math.ra
 export function defaultConfig(modeId: string, over: Partial<ModeChoices> = {}): MatchConfig {
   const mode = getMode(modeId);
   if (!mode) throw new Error(`unknown mode ${modeId}`);
-  return buildConfig(mode, normalizeChoices(mode, { ...defaultChoices(mode), ...over }, 99));
+  return buildConfig(mode, normalizeChoices(mode, { ...defaultChoices(mode), timerSeconds: undefined, ...over }, 99));
 }
 
 /** Seconds → "5:00" / "∞". */

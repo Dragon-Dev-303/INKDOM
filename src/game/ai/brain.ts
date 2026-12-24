@@ -3,7 +3,7 @@ import { TUNING } from '../config/tuning';
 import { inChainWindow } from '../combat/resolver';
 import type { Button } from '../combat/types';
 import { nextRandom, randomInt } from '../core/rng';
-import type { LevelDef } from '../level/building';
+import { topFloor, type LevelDef } from '../level/building';
 import { attackPhase, currentMove, isAlive, releaseTokensFor } from '../sim/combat';
 import { bodyBox, overlaps } from '../sim/physics';
 import { defendersInRoom, doorBetween, frontFloor, hasDoors, ladderOpen, nextDoor, siegeEntry } from '../sim/siege';
@@ -237,17 +237,18 @@ export function objectiveGoal(state: MatchState, f: Fighter, level: LevelDef): N
 function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | null {
   const flagX = level.flagPoleX ?? 0;
   const siege = isSiege(state);
+  const roof = topFloor(level);
   if (f.isBoss) {
     if (!siege) return objectiveGoal(state, f, level);
     // CPU boss behaviour (practice mode and soak tests).
-    if (f.team === 'ATTACKER') return { floor: 4, x: flagX + (state.tick % 600 < 300 ? -1 : 1) };
-    // Behind siege doors the defending boss commands from F4 and falls back to the flag.
-    if (hasDoors(state)) return frontFloor(state, level) < 4 ? { floor: 3, x: level.garrison?.[3] ?? flagX } : { floor: 4, x: flagX };
+    if (f.team === 'ATTACKER') return { floor: roof, x: flagX + (state.tick % 600 < 300 ? -1 : 1) };
+    // Behind siege doors the defending boss commands from under the roof and falls back to the flag.
+    if (hasDoors(state)) return frontFloor(state, level) < roof ? { floor: roof - 1, x: level.garrison?.[roof - 1] ?? flagX } : { floor: roof, x: flagX };
     const threat = state.capture.progress > 0
-      || state.fighters.some((o) => o.team === 'ATTACKER' && isAlive(o) && o.floor >= 3);
-    if (threat) return { floor: 4, x: flagX };
+      || state.fighters.some((o) => o.team === 'ATTACKER' && isAlive(o) && o.floor >= roof - 1);
+    if (threat) return { floor: roof, x: flagX };
     const prey = nearestEnemyByPath(state, f, level);
-    return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: 4, x: flagX };
+    return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: roof, x: flagX };
   }
   const squad = state.squads[f.owner];
   const slot = f.botIndex - 2; // -1, 0, 1
@@ -263,9 +264,9 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
     }
     case 'ATTACK': {
       if (!siege) return objectiveGoal(state, f, level);
-      if (f.team === 'ATTACKER') return { floor: 4, x: flagX + slot * 1.2 };
+      if (f.team === 'ATTACKER') return { floor: roof, x: flagX + slot * 1.2 };
       const prey = nearestEnemyByPath(state, f, level);
-      return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: 4, x: flagX + slot * 1.2 };
+      return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: roof, x: flagX + slot * 1.2 };
     }
   }
 }

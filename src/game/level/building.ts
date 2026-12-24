@@ -49,6 +49,14 @@ export interface GateDef {
 /** A territory control point (INKDOM_Game_Modes_Plan.md §4.4). */
 export interface ZoneDef { id: string; name: string; rect: AABB; floor: FloorId }
 
+/** Colours of a building; anything not set uses the renderer's defaults. */
+export interface LevelTheme { interior: string; wall: string; slab: string; pocket: string; pocketLine: string; glass: string; accent: string }
+
+export type DecorKind = 'desk' | 'table' | 'sofa' | 'bed' | 'plant' | 'lamp' | 'crate' | 'barrel' | 'shelf' | 'server' | 'pillar' | 'armor'
+  | 'painting' | 'clock' | 'banner' | 'torch' | 'lampHang';
+/** Furniture drawn behind the fighters (never collides). y = its floor. */
+export interface DecorDef { kind: DecorKind; x: number; y: number }
+
 export interface LevelDef {
   id: string;
   name: string;
@@ -91,6 +99,12 @@ export interface LevelDef {
   skyline?: readonly (readonly [number, number])[];
   /** World x where floor labels are drawn; omitted = no labels. */
   labelX?: number;
+  /** Built for sieges only (not offered in other modes). */
+  siegeOnly?: boolean;
+  /** Suggested siege length in seconds. */
+  siegeSeconds?: number;
+  theme?: LevelTheme;
+  decor?: DecorDef[];
 }
 
 const box = (x0: number, y0: number, x1: number, y1: number): AABB => ({ x0, y0, x1, y1 });
@@ -225,12 +239,21 @@ export const BUILDING: LevelDef = {
   },
   skyline: [[-12, 6], [-9.5, 9], [-7, 5], [-5, 11], [-2.5, 7], [25, 8], [27, 12]],
   labelX: 24.7,
+  siegeSeconds: 300,
+  decor: [
+    { kind: 'crate', x: 3, y: 0 }, { kind: 'barrel', x: 8.2, y: 0 }, { kind: 'plant', x: 14.2, y: 0 },
+    { kind: 'plant', x: 1.8, y: 4 }, { kind: 'desk', x: 12.2, y: 4 },
+    { kind: 'sofa', x: 12.2, y: 8 }, { kind: 'crate', x: 22, y: 8 },
+    { kind: 'desk', x: 12.2, y: 12 }, { kind: 'plant', x: 2, y: 12 },
+  ],
 };
 
 export const floorY = (level: LevelDef, floor: FloorId): number => level.floors[floor].y;
 
+/** The top floor: the roof of a siege building. */
+export const topFloor = (level: LevelDef): FloorId => level.floors.length - 1;
+
 /** Floor index for a grounded y position. */
-export function floorFromY(y: number): FloorId {
-  const f = Math.round(y / 4);
-  return Math.max(0, Math.min(4, f)) as FloorId;
+export function floorFromY(level: LevelDef, y: number): FloorId {
+  return Math.max(0, Math.min(topFloor(level), Math.round(y / 4)));
 }
