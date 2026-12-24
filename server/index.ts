@@ -17,7 +17,7 @@ if (adminToken && adminToken.length < 24) {
 }
 
 if (!process.env.SUPABASE_SECRET_KEY) {
-  console.warn('[game] SUPABASE_SECRET_KEY not set: accounts cannot be verified' + (allowGuests ? ' (guests allowed)' : ' and nobody can join. Set ALLOW_GUESTS=true for local testing.'));
+  console.warn('[game] SUPABASE_SECRET_KEY not set: players are verified with the public key; online matches and rewards are not saved.' + (allowGuests ? ' Guests allowed.' : ''));
 }
 
 async function main() {

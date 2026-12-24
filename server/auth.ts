@@ -18,12 +18,23 @@ function getAdmin(): SupabaseClient | null {
 }
 
 /**
+ * Without SUPABASE_SECRET_KEY: a client that acts as the connecting player (public key + their own
+ * token). Supabase still checks the token, and row-level security lets a player read their own profile.
+ */
+function asPlayer(token: string): SupabaseClient | null {
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${token}` } } });
+}
+
+/**
  * Production authenticator: Supabase checks the JWT (`auth.getUser`), the username comes
  * from `profiles`. With `allowGuests` (local development only) a missing/invalid token gets
  * a temporary guest identity so two browser tabs can test without accounts.
  */
 export function supabaseAuthenticator(opts: { allowGuests: boolean; db?: () => SupabaseClient | null }): Authenticator {
-  const db = opts.db ?? getAdmin;
+  const clientFor = (token: string) => (opts.db ? opts.db() : getAdmin() ?? asPlayer(token));
   let guestN = 0;
   const guest = (): Identity => {
     guestN++;
@@ -32,7 +43,7 @@ export function supabaseAuthenticator(opts: { allowGuests: boolean; db?: () => S
   };
   return {
     async verify(token) {
-      const sb = db();
+      const sb = token ? clientFor(token) : null;
       if (token && sb) {
         const { data, error } = await sb.auth.getUser(token);
         if (!error && data.user) {

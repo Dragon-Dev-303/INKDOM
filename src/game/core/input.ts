@@ -80,6 +80,8 @@ export class KeyboardInput {
       block: this.held(b.block),
       dodgePressed: this.tapped(b.dodge),
       commandPressed: this.tapped(b.command),
+      addBotPressed: this.tapped(b.addBot),
+      nextBotPressed: this.tapped(b.nextBot),
     };
   }
 

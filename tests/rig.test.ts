@@ -5,7 +5,7 @@ import { getClip } from '@/game/anim/library';
 import { getMove, MOVES, moveTotal } from '@/game/combat/moves';
 import { TUNING } from '@/game/config/tuning';
 import { aimStrike, allStaticPoses, BONES, poseFor, solveRig, type Joints } from '@/game/render/rig';
-import type { ActionState, Fighter, Mode } from '@/game/sim/types';
+import { WEAPON_IDS, type ActionState, type Fighter, type Mode } from '@/game/sim/types';
 import { duelState, P1 } from './helpers';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -47,7 +47,7 @@ describe('stickman rig sanity (no disconnected limbs)', () => {
         }
       }
     }
-    for (const weapon of ['FISTS', 'SHORT_SWORD', 'IRON_BAR'] as const) {
+    for (const weapon of WEAPON_IDS) {
       for (const m of MOVES) {
         for (let t = 0; t < moveTotal(m); t++) {
           Object.assign(f, { weapon, action: 'ATTACK', moveId: m.id, mode: 'GROUND', crouching: false, actionTick: t, actionDuration: 99 });

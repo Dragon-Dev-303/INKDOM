@@ -39,14 +39,17 @@ export function CareerStrip({ career }: { career: Career }) {
 }
 
 /** Arrow-key navigation over a grid of cards (rows detected from layout). */
-function useCardGrid(onBack: () => void) {
+export function useCardGrid(onBack: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  // Kept in a ref so a re-render of the parent does not move the focus back to the first card.
+  const back = useRef(onBack);
+  useEffect(() => { back.current = onBack; });
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    root.querySelector<HTMLElement>('[data-card]')?.focus();
+    (root.querySelector<HTMLElement>('[data-card][aria-pressed="true"]') ?? root.querySelector<HTMLElement>('[data-card]'))?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onBack(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); back.current(); return; }
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-card]'));
       const i = cards.indexOf(document.activeElement as HTMLElement);
@@ -70,7 +73,7 @@ function useCardGrid(onBack: () => void) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onBack]);
+  }, []);
   return ref;
 }
 

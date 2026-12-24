@@ -130,7 +130,10 @@ export interface StrikeOpts {
  * rest → wind-up/chamber ('out': quick, settles) → contact ('in': accelerates into the hit)
  * → impact hold (linear) → [re-chamber] → rest ('smooth' recovery).
  */
-export function strike(id: string, wind: Partial<Pose>, contact: Partial<Pose>, opts: StrikeOpts = {}): Clip {
+export function strike(id: string, windPose: Partial<Pose>, contactPose: Partial<Pose>, opts: StrikeOpts = {}): Clip {
+  // The whole body rocks back in the wind-up and lunges out and back with the blow.
+  const wind = { shift: -0.1, ...windPose };
+  const contact = { shift: 0.16, ...contactPose };
   const windT = opts.windT ?? 0.22;
   const contactT = opts.contactT ?? 0.45;
   const releaseT = opts.releaseT ?? 0.56;

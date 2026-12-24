@@ -1,0 +1,45 @@
+import { DEFAULT_SQUAD, isSquad, type BotTypeId } from './config/botTypes';
+import { isCharacterId, type CharacterId } from './config/characters';
+
+/** The fighter type this browser picked last (preselected for P1 in every mode). */
+const KEY = 'inkdom.fighter.v1';
+export const DEFAULT_FIGHTER: CharacterId = 'commander';
+
+export function loadFighter(): CharacterId {
+  try {
+    const v = window.localStorage.getItem(KEY);
+    return isCharacterId(v) ? v : DEFAULT_FIGHTER;
+  } catch {
+    return DEFAULT_FIGHTER;
+  }
+}
+
+export function saveFighter(id: CharacterId): void {
+  try {
+    window.localStorage.setItem(KEY, id);
+  } catch {
+    // Storage blocked: the pick still applies to this session.
+  }
+}
+
+/** The bot squad saved in the hangar (preselected for the first human slot). */
+const SQUAD_KEY = 'inkdom.squad.v1';
+
+export function loadSquad(): BotTypeId[] {
+  try {
+    const v: unknown = JSON.parse(window.localStorage.getItem(SQUAD_KEY) ?? 'null');
+    return isSquad(v) ? v : [...DEFAULT_SQUAD];
+  } catch {
+    return [...DEFAULT_SQUAD];
+  }
+}
+
+/** False when the browser refuses to store it. */
+export function saveSquad(squad: readonly BotTypeId[]): boolean {
+  try {
+    window.localStorage.setItem(SQUAD_KEY, JSON.stringify(squad));
+    return true;
+  } catch {
+    return false;
+  }
+}

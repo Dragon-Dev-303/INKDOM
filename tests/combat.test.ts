@@ -89,13 +89,24 @@ describe('blocking', () => {
 
 describe('stagger, KO and respawn', () => {
   it('repeated hits knock the target down, then give get-up invulnerability', () => {
-    const { s, d } = setup();
+    const { s, a, d } = setup();
     let saw = false;
-    run(s, 400, (t) => input({ right: true, punchPressed: t % 20 === 0 }), () => {
+    // Follow the target like a player would: walking alone goes straight past it.
+    run(s, 400, (t) => input({ right: d.pos.x - a.pos.x > 0.8, left: d.pos.x < a.pos.x, punchPressed: t % 20 === 0 }), () => {
       if (d.action === 'KNOCKDOWN') saw = true;
       return input();
     });
     expect(saw).toBe(true);
+  });
+
+  it('a lunge stops at its target instead of flying through it', () => {
+    for (const gap of [0.7, 0.9, 1.3]) {
+      const { s, a, d } = setup();
+      place(d, 10 + gap, 0, -1);
+      const events = run(s, 40, (t) => input({ right: t === 0, punchPressed: t === 0 }));
+      expect(events.some((e) => e.type === 'HIT'), `gap ${gap}`).toBe(true);
+      expect(a.pos.x).toBeLessThan(d.pos.x);
+    }
   });
 
   it('friendly fire is off', () => {

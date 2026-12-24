@@ -1,8 +1,9 @@
 /** Bosses (GDD §4, §6): 10 archetypes, attributes with a point budget and diminishing returns, abilities, equipment. */
+import type { CharacterId } from '@/game/config/characters';
 import { resolve } from './mock';
 
-export type ArchetypeId =
-  | 'commander' | 'warrior' | 'assassin' | 'mage' | 'engineer' | 'medic' | 'sniper' | 'tank' | 'pilot' | 'strategist';
+/** The hub's boss classes are the playable fighter types. */
+export type ArchetypeId = CharacterId;
 
 export type AttributeId = 'strength' | 'agility' | 'magic' | 'stamina' | 'defense' | 'precision';
 export const ATTRIBUTE_IDS: readonly AttributeId[] = ['strength', 'agility', 'magic', 'stamina', 'defense', 'precision'];

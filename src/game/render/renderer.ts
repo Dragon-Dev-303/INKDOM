@@ -1,19 +1,33 @@
 import { CONTROL_LABELS, type controlLabels } from '../config/controls';
 import { getMove } from '../combat/moves';
+import { getWeapon } from '../config/weapons';
+import { getBotType } from '../config/botTypes';
+import { getCharacter } from '../config/characters';
 import { TUNING } from '../config/tuning';
 import type { LevelDef } from '../level/building';
-import type { ResolvedCosmetics, WeaponStyle } from '../config/shop';
+import type { ResolvedCosmetics } from '../config/shop';
 import { attackPhase, hitbox, hurtbox, isAlive } from '../sim/combat';
+import { defendersInRoom, frontFloor, nextDoor } from '../sim/siege';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
+import { drawFigure, type Mood } from './figure';
+import { mixJoints, Ragdoll } from './ragdoll';
+import { drawRocket, drawWeapon, gripWithBothHands, screenDir } from './weaponArt';
+import { drawHeadgear } from './characterLook';
 import { drawHat } from './cosmetics';
-import { BONES, mixPose, poseFor, solveRig, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
+import { baseStance, cheerPose, mixPose, panicArms, poseFor, solveRig, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
+
+/** Drawn width of a siege door leaf (the solid part stays the gate's thin rect). */
+const DOOR_W = 1.05;
 
 /** Frames used to crossfade between animation states (mocap clips start from varied stances). */
 const BLEND_TICKS = 4;
 /** Impacts and strikes must read instantly: blending into them would soften the hit. */
 const FAST_BLEND: Partial<Record<Fighter['action'], number>> = { HITSTUN: 1, BLOCKSTUN: 1, GUARDBREAK: 1, ATTACK: 2 };
+
+/** Joints that swing on after a movement. */
+const SOFT: readonly (keyof Pose)[] = ['aF', 'eF', 'aB', 'eB', 'kF', 'kB', 'torso', 'neck'];
 
 export interface Palette {
   attacker: string; defender: string; attackerDark: string; defenderDark: string;
@@ -31,6 +45,12 @@ export const PALETTES: Record<'standard' | 'highContrast', Palette> = {
     emerald: '#7CFF6B', amber: '#FF6BD6', emeraldDark: '#3DA82F', amberDark: '#B3329A', outline: 1,
   },
 };
+
+/** " · Tank" for the HUD; empty for untyped bosses. */
+function typeTag(f: Fighter): string {
+  const c = getCharacter(f.character);
+  return c ? ` · ${c.name}` : '';
+}
 
 export function teamColor(pal: Palette, team: Team): string {
   return team === 'ATTACKER' ? pal.attacker : team === 'DEFENDER' ? pal.defender : team === 'EMERALD' ? pal.emerald : pal.amber;
@@ -55,6 +75,8 @@ export interface RenderOptions {
   smallWindow: boolean;
   /** Cosmetic loadout per player index (0 = P1, 1 = P2); applied to that player's boss only. */
   cosmetics?: readonly (ResolvedCosmetics | null)[];
+  /** Close camera: player slots to keep in view. Omitted = the whole level. */
+  follow?: readonly number[];
   /** Key hints per player (defaults to the local two-player layouts). */
   controlHints?: readonly (ReturnType<typeof controlLabels> | null)[];
   /** Player names shown in the HUD (online). */
@@ -81,6 +103,22 @@ const COLORS = {
 };
 
 
+/** Height of the world shown around one player by the close camera. */
+const CLOSE_VIEW = 9.5;
+const CHEER_TICKS = 70;
+
+interface Loose {
+  body: Ragdoll | null;
+  tick: number;
+  /** Last loose joints, blended into the pose while getting up. */
+  last: Joints | null;
+  /** Recent path of the striking hand, foot or weapon tip. */
+  arc: { x: number; y: number; tick: number }[];
+  move: string;
+  kos: number;
+  cheerUntil: number;
+}
+
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private w = 0;
@@ -90,8 +128,13 @@ export class Renderer {
   private ox = 0;
   private oy = 0;
   private fx: Fx | null = null;
+  /** Close camera: centre in game units and zoom, eased towards the players. */
+  private cam: { x: number; y: number; scale: number; at: number } | null = null;
+  private fitScale = 1;
+  /** Render-only memory per fighter: loose body, swing arcs and celebrations. */
+  private loose = new Map<number, Loose>();
   /** Render-side pose memory per fighter for crossfades (never read by the simulation). */
-  private poseMemory = new Map<number, { key: string; from: Pose; since: number; last: Pose }>();
+  private poseMemory = new Map<number, { key: string; from: Pose; since: number; last: Pose; tick: number; vel: Partial<Record<keyof Pose, number>>; soft: Pose }>();
 
   constructor(private canvas: HTMLCanvasElement, private level: LevelDef) {
     const ctx = canvas.getContext('2d');
@@ -114,13 +157,49 @@ export class Renderer {
     const hudTop = 0.15 * this.h;
     const hudBottom = 0.07 * this.h;
     const availH = this.h - hudTop - hudBottom;
-    this.scale = Math.min(this.w / cw, availH / ch);
+    this.scale = this.fitScale = Math.min(this.w / cw, availH / ch);
     this.ox = (this.w - cw * this.scale) / 2 - cam.x0 * this.scale;
     this.oy = hudTop + (availH - ch * this.scale) / 2 + cam.y1 * this.scale;
   }
 
   private sx(x: number) { return this.ox + x * this.scale; }
   private sy(y: number) { return this.oy - y * this.scale; }
+
+  /** Follow the players: near enough to read the moves, wide enough to see the floor around them. */
+  private moveCamera(state: MatchState, opt: RenderOptions) {
+    const targets = (opt.follow ?? []).map((p) => state.fighters.find((f) => f.isBoss && f.playerIndex === p)).filter((f): f is Fighter => !!f);
+    const L = this.level.camera;
+    const top = 0.15 * this.h;
+    const area = this.h * 0.78;
+    let goal = { x: (L.x0 + L.x1) / 2, y: (L.y0 + L.y1) / 2, scale: this.fitScale };
+    if (targets.length) {
+      const xs = targets.map((f) => f.pos.x + f.facing * 1.2);
+      const ys = targets.map((f) => f.pos.y);
+      const spanX = Math.max(...xs) - Math.min(...xs) + 11;
+      const spanY = Math.max(...ys) - Math.min(...ys) + CLOSE_VIEW;
+      goal = {
+        x: (Math.max(...xs) + Math.min(...xs)) / 2, y: (Math.max(...ys) + Math.min(...ys)) / 2 + 2.2,
+        scale: Math.max(this.fitScale, Math.min(this.w / spanX, area / spanY)),
+      };
+    }
+    const dt = this.cam ? Math.max(0, Math.min(0.1, (opt.now - this.cam.at) / 1000)) : 1;
+    const c = this.cam ?? { ...goal, at: opt.now };
+    const k = 1 - Math.exp(-dt * 5);
+    const kz = 1 - Math.exp(-dt * 2.5);
+    this.cam = c;
+    c.at = opt.now;
+    c.x += (goal.x - c.x) * k;
+    c.y += (goal.y - c.y) * k;
+    c.scale += (goal.scale - c.scale) * kz;
+    // Never look past the edge of the level; centre it when it is smaller than the screen.
+    const halfW = this.w / 2 / c.scale;
+    const halfH = area / 2 / c.scale;
+    const x = L.x1 - L.x0 <= halfW * 2 ? (L.x0 + L.x1) / 2 : Math.max(L.x0 + halfW, Math.min(L.x1 - halfW, c.x));
+    const y = L.y1 - L.y0 <= halfH * 2 ? (L.y0 + L.y1) / 2 : Math.max(L.y0 + halfH, Math.min(L.y1 - halfH, c.y));
+    this.scale = c.scale;
+    this.ox = this.w / 2 - x * c.scale;
+    this.oy = top + area / 2 + y * c.scale;
+  }
 
   private names: readonly (string | null)[] | undefined;
 
@@ -132,17 +211,21 @@ export class Renderer {
     ctx.fillStyle = COLORS.letterbox;
     ctx.fillRect(0, 0, this.w, this.h);
 
+    this.moveCamera(state, opt);
     const shake = fx.shakeOffset();
     ctx.save();
     ctx.translate(shake.x * this.scale, shake.y * this.scale);
     this.drawWorld(state);
     this.drawObjective(state, opt);
     const order = [...state.fighters].sort((a, b) => Number(isAlive(a)) - Number(isAlive(b)) || Number(a.isBoss) - Number(b.isBoss));
+    this.drawProps(fx, opt.now);
     for (const f of order) this.drawFighter(state, f, alpha, opt);
+    this.drawShots(state, alpha);
     this.drawFx(fx);
     if (opt.debug) this.drawDebug(state);
     ctx.restore();
 
+    if (opt.follow?.length) this.drawOffscreen(state, opt);
     this.drawHud(state, opt);
   }
 
@@ -176,6 +259,8 @@ export class Renderer {
     this.rect(cam.x0, cam.y0, cam.x1, 0, COLORS.street);
     const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
     for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, COLORS.interior);
+
+    this.drawPanes(state);
 
     // Solids (skip ground and invisible world walls).
     for (let i = 3; i < L.solids.length; i++) {
@@ -222,7 +307,8 @@ export class Renderer {
       for (let y = l.y0 + 0.3; y <= l.y1 + 0.6; y += 0.4) this.line({ x: l.x - 0.25, y }, { x: l.x + 0.25, y }, 0.05, COLORS.ladder);
     }
     // Doors and window frames.
-    for (const d of L.doors) {
+    this.drawGates(state);
+    for (const d of state.doors.length ? L.doors.slice(1) : L.doors) {
       const r = d.rect;
       this.line({ x: r.x0 - 0.05, y: r.y0 }, { x: r.x0 - 0.05, y: r.y1 }, 0.06, COLORS.door);
       this.line({ x: r.x1 + 0.05, y: r.y0 }, { x: r.x1 + 0.05, y: r.y1 }, 0.06, COLORS.door);
@@ -237,7 +323,117 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     if (L.labelX !== undefined) for (const f of L.floors) ctx.fillText(f.name, this.sx(L.labelX), this.sy(f.y + 0.8));
-    void state;
+  }
+
+  /** Back-wall windows: lit while the floor is held, dark and shattered once it has fallen. */
+  private drawPanes(state: MatchState) {
+    const ctx = this.ctx;
+    const siege = state.doors.length > 0;
+    const front = siege ? frontFloor(state, this.level) : 0;
+    for (const { floor, rect: r } of this.level.panes ?? []) {
+      const fallen = siege && floor < front;
+      this.rect(r.x0 - 0.12, r.y0 - 0.12, r.x1 + 0.12, r.y1 + 0.12, '#20252f');
+      this.rect(r.x0, r.y0, r.x1, r.y1, fallen ? '#141824' : '#41557a');
+      if (!fallen) {
+        ctx.globalAlpha = 0.35;
+        this.rect(r.x0, r.y0, r.x1, r.y0 + (r.y1 - r.y0) * 0.45, '#e8c97a');
+        ctx.globalAlpha = 1;
+      } else {
+        // Shards left in the frame.
+        ctx.fillStyle = '#41557a';
+        for (const [x, y, dx, dy] of [[r.x0, r.y0, 0.7, 0.5], [r.x1, r.y0, -0.5, 0.8], [r.x0, r.y1, 0.4, -0.6], [r.x1, r.y1, -0.8, -0.35]]) {
+          ctx.beginPath();
+          ctx.moveTo(this.sx(x), this.sy(y));
+          ctx.lineTo(this.sx(x + dx), this.sy(y));
+          ctx.lineTo(this.sx(x), this.sy(y + dy));
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      const mx = (r.x0 + r.x1) / 2;
+      const my = (r.y0 + r.y1) / 2;
+      this.line({ x: mx, y: r.y0 }, { x: mx, y: r.y1 }, 0.07, '#20252f');
+      if (!fallen) this.line({ x: r.x0, y: my }, { x: r.x1, y: my }, 0.05, '#20252f');
+      this.rect(r.x0 - 0.2, r.y0 - 0.24, r.x1 + 0.2, r.y0 - 0.12, COLORS.slab);
+    }
+  }
+
+  /** Siege doors: closed leaf with lock and damage, or the smashed frame. */
+  private drawGates(state: MatchState) {
+    const ctx = this.ctx;
+    const next = nextDoor(state);
+    state.doors.forEach((d, i) => {
+      const g = this.level.gates?.[i];
+      if (!g) return;
+      const r = g.rect;
+      const h = r.y1 - r.y0;
+      // Seen at an angle: the near edge is where attackers are stopped, the leaf runs back from it.
+      const near = g.dir > 0 ? r.x0 : r.x1;
+      const at = (t: number) => near + g.dir * DOOR_W * t;
+      const slab = (t0: number, t1: number, y0: number, y1: number, color: string, dx = 0) =>
+        this.rect(Math.min(at(t0), at(t1)) + dx, r.y0 + h * y0, Math.max(at(t0), at(t1)) + dx, r.y0 + h * y1, color);
+      const broken = d.state === 'BROKEN';
+      // Frame: lintel and both posts.
+      const frame = broken ? '#5b4a2a' : i === next ? COLORS.door : '#8d7434';
+      slab(-0.1, 1.1, 1, 1.06, frame);
+      slab(-0.1, 0, 0, 1, frame);
+      slab(1, 1.1, 0, 1, frame);
+      if (broken) {
+        // The dark doorway, splinters left on the hinges and planks on the floor.
+        slab(0, 1, 0, 1, 'rgba(8,10,15,0.55)');
+        slab(0.84, 1, 0.68, 0.96, '#7d5a30');
+        slab(0.9, 1, 0.06, 0.3, '#6b4a26');
+        slab(0.76, 1, 0.8, 0.86, '#6b4a26');
+        this.line({ x: near - 0.8, y: r.y0 + 0.06 }, { x: near + 0.5, y: r.y0 + 0.1 }, 0.09, '#7d5a30');
+        this.line({ x: near + 0.2, y: r.y0 + 0.05 }, { x: near + 1.1, y: r.y0 + 0.22 }, 0.08, '#6b4a26');
+        return;
+      }
+      const shake = state.tick - d.hitTick < 6 ? (state.tick % 2 ? 0.05 : -0.05) : 0;
+      const locked = d.state === 'LOCKED';
+      const [leaf, inset, trim] = locked ? ['#56606f', '#434b58', '#2f3540'] : ['#9a6b38', '#7d5429', '#4a3216'];
+      slab(0, 1, 0, 1, leaf, shake);
+      for (const [y0, y1] of [[0.08, 0.44], [0.54, 0.92]]) {
+        slab(0.16, 0.84, y0, y1, trim, shake);
+        slab(0.21, 0.84, y0, y1 - 0.02, inset, shake);
+      }
+      slab(0.05, 0.13, 0.44, 0.52, '#f0c96a', shake); // handle
+      if (locked) {
+        // Steel bar across the leaf, with the lock on it.
+        slab(-0.06, 1.06, 0.46, 0.53, '#8b95a5', shake);
+        slab(0.38, 0.62, 0.4, 0.55, '#e0a93b', shake);
+        slab(0.47, 0.53, 0.44, 0.5, '#3a2a0c', shake);
+      }
+      // Cracks grow with the damage.
+      const hurt = 1 - d.hp / d.maxHp;
+      if (hurt > 0.05) {
+        const mid = 0.45;
+        for (const [t, k] of [[0.5, 1], [0.28, 0.7], [0.74, 0.55]]) {
+          if (hurt * k < 0.12) continue;
+          const pts = [mid + 0.5 * hurt * k, mid + 0.22 * hurt * k, mid, mid - 0.2 * hurt * k, mid - 0.42 * hurt * k];
+          for (let n = 1; n < pts.length; n++) {
+            this.line({ x: at(t + (n % 2 ? 0 : 0.12)) + shake, y: r.y0 + h * pts[n - 1] }, { x: at(t + (n % 2 ? 0.12 : 0)) + shake, y: r.y0 + h * pts[n] }, 0.05, '#0d0f15');
+          }
+        }
+      }
+      if (i !== next) return;
+      // The door in play carries its status.
+      const mx = at(0.5);
+      const cx = this.sx(mx);
+      const ty = this.sy(r.y1 + 0.5);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${Math.max(10, 0.42 * this.scale)}px system-ui, sans-serif`;
+      if (d.state === 'LOCKED') { ctx.fillStyle = COLORS.text; ctx.fillText('🔒', cx, ty); }
+      else {
+        this.rect(mx - 0.8, r.y1 + 0.35, mx + 0.8, r.y1 + 0.55, 'rgba(0,0,0,0.65)');
+        this.rect(mx - 0.8, r.y1 + 0.35, mx - 0.8 + (1.6 * d.hp) / d.maxHp, r.y1 + 0.55, COLORS.flag);
+      }
+    });
+    // The ladder window is shuttered for attackers until the F2 door is broken.
+    if (state.doors.length && state.doors[2]?.state !== 'BROKEN') for (const w of this.level.windows) {
+      this.rect(w.x0, w.y0, w.x1, w.y1, '#59606d');
+      for (let y = w.y0 + 0.3; y < w.y1; y += 0.4) this.rect(w.x0, y, w.x1, y + 0.08, '#2b2f38');
+    }
   }
 
   private drawObjective(state: MatchState, opt: RenderOptions) {
@@ -361,51 +557,64 @@ export class Renderer {
     const dark = teamDark(pal, f.team);
     const front = flashing ? '#FFFFFF' : base;
     const back = flashing ? '#DDDDDD' : dark;
-    const pose = this.blendedPose(f, poseFor(f, state.tick), state.tick);
+    let mem = this.loose.get(f.id);
+    if (!mem || state.tick < mem.tick) {
+      mem = { body: null, tick: state.tick, last: null, arc: [], move: '', kos: f.stats.kos, cheerUntil: 0 };
+      this.loose.set(f.id, mem);
+    }
+    if (f.stats.kos > mem.kos) mem.cheerUntil = state.tick + CHEER_TICKS;
+    mem.kos = f.stats.kos;
+    const resting = f.action === 'NONE' && f.mode === 'GROUND' && !f.crouching && Math.abs(f.vel.x) < 0.3;
+    const cheering = resting && state.tick < mem.cheerUntil;
+    const weak = isAlive(f) && f.hp < f.maxHp * 0.25;
+    let target = poseFor(f, state.tick);
+    if (cheering) target = cheerPose(baseStance(f), state.tick);
+    else if (weak && f.action === 'NONE' && f.mode === 'GROUND' && Math.abs(f.vel.x) > 1.5) target = panicArms(target, state.tick);
+    const pose = this.blendedPose(f, target, state.tick);
     const grounded = f.mode === 'GROUND' || f.mode === 'STAIR';
-    const j = solveRig(pose, f.scale, grounded, WEAPON_LENGTH[f.weapon]);
-    const W = (p: Vec): Vec => ({ x: x + f.facing * p.x, y: y + p.y });
-    const thick = f.isBoss ? 0.09 : 0.07;
+    let j = solveRig(pose, f.scale, grounded, WEAPON_LENGTH[f.weapon]);
+    const down = f.action === 'DEAD' || f.action === 'KNOCKDOWN';
+    const holding = f.action !== 'DEAD';
+    if (!down && f.action !== 'HITSTUN' && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
+    // Frozen in the blow: both sides tremble during hit-stop.
+    const jitter = f.hitstop > 0 ? (state.tick % 2 ? 0.045 : -0.045) : 0;
+    let W = (p: Vec): Vec => ({ x: x + jitter + f.facing * p.x, y: y + p.y });
+    const loose = this.looseJoints(state, f, mem, down, () => mapAll(j, W));
+    if (loose) { j = loose; W = (p) => p; }
     const cos = f.isBoss && f.playerIndex >= 0 ? opt.cosmetics?.[f.playerIndex] ?? null : null;
+    const type = getCharacter(f.character);
+    const belt = f.isBoss ? type?.color ?? null : f.botType && f.botType !== 'basic' ? getBotType(f.botType).color : null;
 
     ctx.save();
     ctx.globalAlpha = a;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const seg = (p: Vec, q: Vec, color: string, wdt = thick) => {
-      if (pal.outline) this.line(W(p), W(q), wdt + 0.04, '#000000');
-      this.line(W(p), W(q), wdt, color);
-    };
-    // Back limbs.
-    seg(j.shoulder, j.elbowB, back); seg(j.elbowB, j.handB, back);
-    seg(j.hip, j.kneeB, back); seg(j.kneeB, j.footB, back);
-    // Torso and front leg.
-    seg(j.hip, j.shoulder, front, thick * 1.15);
-    seg(j.shoulder, j.neckTop, front);
-    seg(j.hip, j.kneeF, front); seg(j.kneeF, j.footF, front);
-    // Head.
-    const h = W(j.head);
-    ctx.beginPath();
-    ctx.arc(this.sx(h.x), this.sy(h.y), BONES.headR * f.scale * this.scale, 0, Math.PI * 2);
-    ctx.fillStyle = '#1f2330';
-    ctx.fill();
-    ctx.lineWidth = Math.max(1.5, thick * this.scale);
-    ctx.strokeStyle = front;
-    ctx.stroke();
-    if (cos?.hat) drawHat(ctx, this.sx(h.x), this.sy(h.y), BONES.headR * f.scale * this.scale, f.facing, cos.hat);
-    // Weapon then front arm (hand over handle).
-    const tip = W(j.weaponTip);
-    if (f.weapon !== 'FISTS') this.drawWeapon(f, W(j.handF), tip, cos?.weapon ?? null);
-    if (cos?.trail && this.fx && isAlive(f) && attackPhase(f) === 'active') {
-      const m = getMove(f.moveId);
-      const kick = m?.category === 'kick' || !!m?.id.includes('kick') || m?.id === 'knee' || m?.id === 'sweep';
-      const end = f.weapon !== 'FISTS' && m?.category === 'weapon' ? tip : W(kick ? j.footF : j.handF);
-      this.fx.trail(end.x, end.y, cos.trail.colors);
-    }
-    seg(j.shoulder, j.elbowF, front); seg(j.elbowF, j.handF, front);
+    drawFigure(ctx, j, (p) => { const q = W(p); return [this.sx(q.x), this.sy(q.y)]; }, this.scale, {
+      front, back, band: f.isBoss || flashing ? null : belt, outline: !!pal.outline, weight: f.isBoss ? 0.105 : 0.092, scale: f.scale,
+      facing: f.facing, mood: moodOf(f, weak, cheering), speed: f.vel.x, time: state.tick + f.id * 31,
+    }, (hx, hy, r) => {
+      // A bought hat replaces the type's headgear.
+      if (cos?.hat) drawHat(ctx, hx, hy, r, f.facing, cos.hat);
+      else if (type) drawHeadgear(ctx, hx, hy, r, f.facing, type.id, type.color);
+    }, () => {
+      const tip = W(j.weaponTip);
+      if (f.weapon !== 'FISTS' && holding) {
+        const hand = W(j.handF);
+        const at: [number, number] = [this.sx(hand.x), this.sy(hand.y)];
+        drawWeapon(ctx, f.weapon, at[0], at[1], screenDir(at, [this.sx(tip.x), this.sy(tip.y)]), this.scale * f.scale, f.facing, cos?.weapon ?? null);
+      }
+      if (cos?.trail && this.fx && isAlive(f) && attackPhase(f) === 'active') {
+        const m = getMove(f.moveId);
+        const kick = m?.category === 'kick' || !!m?.id.includes('kick') || m?.id === 'knee' || m?.id === 'sweep';
+        const end = f.weapon !== 'FISTS' && m?.category === 'weapon' ? tip : W(kick ? j.footF : j.handF);
+        this.fx.trail(end.x, end.y, cos.trail.colors);
+      }
+    });
     ctx.restore();
+    if (isAlive(f) && !loose) this.drawArc(state, f, mem, j, W);
+    if (f.action === 'GUARDBREAK' || (f.action === 'KNOCKDOWN' && f.grounded)) this.drawStars(W(j.head), f.scale, state.tick);
 
-    if (isAlive(f)) this.drawMarkers(state, f, x, y, j, opt, a);
+    if (isAlive(f)) this.drawMarkers(state, f, x, y, loose ? null : j, opt, a);
     if (f.comboHits >= 2 && isAlive(f)) {
       ctx.save();
       ctx.font = `900 ${Math.max(12, 0.42 * this.scale)}px system-ui, sans-serif`;
@@ -424,7 +633,7 @@ export class Renderer {
     const key = `${f.action}:${f.moveId ?? ''}:${f.mode === 'AIR' ? 'air' : ''}${f.crouching ? 'c' : ''}`;
     let m = this.poseMemory.get(f.id);
     if (!m || tick < m.since) {
-      m = { key, from: target, since: tick, last: target };
+      m = { key, from: target, since: tick, last: target, tick, vel: {}, soft: target };
       this.poseMemory.set(f.id, m);
     } else if (m.key !== key) {
       m.key = key;
@@ -434,38 +643,173 @@ export class Renderer {
     const t = Math.min(1, (tick - m.since) / (FAST_BLEND[f.action] ?? BLEND_TICKS));
     const out = t >= 1 || f.action === 'DEAD' ? target : mixPose(m.from, target, t * t * (3 - 2 * t));
     m.last = out;
+    return this.softBody(m, out, tick, f.action === 'ATTACK' || f.action === 'BLOCK');
+  }
+
+  /**
+   * Follow-through: arms, knees, spine and neck trail the pose on a light spring, so limbs swing
+   * and settle instead of moving like rods. Strikes and guards stay exact: they must land on
+   * their hitbox.
+   */
+  private softBody(m: { tick: number; vel: Partial<Record<keyof Pose, number>>; soft: Pose }, target: Pose, tick: number, exact: boolean): Pose {
+    const steps = Math.max(0, Math.min(4, tick - m.tick));
+    m.tick = tick;
+    if (exact) { m.soft = { ...target }; m.vel = {}; return target; }
+    const out = { ...target };
+    for (const k of SOFT) {
+      let v = m.vel[k] ?? 0;
+      let x = m.soft[k];
+      for (let i = 0; i < steps; i++) { v = (v + (target[k] - x) * 0.3) * 0.6; x += v; }
+      m.vel[k] = v;
+      out[k] = x;
+    }
+    m.soft = out;
     return out;
   }
 
-  private drawWeapon(f: Fighter, hand: Vec, tip: Vec, skin: WeaponStyle | null = null) {
-    const ctx = this.ctx;
-    if (skin?.glow) {
-      ctx.save();
-      ctx.shadowColor = skin.glow;
-      ctx.shadowBlur = 0.25 * this.scale;
+  /**
+   * Loose body while knocked down or KO'd: starts from the current pose with the speed of the
+   * blow. Returns world joints, or null when the posed figure should be drawn.
+   */
+  private looseJoints(state: MatchState, f: Fighter, m: Loose, down: boolean, posed: () => Joints): Joints | null {
+    const len = WEAPON_LENGTH[f.weapon];
+    const steps = Math.min(4, state.tick - m.tick);
+    m.tick = state.tick;
+    if (down) {
+      if (!m.body) m.body = new Ragdoll(posed(), f.scale, { x: f.vel.x * 1.25, y: Math.max(f.vel.y, 2) + (f.action === 'DEAD' ? 2.5 : 1) });
+      const tether = f.action === 'KNOCKDOWN' ? { x: f.pos.x, y: f.pos.y } : null;
+      for (let i = 0; i < steps; i++) m.body.step(this.level.solids, tether);
+      m.last = m.body.joints(len);
+      return m.last;
     }
-    if (f.weapon === 'IRON_BAR') {
-      this.line(hand, tip, 0.07, skin?.bar ?? '#8b93a1');
-      if (skin?.glow) ctx.restore();
-      return;
-    }
-    // Sword: short hilt behind the hand, blade forward.
-    const dx = tip.x - hand.x;
-    const dy = tip.y - hand.y;
-    const guard = { x: hand.x + dx * 0.18, y: hand.y + dy * 0.18 };
-    this.line(hand, guard, 0.06, skin?.hilt ?? '#7a5230');
-    this.line(guard, tip, 0.05, skin?.blade ?? '#e5e7eb');
-    const nx = -dy * 0.12;
-    const ny = dx * 0.12;
-    this.line({ x: guard.x - nx, y: guard.y - ny }, { x: guard.x + nx, y: guard.y + ny }, 0.05, skin?.guard ?? '#c9a227');
-    if (skin?.glow) ctx.restore();
+    m.body = null;
+    // Respawned: drop the old body instead of sliding it across the level.
+    if (f.action !== 'GETUP' || !m.last) { m.last = null; return null; }
+    const t = Math.min(1, f.actionTick / Math.max(1, f.actionDuration * 0.7));
+    if (t >= 1) { m.last = null; return null; }
+    return mixJoints(m.last, posed(), t * t * (3 - 2 * t));
   }
 
-  private drawMarkers(state: MatchState, f: Fighter, x: number, y: number, j: Joints, opt: RenderOptions, a: number) {
+  /** White-to-colour smear behind a fast strike. */
+  private drawArc(state: MatchState, f: Fighter, mem: Loose, j: Joints, W: (p: Vec) => Vec) {
+    const m = getMove(f.moveId);
+    const phase = attackPhase(f);
+    if (m && !m.shot && (phase === 'active' || (phase === 'startup' && f.actionTick >= m.frames.startup - 3))) {
+      const kick = m.category === 'kick' || m.clip.includes('kick') || m.id === 'sweep' || m.id === 'knee';
+      const armed = m.category === 'weapon' && f.weapon !== 'FISTS' && m.id !== 'gun_butt';
+      const back = m.clip === 'jab' || m.clip === 'lead_hook' || m.clip === 'spin_backfist';
+      const p = W(armed ? j.weaponTip : kick ? j.footF : back ? j.handB : j.handF);
+      if (mem.move !== m.id) { mem.move = m.id; mem.arc = []; }
+      if (mem.arc[mem.arc.length - 1]?.tick !== state.tick) mem.arc.push({ ...p, tick: state.tick });
+    }
+    mem.arc = mem.arc.filter((q) => state.tick - q.tick < 9);
+    const arc = mem.arc;
+    if (arc.length < 2) { if (!m) mem.move = ''; return; }
+    const strong = !!m && (m.hit.damage >= 11 || m.category === 'special');
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 1; i < arc.length; i++) {
+      const fresh = 1 - (state.tick - arc[i].tick) / 9;
+      ctx.globalAlpha = 0.7 * fresh;
+      this.line(arc[i - 1], arc[i], (strong ? 0.2 : 0.12) * fresh * (0.4 + (0.6 * i) / arc.length), strong ? '#fdba74' : '#ffffff');
+    }
+    ctx.restore();
+  }
+
+  /** Cartoon stars circling a dazed head. */
+  private drawStars(head: Vec, scale: number, tick: number) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = '#fde047';
+    for (let i = 0; i < 3; i++) {
+      const a = tick / 9 + (i * Math.PI * 2) / 3;
+      const cx = this.sx(head.x + Math.cos(a) * 0.38 * scale);
+      const cy = this.sy(head.y + (0.32 + Math.sin(a) * 0.1) * scale);
+      const r = 0.085 * this.scale;
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const q = (k * Math.PI) / 5 - Math.PI / 2;
+        const l = k % 2 ? r * 0.45 : r;
+        if (k) ctx.lineTo(cx + Math.cos(q) * l, cy + Math.sin(q) * l); else ctx.moveTo(cx + Math.cos(q) * l, cy + Math.sin(q) * l);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private propsAt = 0;
+  private drawProps(fx: Fx, now: number) {
+    const dt = Math.max(0, Math.min(0.05, (now - this.propsAt) / 1000));
+    this.propsAt = now;
+    fx.settleProps(this.level.solids, dt);
+    for (const p of fx.props) {
+      this.ctx.globalAlpha = Math.min(1, p.life);
+      drawWeapon(this.ctx, p.weapon, this.sx(p.x), this.sy(p.y), p.dir, this.scale);
+    }
+    this.ctx.globalAlpha = 1;
+  }
+
+  /** Tracers and rockets. */
+  private drawShots(state: MatchState, alpha: number) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const s of state.shots) {
+      const x = s.px + (s.x - s.px) * alpha;
+      const y = s.py + (s.y - s.py) * alpha;
+      const owner = state.fighters[s.owner];
+      // Still inside the barrel.
+      if (owner && Math.abs(x - owner.pos.x) < 0.9) continue;
+      if (s.move === 'rocket_shot') {
+        drawRocket(ctx, this.sx(x), this.sy(y), Math.atan2(-s.vy, s.vx), this.scale);
+        this.fx?.rocketSmoke(x - s.vx * 0.03, y - s.vy * 0.03);
+        continue;
+      }
+      const sniper = s.move === 'sniper_shot';
+      const tail = sniper ? 0.06 : 0.028;
+      const from = { x: x - s.vx * tail, y: y - s.vy * tail };
+      ctx.globalAlpha = 0.45;
+      this.line(from, { x, y }, 0.13, '#fb923c');
+      ctx.globalAlpha = 1;
+      this.line(from, { x, y }, 0.055, '#fff7cc');
+    }
+    ctx.restore();
+  }
+
+  /** Close camera: arrows at the screen edge point to enemy bosses out of view. */
+  private drawOffscreen(state: MatchState, opt: RenderOptions) {
+    const ctx = this.ctx;
+    const mine = opt.follow!.map((p) => state.config.players[p]?.team);
+    const top = 0.16 * this.h;
+    const bottom = 0.9 * this.h;
+    for (const f of state.fighters) {
+      if (!f.isBoss || mine.includes(f.team) || !isAlive(f)) continue;
+      const x = this.sx(f.pos.x);
+      const y = this.sy(f.pos.y + 1);
+      if (x > 0 && x < this.w && y > top * 0.6 && y < this.h) continue;
+      const ex = Math.max(26, Math.min(this.w - 26, x));
+      const ey = Math.max(top + 20, Math.min(bottom, y));
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(Math.atan2(y - ey, x - ex));
+      ctx.fillStyle = teamColor(opt.palette, f.team);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(14, 0); ctx.lineTo(-8, -10); ctx.lineTo(-8, 10); ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawMarkers(state: MatchState, f: Fighter, x: number, y: number, j: Joints | null, opt: RenderOptions, a: number) {
     const ctx = this.ctx;
     const pal = opt.palette;
     const color = teamColor(pal, f.team);
-    const topY = y + Math.max(j.head.y + 0.25, 0.6) + 0.15;
+    const topY = y + (j ? Math.max(j.head.y + 0.25, 0.6) : 1) + 0.15;
     const cx = this.sx(x);
     const cy = this.sy(topY + 0.25);
     const r = 0.16 * this.scale;
@@ -507,6 +851,17 @@ export class Renderer {
       const cmd = state.squads[f.owner]?.command[0] ?? '';
       ctx.fillText(`${f.botIndex}${cmd}`, cx + r * 2.6, cy);
     }
+    // Guns: rounds left under the health bar.
+    const gun = getWeapon(f.weapon).gun;
+    if (gun) {
+      const gw = 0.8 * this.scale;
+      const n = gun.mag;
+      const gy = cy + r * 1.6 + Math.max(3, 0.08 * this.scale) + 2;
+      const loading = f.ammo === 0 ? 1 - Math.max(0, Math.min(1, (f.reloadAt - state.tick) / gun.reloadTicks)) : 0;
+      ctx.fillStyle = '#F4D35E';
+      if (f.ammo === 0) ctx.fillRect(cx - gw / 2, gy, gw * loading, 2);
+      else for (let i = 0; i < f.ammo; i++) ctx.fillRect(cx - gw / 2 + (gw / n) * i, gy, Math.max(1, gw / n - 1.5), 2.5);
+    }
     // Health bar.
     const bw = 0.8 * this.scale;
     const bh = Math.max(3, 0.08 * this.scale);
@@ -524,19 +879,61 @@ export class Renderer {
       ctx.globalAlpha = Math.max(0, p.life / p.max);
       ctx.fillStyle = p.color;
       const s = p.size * this.scale;
-      ctx.fillRect(this.sx(p.x) - s / 2, this.sy(p.y) - s / 2, s, s);
+      if (p.kind === 'smoke') {
+        ctx.globalAlpha *= 0.5;
+        ctx.beginPath();
+        ctx.arc(this.sx(p.x), this.sy(p.y), s * (1 + 1.6 * (1 - p.life / p.max)), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'spark') {
+        this.line({ x: p.x, y: p.y }, { x: p.x - p.vx * 0.035, y: p.y - p.vy * 0.035 }, p.size, p.color);
+      } else ctx.fillRect(this.sx(p.x) - s / 2, this.sy(p.y) - s / 2, s, s);
+    }
+    for (const b of fx.bursts) {
+      const t = 1 - b.life / b.max;
+      const cx = this.sx(b.x);
+      const cy = this.sy(b.y);
+      const r = b.r * this.scale;
+      ctx.globalAlpha = 1 - t * 0.7;
+      ctx.fillStyle = ctx.strokeStyle = b.color;
+      ctx.beginPath();
+      if (b.kind === 'ring') {
+        ctx.lineWidth = r * 0.25 * (1 - t) + 1;
+        ctx.arc(cx, cy, r * (0.3 + 0.8 * t), 0, Math.PI * 2);
+        ctx.stroke();
+        continue;
+      }
+      // Star for impacts, forward-stretched star for muzzle flashes.
+      const flash = b.kind === 'flash';
+      const n = flash ? 5 : 8;
+      for (let i = 0; i < n * 2; i++) {
+        const ang = b.dir + (i * Math.PI) / n;
+        const len = r * (i % 2 ? 0.35 : 1) * (0.6 + 0.4 * t) * (flash ? 0.55 + 0.75 * Math.max(0, Math.cos(ang - b.dir)) : 1);
+        const px = cx + Math.cos(ang) * len + (flash ? Math.cos(b.dir) * r * 0.4 : 0);
+        const py = cy + Math.sin(ang) * len + (flash ? Math.sin(b.dir) * r * 0.4 : 0);
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const m of fx.markers) {
       ctx.globalAlpha = Math.min(1, m.life / (m.max * 0.4));
-      ctx.font = `900 ${Math.max(12, 0.6 * this.scale)}px system-ui, sans-serif`;
-      ctx.lineWidth = 3;
+      // Pops in oversized, then settles.
+      const age = m.max - m.life;
+      const pop = age < 0.12 ? 0.6 + (age / 0.12) * 0.7 : Math.max(1, 1.3 - (age - 0.12) * 3);
+      ctx.font = `900 ${Math.max(11, m.size * this.scale * pop)}px system-ui, sans-serif`;
+      ctx.lineWidth = Math.max(3, 0.07 * this.scale);
+      ctx.lineJoin = 'round';
       ctx.strokeStyle = '#000';
-      ctx.strokeText(m.text, this.sx(m.x), this.sy(m.y));
+      ctx.save();
+      ctx.translate(this.sx(m.x), this.sy(m.y));
+      ctx.rotate(m.tilt);
+      ctx.strokeText(m.text, 0, 0);
       ctx.fillStyle = m.color;
-      ctx.fillText(m.text, this.sx(m.x), this.sy(m.y));
+      ctx.fillText(m.text, 0, 0);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
   }
@@ -615,21 +1012,29 @@ export class Renderer {
     ctx.fillText(timer, w / 2, 8 + fs * 1.15);
 
     const by = 8 + fs * 2.6;
+    const doorIdx = nextDoor(state);
     if (state.config.rules.objective === 'SIEGE') {
-      // Capture bar.
+      // The next door while the way up is closed, then the capture bar.
       const cap = state.capture;
+      const door = cap.progress > 0 ? undefined : state.doors[doorIdx];
       const bw = Math.min(w * 0.24, 320);
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
       roundRect(ctx, w / 2 - bw / 2 - 6, by, bw + 12, fs * 2.2, 6);
       ctx.fill();
       ctx.fillStyle = '#374151';
       ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw, fs * 0.75);
-      ctx.fillStyle = cap.state === 'CONTESTED' ? '#ff5577' : COLORS.flag;
-      ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw * cap.progress, fs * 0.75);
+      ctx.fillStyle = door?.state === 'LOCKED' ? '#6B7280' : cap.state === 'CONTESTED' ? '#ff5577' : COLORS.flag;
+      ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw * (door ? door.hp / door.maxHp : cap.progress), fs * 0.75);
       ctx.font = `700 ${fs * 0.8}px system-ui, sans-serif`;
       ctx.fillStyle = COLORS.text;
       const label = cap.state === 'IDLE' ? 'FLAG' : cap.state;
-      ctx.fillText(`${label}  ${Math.round(cap.progress * 100)}%`, w / 2, by + fs * 0.55);
+      let text = `${label}  ${Math.round(cap.progress * 100)}%`;
+      const gate = door && this.level.gates?.[doorIdx];
+      if (door && gate) {
+        const guards = defendersInRoom(state, gate).length;
+        text = door.state === 'UNLOCKED' ? `BREAK THE ${gate.name.toUpperCase()}` : `${gate.name.toUpperCase()} LOCKED · ${guards ? `${guards} DEFENDER${guards === 1 ? '' : 'S'} LEFT` : 'ENTER THE FLOOR'}`;
+      }
+      ctx.fillText(text, w / 2, by + fs * 0.55);
     } else {
       this.scoreBoard(state, w / 2, by, fs, pal);
     }
@@ -686,7 +1091,7 @@ export class Renderer {
       ctx.font = `600 ${fs * 0.8}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fbbf24';
-      ctx.fillText('Enlarge your window (1280×720 or more) for the best experience', w / 2, h - fs * 3.2);
+      ctx.fillText('Enlarge your window (1280×720 or more) for the best experience', w / 2, h - fs * 4.4);
     }
   }
 
@@ -702,7 +1107,7 @@ export class Renderer {
     ctx.fillStyle = color;
     const shape = TEAM_SHAPE[team];
     const who = playerLabel(state, boss.playerIndex, this.names);
-    ctx.fillText(`${shape} ${team === 'ATTACKER' ? 'ATTACKERS' : 'DEFENDERS'} · ${who}`, x + 10, y + fs * 0.9);
+    ctx.fillText(`${shape} ${team === 'ATTACKER' ? 'ATTACKERS' : 'DEFENDERS'} · ${who}${typeTag(boss)}`, x + 10, y + fs * 0.9);
 
     const barX = x + 10;
     const barW = pw - 20;
@@ -731,7 +1136,8 @@ export class Renderer {
     gauge(barX, boss.stamina / TUNING.combat.stamina.max, '#34d399', 'STAMINA');
     gauge(barX + gW + 8, boss.energy / TUNING.combat.energy.max, boss.energy >= 50 ? '#c084fc' : '#7c3aed', 'ENERGY');
 
-    const pipW = (barW - 2 * 8) / 3;
+    const cells = Math.max(3, bots.length);
+    const pipW = (barW - (cells - 1) * 8) / cells;
     const pipY = y + fs * 3.95;
     bots.forEach((b, i) => {
       const px = barX + i * (pipW + 8);
@@ -741,7 +1147,8 @@ export class Renderer {
       ctx.fillRect(px, pipY, pipW * (b.hp / b.maxHp), fs * 0.7);
       ctx.fillStyle = COLORS.text;
       ctx.font = `700 ${fs * 0.6}px system-ui, sans-serif`;
-      const t = isAlive(b) ? `${b.botIndex}` : `${b.botIndex} · ${Math.max(0, Math.ceil((b.respawnAt - state.tick) / 60))}s`;
+      const icon = b.botType && b.botType !== 'basic' ? ` ${getBotType(b.botType).icon}` : '';
+      const t = isAlive(b) ? `${b.botIndex}${icon}` : `${b.botIndex} · ${Math.max(0, Math.ceil((b.respawnAt - state.tick) / 60))}s`;
       ctx.fillText(t, px + 4, pipY + fs * 0.36);
     });
   }
@@ -781,7 +1188,7 @@ export class Renderer {
         const bots = state.fighters.filter((f) => f.owner === b.playerIndex && !f.isBoss);
         const up = bots.filter((f) => isAlive(f)).length;
         const name = playerLabel(state, b.playerIndex, this.names);
-        ctx.fillText(`${name}${bots.length ? ` · squad ${up}/${bots.length}` : ''} · ${b.stats.kos} KO`, barX, ry + fs * 0.3);
+        ctx.fillText(`${name}${typeTag(b)}${bots.length ? ` · squad ${up}/${bots.length}` : ''} · ${b.stats.kos} KO`, barX, ry + fs * 0.3);
         ctx.fillStyle = '#1f2937';
         ctx.fillRect(barX, ry + fs * 0.65, barW, fs * 0.55);
         ctx.fillStyle = isAlive(b) ? color : '#4b5563';
@@ -867,24 +1274,51 @@ export class Renderer {
     const L = opt.controlHints ? opt.controlHints[player] : (side === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
     const hasSquad = state.fighters.some((f) => f.owner === player && !f.isBoss);
     const cmd = state.squads[player]?.command ?? 'FOLLOW';
-    const weapon = boss.weapon === 'IRON_BAR' ? 'IRON BAR' : boss.weapon === 'SHORT_SWORD' ? 'SWORD' : 'FISTS';
+    const held = getWeapon(boss.weapon);
+    const weapon = held.name.toUpperCase() + (held.gun ? ` ${boss.ammo > 0 ? `${boss.ammo}/${held.gun.mag}` : 'RELOADING'}` : '');
     const who = playerLabel(state, player, this.names);
     const squadText = hasSquad ? ` · squad ${cmd}` : '';
+    const r = state.reserves[player];
+    const wait = r ? Math.ceil((r.readyTick - state.tick) / 60) : 0;
+    const call = !hasSquad || !L || ctrl === 'CPU' || !r ? ''
+      : r.left > 0 ? `[${L.addBot}] add ${getBotType(r.pick).icon} ${getBotType(r.pick).name}${wait > 0 ? ` in ${wait}s` : ''} (${r.left} left) · [${L.nextBot}] change type` : 'No reinforcements left';
     const main = ctrl === 'CPU'
       ? `CPU · ${teamLabel(state, boss.team, this.names)}${squadText} · ${weapon}`
       : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''} · ${weapon}`;
-    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : 'weapon'} · ${L.special} special · ${L.block} block · ${L.dodge} dodge`;
+    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.block} block · ${L.dodge} dodge`;
     const x = side === 0 ? 12 : this.w - 12;
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
     ctx.fillStyle = color;
     const showHint = opt.showHints && ctrl === 'HUMAN' && !!hint;
     ctx.fillText(main, x, this.h - fs * (showHint ? 2.0 : 1.0));
+    if (call) {
+      ctx.fillStyle = r.left > 0 && wait <= 0 ? COLORS.flag : COLORS.muted;
+      ctx.font = `700 ${fs * 0.8}px system-ui, sans-serif`;
+      ctx.fillText(call, x, this.h - fs * (showHint ? 3.2 : 2.2));
+    }
     if (showHint) {
       ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
       ctx.fillStyle = COLORS.muted;
       ctx.fillText(hint, x, this.h - fs * 0.85);
     }
+  }
+}
+
+/** World joints from rig joints. */
+function mapAll(j: Joints, fn: (p: Vec) => Vec): Joints {
+  const out = { weaponAngle: j.weaponAngle } as Joints;
+  for (const k of Object.keys(j) as (keyof Joints)[]) if (k !== 'weaponAngle') out[k] = fn(j[k]);
+  return out;
+}
+
+function moodOf(f: Fighter, weak: boolean, cheering: boolean): Mood {
+  switch (f.action) {
+    case 'DEAD': return 'ko';
+    case 'KNOCKDOWN': case 'GUARDBREAK': case 'GETUP': return 'dizzy';
+    case 'HITSTUN': return 'hurt';
+    case 'ATTACK': case 'BLOCK': case 'BLOCKSTUN': return 'angry';
+    default: return cheering ? 'happy' : weak ? 'hurt' : 'calm';
   }
 }
 

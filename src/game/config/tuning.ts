@@ -37,7 +37,6 @@ export const TUNING = {
     ladderGrabFromTopRange: 1.2,
     bodyHalfWidth: 0.3,
     bodyHeight: 1.8,
-    separationMaxPerTick: 0.05,
     attackRootFriction: 0.8,
   },
   combat: {
@@ -91,11 +90,25 @@ export const TUNING = {
     blockChance: 0.25,
     attackChancePerDecision: 0.6,
     dodgeChance: 0.12,
+    /** Guns and mobility. */
+    shootChancePerDecision: 0.45,
+    dodgeFireChance: 0.3,
+    leapChance: 0.07,
     maxAttackersPerTarget: 2,
     circleDistance: 2.5,
     nodeReach: 0.35,
     stuck: { repathTicks: 120, teleportTicks: 300, respawnTicks: 600, progressEpsilon: 0.5 },
   },
+  /** Building fight (sim/siege.ts): door strength from the street up to the roof. */
+  doors: {
+    hp: [300, 420, 500, 580, 640],
+    /** Home ground: damage defending bots take in a siege (one guard per floor faces the whole attack). */
+    guardDamageTaken: 0.85,
+  },
+  /** Guns (sim/shots.ts). Muzzle height clears a crouching fighter; aim assist stays within maxAim. */
+  shots: { muzzleHeight: 1.4, aimHeight: 1.4, maxAim: 0.6, stepLength: 0.2, idleReloadTicks: 150 },
+  /** Bots called in during a match, per player. */
+  reinforcements: { perMatch: 3, cooldownSeconds: 12, healRange: 4 },
   fx: { shakeAmount: 0.08, shakeTicks: 6, maxParticles: 200, hitFlashTicks: 5 },
   /** Objective rules for the game modes (INKDOM_Game_Modes_Plan.md §4.3). */
   modes: {

@@ -1,11 +1,21 @@
-import type { Sfx } from '../audio/sfx';
+import type { Sfx, SfxName } from '../audio/sfx';
 import { getMove } from '../combat/moves';
+import { getWeapon } from '../config/weapons';
+import { getBotType } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
 import type { Fx } from '../render/fx';
 import { teamColor, type Banner, type Palette, type Toast } from '../render/renderer';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import { getLevel } from '../level/maps';
 import type { GameEvent, MatchState } from '../sim/types';
+
+/** What certain weapons sound like in a comic. */
+const WORDS: Record<string, string> = {
+  pan_slap: 'CLANG!', pan_bonk: 'BONK!', bat_homer: 'HOME RUN!', hammer_slam: 'CRUNCH!', gun_butt: 'THUNK!',
+};
+const SHOT_SOUND: Record<string, SfxName> = {
+  pistol_shot: 'gunLight', smg_burst: 'gunRapid', shotgun_blast: 'gunHeavy', sniper_shot: 'gunSniper', rocket_shot: 'rocket',
+};
 
 /**
  * Turns simulation events into sound, effects, banners and toasts. Shared by the local
@@ -67,6 +77,7 @@ export class MatchPresenter {
         case 'MATCH_START': this.banner('FIGHT!', '#F4D35E', 900); this.sfx.play('horn'); break;
         case 'ATTACK_START': {
           const m = getMove(e.attack);
+          if (m?.shot) break; // the shot itself makes the noise
           const heavy = !!m && (m.category === 'weapon' || m.category === 'heavy' || m.category === 'special' || m.hit.damage >= 11);
           this.sfx.play(heavy ? 'swingHeavy' : 'swingLight');
           break;
@@ -75,18 +86,41 @@ export class MatchPresenter {
         case 'HIT': {
           this.fx.hit(e.x, e.y, e.heavy || e.guardBreak, e.blocked);
           this.sfx.play(e.guardBreak ? 'guardBreak' : e.blocked ? 'block' : e.heavy ? 'hitHeavy' : 'hitLight');
+          this.fx.damage(e.x, e.y + 0.55, e.damage, e.blocked);
+          if (!e.blocked && WORDS[e.attack]) { this.fx.word(e.x, e.y + 1.1, WORDS[e.attack]); this.sfx.play(e.attack.startsWith('pan') ? 'bonk' : 'boing'); }
+          else if (e.heavy && !e.blocked && !getMove(e.attack)?.shot && Math.random() < 0.6) this.fx.word(e.x, e.y + 1.1);
           if (e.counter) this.fx.text(e.x, e.y + 0.9, 'COUNTER', '#F97316');
           else if (e.guardBreak) this.fx.text(e.x, e.y + 0.9, 'GUARD BREAK', '#FDE047');
           break;
         }
-        case 'KO': this.fx.ko(e.x, e.y); this.sfx.play('ko'); break;
+        case 'SHOT': {
+          const f = state.fighters[e.fighter];
+          if (!f) break;
+          const reach = 0.55 + getWeapon(f.weapon).length * f.scale;
+          this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, e.move !== 'pistol_shot' && e.move !== 'smg_burst');
+          this.sfx.play(SHOT_SOUND[e.move] ?? 'gunLight');
+          if (f.ammo === 0 && f.isBoss && e.move !== 'smg_burst') this.fx.text(f.pos.x, f.pos.y + 2.9, 'RELOADING', '#cbd5e1');
+          break;
+        }
+        case 'IMPACT': this.fx.impact(e.x, e.y); break;
+        case 'EXPLODE': this.fx.explosion(e.x, e.y, e.r); this.sfx.play('explosion'); break;
+        case 'KO': {
+          const f = state.fighters[e.victim];
+          this.fx.ko(e.x, e.y);
+          const pit = getLevel(state.config.map).pit;
+          if (pit && e.x > pit.x0 && e.y < pit.y1) this.fx.word(e.x - 1, e.y + 3, 'SPLAT!', '#fb923c');
+          if (f) this.fx.drop(f.weapon, e.x, e.y + 1.2, f.vel.x);
+          this.sfx.play('ko');
+          break;
+        }
         case 'RESPAWN': {
           const f = state.fighters[e.fighter];
           this.fx.puff(f.pos.x, f.pos.y);
           if (f.isBoss) this.sfx.play('respawn');
           break;
         }
-        case 'JUMP': if (state.fighters[e.fighter]?.isBoss) this.sfx.play('jump'); break;
+        case 'JUMP': { const f = state.fighters[e.fighter]; if (f) this.fx.dust(f.pos.x, f.pos.y); }
+          if (state.fighters[e.fighter]?.isBoss) this.sfx.play('jump'); break;
         case 'COMMAND': {
           this.toast(`${this.playerLabel(state, e.player)} squad → ${e.command}`, teamColor(pal, e.team));
           this.sfx.play('command');
@@ -117,6 +151,31 @@ export class MatchPresenter {
           if (e.action === 'CAPTURED' && e.team) { this.toast(`${teamLabel(state, e.team, this.names())} took ${name}`, teamColor(pal, e.team)); this.sfx.play('command'); }
           else if (e.action === 'NEUTRALISED') this.toast(`${name} neutralised`, '#9CA3AF');
           else if (e.action === 'CONTESTED') this.toast(`${name} contested!`, '#ff5577');
+          break;
+        }
+        case 'DOOR': {
+          const gate = getLevel(state.config.map).gates?.[e.door];
+          if (!gate) break;
+          if (e.action === 'HIT') { this.fx.splinters(e.x, e.y, -gate.dir, 4); this.sfx.play('doorHit'); }
+          else if (e.action === 'BLOCKED') {
+            this.sfx.play('doorLocked');
+            const f = state.fighters[e.by];
+            if (f?.isBoss) this.fx.text(e.x, e.y + 0.9, 'LOCKED', '#cbd5e1');
+          } else if (e.action === 'UNLOCKED') {
+            this.banner('FLOOR CLEARED', '#F4D35E', 1400, `Break the ${gate.name}`);
+            this.sfx.play('doorUnlock');
+          } else {
+            this.fx.splinters(e.x, e.y, gate.dir, 26);
+            this.toast(`${gate.name} broken!`, teamColor(pal, 'ATTACKER'));
+            this.sfx.play('doorBreak');
+          }
+          break;
+        }
+        case 'REINFORCE': {
+          const f = state.fighters[e.fighter];
+          if (!f) break;
+          this.toast(`${this.playerLabel(state, e.player)} called in: ${getBotType(f.botType).name}`, teamColor(pal, f.team));
+          this.sfx.play('command');
           break;
         }
         case 'CAPTURE_STATE':

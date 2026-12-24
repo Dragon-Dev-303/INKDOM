@@ -1,7 +1,9 @@
+import { DEFAULT_SQUAD, drawSquad, isSquad } from '../config/botTypes';
+import { CHARACTER_IDS, isCharacterId } from '../config/characters';
 import { getLevel } from '../level/maps';
 import {
   AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
-  type MapId, type MatchConfig, type ObjectiveKind, type Team,
+  type MapId, type MatchConfig, type ObjectiveKind, type Team, type WeaponId,
 } from '../sim/types';
 import { getMode } from './registry';
 import type { ModeChoices, ModeDef, SlotChoice } from './types';
@@ -81,7 +83,10 @@ export function slotTeams(teamCount: number, slotsPerTeam: number): Team[] {
   return teams.flatMap((t) => Array.from({ length: slotsPerTeam }, () => t));
 }
 
-const CPU_SLOT: SlotChoice = { controller: 'CPU', weapon: 'FISTS' };
+const CPU_SLOT: SlotChoice = { controller: 'CPU', weapon: 'PISTOL' };
+/** CPU opponents arrive with a mix of weapons. */
+const CPU_WEAPONS: readonly WeaponId[] = ['SHOTGUN', 'BASEBALL_BAT', 'SMG', 'SHORT_SWORD', 'HAMMER', 'PISTOL', 'FRYING_PAN'];
+const cpuSlot = (i: number): SlotChoice => ({ controller: 'CPU', weapon: CPU_WEAPONS[(i + CPU_WEAPONS.length - 1) % CPU_WEAPONS.length] });
 
 export function defaultChoices(mode: ModeDef): ModeChoices {
   const objective = mode.objectives[0];
@@ -101,7 +106,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
     scoreLimit: opts.scoreLimits.length ? (opts.scoreLimits.includes(scoreDefault) ? scoreDefault : opts.scoreLimits[0]) : 0,
     ai: 'NORMAL',
     dummy: mode.dummies?.[0] ?? 'IDLE',
-    slots: Array.from({ length: n }, (_, i) => (i === 0 ? { controller: 'HUMAN', weapon: 'FISTS' } : { ...CPU_SLOT })),
+    slots: Array.from({ length: n }, (_, i) => (i === 0 ? { controller: 'HUMAN', weapon: 'PISTOL' } : cpuSlot(i))),
   };
 }
 
@@ -121,7 +126,9 @@ export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, max
   const prev = input.slots ?? d.slots;
   const slots: SlotChoice[] = Array.from({ length: n }, (_, i) => {
     const s = prev[i];
-    return s && (s.controller === 'HUMAN' || s.controller === 'CPU') && WEAPON_IDS.includes(s.weapon) ? { ...s } : { ...CPU_SLOT };
+    if (!s || (s.controller !== 'HUMAN' && s.controller !== 'CPU') || !WEAPON_IDS.includes(s.weapon)) return cpuSlot(i);
+    const { character, squad, ...rest } = s;
+    return { ...rest, ...(isCharacterId(character) ? { character } : {}), ...(isSquad(squad) ? { squad: [...squad] } : {}) };
   });
   let humans = 0;
   for (const s of slots) if (s.controller === 'HUMAN' && ++humans > maxHumans) s.controller = 'CPU';
@@ -156,7 +163,7 @@ export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: 
   if (!AI_LEVELS.includes(c.ai) || (mode.aiLevels.length ? !mode.aiLevels.includes(c.ai) : c.ai !== 'NORMAL')) errors.push(`AI level ${c.ai} not offered`);
   if (!DUMMY_BEHAVIORS.includes(c.dummy)) errors.push(`dummy ${c.dummy} not offered`);
   if (c.slots.length !== c.teamCount * c.slotsPerTeam) errors.push('slot count does not match teams');
-  if (c.slots.some((s) => !WEAPON_IDS.includes(s.weapon) || (s.controller !== 'HUMAN' && s.controller !== 'CPU'))) errors.push('bad slot');
+  if (c.slots.some((s) => !WEAPON_IDS.includes(s.weapon) || (s.controller !== 'HUMAN' && s.controller !== 'CPU') || (s.character !== undefined && !isCharacterId(s.character)) || (s.squad !== undefined && !isSquad(s.squad)))) errors.push('bad slot');
   const humans = c.slots.filter((s) => s.controller === 'HUMAN').length;
   if (!opts.online) {
     if (humans < mode.humans.min) errors.push(`needs at least ${mode.humans.min} human player(s)`);
@@ -179,7 +186,7 @@ export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
       const s = c.slots[i] ?? CPU_SLOT;
       // Training: the trainee fights alone; the bots are the dummies' squad.
       const bots = c.objective === 'SIEGE' ? 3 : training && s.controller === 'HUMAN' ? 0 : c.bots;
-      return { team, weapon: s.weapon, controller: s.controller, bots };
+      return { team, weapon: s.weapon, controller: s.controller, bots, ...(s.character ? { character: s.character } : {}), ...(s.squad && bots ? { squad: s.squad } : {}) };
     }),
     rules: {
       objective: c.objective,
@@ -190,6 +197,29 @@ export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
       ai: c.ai,
       dummy: c.dummy,
     },
+  };
+}
+
+/**
+ * Give every slot without a fighter type a random one, avoiding repeats while unused types remain,
+ * and every boss with bots a squad (random for the CPU).
+ * Training dummies stay plain so damage numbers are comparable between sessions.
+ */
+export function drawFighters(config: MatchConfig, random: () => number = Math.random): MatchConfig {
+  const used = new Set(config.players.map((p) => p.character));
+  const training = config.rules.objective === 'TRAINING';
+  return {
+    ...config,
+    players: config.players.map((p) => {
+      if (training && p.controller === 'CPU') return p;
+      if (p.bots > 0 && !p.squad) p = { ...p, squad: p.controller === 'CPU' ? drawSquad(random) : [...DEFAULT_SQUAD] };
+      if (p.character) return p;
+      const free = CHARACTER_IDS.filter((id) => !used.has(id));
+      const pool = free.length ? free : CHARACTER_IDS;
+      const character = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+      used.add(character);
+      return { ...p, character };
+    }),
   };
 }
 

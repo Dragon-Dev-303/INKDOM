@@ -46,6 +46,7 @@ function pending(f: Fighter, tick: number) {
 export function canUse(f: Fighter, m: MoveDef): boolean {
   const r = m.requires;
   if (r?.weapons && !r.weapons.includes(f.weapon)) return false;
+  if (m.shot && f.ammo <= 0) return false;
   if (r?.energy && f.energy < r.energy) return false;
   const stamina = Math.max(r?.stamina ?? 0, m.cost?.stamina ?? 0);
   if (stamina && f.stamina < stamina * 0.5) return false; // tired fighters can still throw a weak heavy
@@ -159,6 +160,11 @@ export function resolveMove(f: Fighter, tick: number, free: boolean): Decision |
     p.used = true; // a press with no possible move (e.g. special without energy) is dropped
   }
   return null;
+}
+
+/** The move a button starts with an opening direction or in the air (AI routines). */
+export function starterMove(f: Fighter, b: Button, open?: 'F' | 'D' | 'AIR'): MoveDef | null {
+  return starterFor(f, b, open === 'F' || open === 'D' ? open : 'N', open === 'AIR' || f.mode === 'AIR');
 }
 
 /** The move a button would start from neutral on the ground (AI range estimates, move list). */

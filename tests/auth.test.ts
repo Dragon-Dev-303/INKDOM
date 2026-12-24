@@ -5,7 +5,7 @@ import { supabaseAuthenticator } from '../server/auth';
 import { startGameServer, type GameServer } from '../server/gameServer';
 import { memoryMatchStore } from '../server/persistence';
 import {
-  accountHref, DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, validateSignIn, validateSignUp, withSignedInFlag,
+  accountHref, authLinkProblem, authProblemMessage, DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, validateSignIn, validateSignUp, withSignedInFlag,
   type SignUpInput,
 } from '@/lib/account/flow';
 import { PROTOCOL_VERSION, type ServerMsg } from '@/game/net/protocol';
@@ -241,10 +241,12 @@ describe('post-login destination (A-3)', () => {
 
 describe('auth callback /auth/callback (A-4)', () => {
   const exchange = vi.fn();
+  const verifyOtp = vi.fn();
   beforeEach(() => {
+    verifyOtp.mockReset();
     vi.stubEnv('SITE_URL', 'https://inkdom.test');
     exchange.mockReset();
-    serverSb.client = { auth: { exchangeCodeForSession: exchange } };
+    serverSb.client = { auth: { exchangeCodeForSession: exchange, verifyOtp } };
   });
 
   const call = async (qs: string) => {
@@ -268,6 +270,37 @@ describe('auth callback /auth/callback (A-4)', () => {
   it('never redirects off-site', async () => {
     exchange.mockResolvedValue({ error: null });
     expect((await call(`?code=abc&next=${encodeURIComponent('//evil.example')}`)).location).toBe('https://inkdom.test/online?auth=signed-in');
+  });
+
+  it('a link opened in another browser says the email is confirmed and keeps the invite', async () => {
+    exchange.mockResolvedValue({ error: { name: 'AuthPKCECodeVerifierMissingError', code: 'pkce_code_verifier_not_found', message: 'PKCE code verifier not found in storage.' } });
+    expect((await call('?code=abc')).location).toBe('https://inkdom.test/account?auth=other-browser');
+    expect((await call(`?code=abc&next=${encodeURIComponent('/online?room=ABCDEF')}`)).location)
+      .toBe(`https://inkdom.test/account?auth=other-browser&next=${encodeURIComponent('/online?room=ABCDEF')}`);
+    expect(authLinkProblem({ code: 'bad_code_verifier', message: 'code challenge does not match previously saved code verifier' })).toBe('other-browser');
+    expect(authLinkProblem({ message: 'expired' })).toBe('error');
+    expect(authProblemMessage('other-browser', null)).toMatch(/email is confirmed/);
+    expect(authProblemMessage('other-browser', '/account/reset')).toMatch(/same browser/);
+  });
+
+  it('accepts device-independent links (token_hash)', async () => {
+    verifyOtp.mockResolvedValue({ error: null });
+    expect((await call('?token_hash=h1&type=email')).location).toBe('https://inkdom.test/online?auth=signed-in');
+    expect(verifyOtp).toHaveBeenCalledWith({ token_hash: 'h1', type: 'email' });
+    expect((await call('?token_hash=h1&type=nonsense')).location).toBe('https://inkdom.test/account?auth=error');
+  });
+
+  it('a crash while signing in still lands on a readable page', async () => {
+    exchange.mockRejectedValue(new Error('fetch failed'));
+    expect((await call('?code=abc')).location).toBe('https://inkdom.test/account?auth=error');
+  });
+
+  it('local development returns to the port the page is really on', async () => {
+    vi.stubEnv('SITE_URL', 'http://localhost:3000');
+    exchange.mockResolvedValue({ error: null });
+    const { GET } = await import('@/app/auth/callback/route');
+    const res = await GET(new Request('http://localhost:3005/auth/callback?code=abc'));
+    expect(res.headers.get('location')).toBe('http://localhost:3005/online?auth=signed-in');
   });
 
   it('shows an error for a missing, expired or unconfigured link', async () => {
@@ -317,7 +350,7 @@ describe('account API against Supabase Auth (A-5)', () => {
     const r = await api.signUp({ email: 'hero@example.com', password: 'Str0ng!pass', username: 'ink_hero', next: '/online?room=ABCDEF' });
     expect(r).toEqual({ ok: true, needsConfirmation: true });
     expect(fake.lastRedirect).toBe(`https://inkdom.test/auth/callback?next=${encodeURIComponent('/online?room=ABCDEF')}`);
-    expect(await api.signInWithPassword('hero@example.com', 'Str0ng!pass')).toMatchObject({ ok: false, error: expect.stringMatching(/confirm your email/) });
+    expect(await api.signInWithPassword('hero@example.com', 'Str0ng!pass')).toMatchObject({ ok: false, unconfirmed: true, error: expect.stringMatching(/confirm your email/) });
     fake.confirm('hero@example.com');
     expect(await api.signInWithPassword('hero@example.com', 'Str0ng!pass')).toEqual({ ok: true });
   });
@@ -328,6 +361,31 @@ describe('account API against Supabase Auth (A-5)', () => {
     expect(fake.lastRedirect).toBe('https://inkdom.test/auth/callback?next=%2Fonline');
     await api.signInWithEmail('hero@example.com', 'https://evil.example');
     expect(fake.lastRedirect).toBe('https://inkdom.test/auth/callback?next=%2Fonline');
+  });
+
+  it('a dropped connection becomes a message, never a crash', async () => {
+    const boom = async () => { throw new TypeError('Failed to fetch'); };
+    browser.client = { auth: { signInWithPassword: boom, resetPasswordForEmail: boom, signInWithOtp: boom, resend: boom, updateUser: boom, signOut: boom } };
+    const api = await import('@/lib/account/api');
+    const offline = { ok: false, error: expect.stringMatching(/Could not reach/) };
+    expect(await api.signInWithPassword('a@b.co', 'x')).toEqual(offline);
+    expect(await api.sendPasswordReset('a@b.co')).toEqual(offline);
+    expect(await api.signInWithEmail('a@b.co')).toEqual(offline);
+    expect(await api.resendConfirmation('a@b.co')).toEqual(offline);
+    expect(await api.updatePassword('x')).toEqual(offline);
+    await expect(api.signOut()).resolves.toBeUndefined();
+  });
+
+  it('a username check that could not run never claims the name is free or taken', async () => {
+    const api = await import('@/lib/account/api');
+    const reply = (status: number, body: unknown) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status }));
+    reply(200, { available: true, problem: null, unchecked: true });
+    expect(await api.checkUsername('ink_hero')).toEqual({ available: null, problem: null });
+    reply(429, { error: 'Too many requests' });
+    expect(await api.checkUsername('ink_hero')).toEqual({ available: null, problem: null });
+    reply(200, { available: false, problem: 'Already taken' });
+    expect(await api.checkUsername('ink_hero')).toEqual({ available: false, problem: 'Already taken' });
+    vi.unstubAllGlobals();
   });
 
   it('reports a missing Supabase configuration', async () => {

@@ -44,6 +44,21 @@ export interface MoveHit {
   guardCrush?: number;
 }
 
+/** Gun moves fire these during their active frames; `hit` then describes one bullet. */
+export interface ShotDef {
+  pellets: number;
+  /** Automatic fire: one shot every n active ticks. Omitted = a single shot. */
+  every?: number;
+  speed: number;
+  range: number;
+  /** Half angle of the spray, radians. */
+  spread: number;
+  /** Speed the shooter is pushed back with, per shot. */
+  recoil: number;
+  /** Explosion radius. */
+  blast?: number;
+}
+
 export interface MoveDef {
   id: string;
   name: string;
@@ -55,6 +70,7 @@ export interface MoveDef {
   cost?: { energy?: number; stamina?: number };
   frames: { startup: number; active: number; recovery: number };
   hit: MoveHit;
+  shot?: ShotDef;
   /** Forward travel in units spread over the startup frames (lunges). Negative = backwards. */
   dash?: number;
   /** Turn around before striking (back kick). */

@@ -1,6 +1,6 @@
 # Inkdom (Beta MVP)
 
-A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a 4-floor building. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
+A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a 4-floor building. Every floor is closed by a door: attackers smash the front door, and each inner door unlocks only when every defender on that floor is down. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
 
 Built to the brief `Stick_Empire_Low_Cost_Beta_MVP_Plan.docx` and the detailed plan `Stick_Empire_Beta_Completion_Plan.md` (the game was called Stick Empire then; both documents are kept outside this repository).
 
@@ -48,6 +48,10 @@ The game works fully without Supabase. Only saving match stats and feedback need
 | Block (hold) | R | Num0 (or I) |
 | Squad command FOLLOW → HOLD → ATTACK | Q | Num Enter (or P) |
 | Pause / Mute | Esc / M | Esc / M |
+
+**Weapons.** Six melee weapons (sword, iron bar, baseball bat, sledgehammer, spear, frying pan) and five guns (pistol, SMG, shotgun, sniper rifle, rocket launcher), all on the weapon button. Bullets are ducked by crouching, blocked by guarding and stopped by closed doors; an empty gun is a club until it reloads by itself. Items: `src/game/config/weapons.ts`; strikes and shots: `src/game/combat/moves.ts`; bullets: `src/game/sim/shots.ts`.
+
+**Style credit.** The look and action follow two MIT-licensed projects, [stickman-arena](https://github.com/blackorange-mega/stickman-arena) and [stick-fighter](https://github.com/deepgram-devs/stick-fighter). No code was copied.
 
 See [docs/CONTROLS.md](docs/CONTROLS.md) for a printable card. Player 2 can be set to **CPU (practice)** on the Match Setup screen to play alone.
 
@@ -137,7 +141,7 @@ See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) and [docs/TEST_CHECKLIST.md](do
 
 ## Game modes (0.13.0-alpha)
 
-Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (three categories, keyboard navigable), then a briefing/setup screen per mode, then a results screen with XP.
+Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (three categories, keyboard navigable), then a briefing/setup screen per mode, then the fighter select (and the bot squad select where there are bots), then a results screen with XP.
 
 | Category | Modes | Objective |
 |---|---|---|
@@ -152,7 +156,10 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 | XP rewards (pure; server computes online XP) and local career | `src/game/modes/rewards.ts`, `src/game/career.ts` |
 | Objective rules (siege, deathmatch, CTF, territory, training) | `src/game/sim/objectives.ts` |
 | Battlefields: Tower, Ink Pit, Foundry Yard, Market District | `src/game/level/building.ts`, `src/game/level/maps.ts` |
-| UI | `src/components/modes/` (select, setup, results), `src/components/online/OnlineScreen.tsx` |
+| Fighter types: 10 types with stats and a passive (`npx tsx scripts/fighter-balance.ts` measures them) | `src/game/config/characters.ts`, headgear in `src/game/render/characterLook.ts` |
+| Building fight: doors, locks, garrison (`npx tsx scripts/siege-balance.ts` measures it) | `src/game/sim/siege.ts`, gates in `src/game/level/building.ts` |
+| Bot types: 10 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |
+| UI | `src/components/modes/` (select, setup, fighter and squad select, results), `src/components/online/OnlineScreen.tsx` |
 | Online protocol v2 (mode rooms, N seats, host settings, per-mode queues with CPU fill) | `src/game/net/protocol.ts`, `server/` · [docs/ONLINE.md](docs/ONLINE.md) |
 
 Add a mode: one entry in `registry.ts` (reuse an objective), or a new objective in `sim/objectives.ts` + AI goal in `ai/brain.ts` + drawing in `render/renderer.ts`. Add a battlefield: a `LevelDef` in `level/maps.ts` that passes `validateLevel` (tests check every map). `npm run soak -- 20 1 all` soaks every mode.
@@ -166,7 +173,7 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 | Sign up / sign in / password reset (username + email + password, Google, magic link) | `/account`, `src/components/account/`, migration `20261126000000_accounts_online.sql` |
 | Online 1v1 (quick match, private rooms, reconnect, AI takeover) | `/online`, `server/` (Node WebSocket game server), `src/game/net/` · [docs/ONLINE.md](docs/ONLINE.md) |
 | Combo combat: 27 moves, chains, directional/air/chord moves, counter-hits, damage scaling, juggle limit, stamina, energy, crouch, dodge, unarmed (Fists) | `src/game/combat/` (data-driven) · [docs/CONTROLS.md](docs/CONTROLS.md) |
-| Real human motion from the CMU Motion Capture Database (14 clips), hand-authored fallbacks | `tools/mocap/`, `src/game/anim/` · [docs/MOCAP.md](docs/MOCAP.md) |
+| Hand-authored stick-fighter strikes; CMU motion capture for the guard stance (its strikes are kept as a fallback) | `tools/mocap/`, `src/game/anim/` · [docs/MOCAP.md](docs/MOCAP.md) |
 | Full UI template for the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` (mock data, swappable) |
 
 ### New scripts

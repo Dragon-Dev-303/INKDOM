@@ -1,4 +1,6 @@
 import type { Button, RelDir } from '../combat/types';
+import type { BotTypeId } from '../config/botTypes';
+import type { CharacterId } from '../config/characters';
 
 /**
  * Teams. Siege uses ATTACKER (red) vs DEFENDER (blue); other modes reuse the same ids as
@@ -8,8 +10,12 @@ export type Team = 'ATTACKER' | 'DEFENDER' | 'EMERALD' | 'AMBER';
 export const TEAMS: readonly Team[] = ['ATTACKER', 'DEFENDER', 'EMERALD', 'AMBER'];
 export const teamRecord = <T>(v: T): Record<Team, T> => ({ ATTACKER: v, DEFENDER: v, EMERALD: v, AMBER: v });
 /** FISTS = unarmed (boxing / kickboxing / karate move set). */
-export type WeaponId = 'FISTS' | 'IRON_BAR' | 'SHORT_SWORD';
-export const WEAPON_IDS: readonly WeaponId[] = ['FISTS', 'SHORT_SWORD', 'IRON_BAR'];
+export type WeaponId =
+  | 'FISTS' | 'SHORT_SWORD' | 'IRON_BAR' | 'BASEBALL_BAT' | 'HAMMER' | 'SPEAR' | 'FRYING_PAN'
+  | 'PISTOL' | 'SMG' | 'SHOTGUN' | 'SNIPER' | 'ROCKET';
+export const WEAPON_IDS: readonly WeaponId[] = [
+  'FISTS', 'SHORT_SWORD', 'IRON_BAR', 'BASEBALL_BAT', 'HAMMER', 'SPEAR', 'FRYING_PAN', 'PISTOL', 'SMG', 'SHOTGUN', 'SNIPER', 'ROCKET',
+];
 export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK';
 export type FloorId = 0 | 1 | 2 | 3 | 4; // F1, F2, F3, F4, ROOF
 
@@ -31,12 +37,15 @@ export interface InputFrame {
   block: boolean;
   dodgePressed: boolean;
   commandPressed: boolean;
+  /** Call in a reinforcement bot / change which type comes next. */
+  addBotPressed: boolean;
+  nextBotPressed: boolean;
 }
 
 export const EMPTY_INPUT: Readonly<InputFrame> = Object.freeze({
   left: false, right: false, up: false, down: false, jumpPressed: false,
   punchPressed: false, kickPressed: false, heavyPressed: false, weaponPressed: false, specialPressed: false,
-  block: false, dodgePressed: false, commandPressed: false,
+  block: false, dodgePressed: false, commandPressed: false, addBotPressed: false, nextBotPressed: false,
 });
 
 /** Locomotion mode. */
@@ -65,6 +74,14 @@ export interface Fighter {
   /** Index into level.spawns[team] (assigned at creation, used for respawns). */
   spawnSlot: number;
   weapon: WeaponId;
+  /** Guns: trigger pulls left, tick the magazine is refilled, and the angle of the current shot (up = +). */
+  ammo: number;
+  reloadAt: number;
+  aim: number;
+  /** Fighter type of a boss (config/characters.ts); null for bots and untyped bosses. */
+  character: CharacterId | null;
+  /** Bot type (config/botTypes.ts); null for bosses and plain bots. */
+  botType: BotTypeId | null;
   scale: number;
 
   pos: Vec2;
@@ -147,6 +164,11 @@ export interface BotMemory {
   stuckLevel: number;
   goalKey: string;
   prevUp: boolean;
+  /** Crouch under gunfire until this tick. */
+  duckUntil: number;
+  /** Footwork: direction (0 = stand) kept until a tick. */
+  footwork: -1 | 0 | 1;
+  footworkUntil: number;
 }
 
 export type CaptureState = 'IDLE' | 'CAPTURING' | 'CONTESTED' | 'DECAYING';
@@ -173,6 +195,10 @@ export interface PlayerSlot {
   controller: Controller;
   /** Squad size, 0..3. */
   bots: number;
+  /** Fighter type; omitted = the plain boss. */
+  character?: CharacterId;
+  /** Bot types: the starting bots in order, then the first reinforcement. Omitted = plain soldiers. */
+  squad?: BotTypeId[];
 }
 
 export interface MatchRules {
@@ -226,6 +252,26 @@ export interface ZoneState {
   contested: boolean;
 }
 
+/** A siege door (geometry: level.gates, same index). */
+export interface DoorState { state: 'LOCKED' | 'UNLOCKED' | 'BROKEN'; hp: number; maxHp: number; hitTick: number }
+
+/** A bullet or rocket in flight. */
+export interface Shot {
+  id: number;
+  owner: number;
+  /** Move that fired it (damage and effects come from there). */
+  move: string;
+  x: number; y: number;
+  /** Position one tick (online: one snapshot) ago, for drawing. */
+  px: number; py: number;
+  vx: number; vy: number;
+  /** Ticks of flight left. */
+  left: number;
+}
+
+/** Reinforcement bots a player can still call. */
+export interface ReserveState { left: number; readyTick: number; pick: BotTypeId }
+
 export interface MatchState {
   version: 1;
   seed: number;
@@ -237,6 +283,8 @@ export interface MatchState {
   timeLeftTicks: number;
   capture: { progress: number; state: CaptureState; peak: number; milestones: number };
   fighters: Fighter[];
+  shots: Shot[];
+  nextShot: number;
   /** Squad orders per player slot. */
   squads: SquadState[];
   bots: Record<number, BotMemory>;
@@ -247,6 +295,10 @@ export interface MatchState {
   teams: Team[];
   ctf: CtfFlag[];
   zones: ZoneState[];
+  /** Siege doors, street to roof; empty in other modes. */
+  doors: DoorState[];
+  /** Reinforcements per player slot. */
+  reserves: ReserveState[];
   /** Winner once ENDED; null with phase ENDED = draw. */
   winner: Team | null;
   endReason: EndReason | null;
@@ -257,6 +309,9 @@ export interface MatchState {
 export type GameEvent =
   | { type: 'ATTACK_START'; fighter: number; attack: string }
   | { type: 'HIT'; attacker: number; victim: number; attack: string; blocked: boolean; guardBreak: boolean; damage: number; x: number; y: number; heavy: boolean; counter: boolean; combo: number }
+  | { type: 'SHOT'; fighter: number; move: string; x: number; y: number; aim: number }
+  | { type: 'IMPACT'; x: number; y: number }
+  | { type: 'EXPLODE'; x: number; y: number; r: number }
   | { type: 'DODGE'; fighter: number }
   | { type: 'KO'; victim: number; killer: number; x: number; y: number }
   | { type: 'RESPAWN'; fighter: number }
@@ -271,6 +326,8 @@ export type GameEvent =
   | { type: 'MATCH_END'; winner: Team | null; reason: EndReason }
   | { type: 'SCORE'; team: Team; score: number }
   | { type: 'FLAG'; action: 'TAKEN' | 'DROPPED' | 'RETURNED' | 'CAPTURED'; flagTeam: Team; by: number; x: number; y: number }
+  | { type: 'DOOR'; door: number; action: 'BLOCKED' | 'HIT' | 'UNLOCKED' | 'BROKEN'; by: number; x: number; y: number }
+  | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 
 /** Siege opponent (ATTACKER ⇄ DEFENDER). */

@@ -33,6 +33,12 @@ export default function MapPreview({ level = BUILDING, objective = 'SIEGE', team
       {L.stairs.map((s) => (
         <line key={s.id} x1={X(s.foot.x)} y1={Y(s.foot.y)} x2={X(s.top.x)} y2={Y(s.top.y)} stroke="#9CA3AF" strokeWidth={0.25} />
       ))}
+      {objective === 'SIEGE' && (L.panes ?? []).map((p, i) => (
+        <rect key={`p${i}`} x={X(p.rect.x0)} y={Y(p.rect.y1)} width={p.rect.x1 - p.rect.x0} height={p.rect.y1 - p.rect.y0} fill="#41557a" />
+      ))}
+      {objective === 'SIEGE' && (L.gates ?? []).map((g) => (
+        <rect key={g.id} x={X(g.rect.x0) - 0.05} y={Y(g.rect.y1)} width={g.rect.x1 - g.rect.x0 + 0.1} height={g.rect.y1 - g.rect.y0} fill="#c9a227" />
+      ))}
       {L.ladders.map((l) => (
         <line key={l.id} x1={X(l.x)} y1={Y(l.y0)} x2={X(l.x)} y2={Y(l.y1 + 0.8)} stroke="#a08a5a" strokeWidth={0.3} strokeDasharray="0.3 0.2" />
       ))}
@@ -46,7 +52,7 @@ export default function MapPreview({ level = BUILDING, objective = 'SIEGE', team
         <>
           <polyline points={pts([[-7, 0.6], [20, 0.6], [16, 4.6], [4, 4.6], [8, 8.6], [20, 8.6], [16, 12.6], [4, 12.6], [8, 16.6], [17, 16.6]])} fill="none" stroke="#E4572E" strokeWidth={0.18} strokeDasharray="0.6 0.3" />
           <polyline points={pts([[-7, 1.2], [-1, 1.2], [-1, 4.9], [4, 4.9]])} fill="none" stroke="#fbbf24" strokeWidth={0.18} strokeDasharray="0.3 0.3" />
-          <text x={X(-11.5)} y={Y(5.6)} fontSize={0.6} fill="#fbbf24">ladder shortcut</text>
+          <text x={X(-11.5)} y={Y(5.6)} fontSize={0.6} fill="#fbbf24">ladder (opens after F2)</text>
         </>
       )}
       {objective === 'CTF' && teams.map((t) => {

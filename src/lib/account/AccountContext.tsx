@@ -26,7 +26,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     const a = await fetchAccount();
-    setAccount(a);
+    // A failed request says nothing about the player: keep what we knew rather than signing them out on screen.
+    setAccount((prev) => (a.unreachable && prev.signedIn ? prev : a));
     setLoading(false);
   }, []);
 

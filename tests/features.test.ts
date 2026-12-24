@@ -75,6 +75,8 @@ describe('feature registry', () => {
   });
 });
 
+const REAL = new Set(['bots.listBotTypes', 'bots.listWeapons']);
+
 describe('services (mock)', () => {
   it('registry starts on the mock implementations', () => {
     expect(Object.keys(services).sort()).toEqual(Object.keys(mockServices).sort());
@@ -125,9 +127,10 @@ describe('services (mock)', () => {
         const o = item as Record<string, unknown>;
         // Composite results (e.g. { city, region, buildings }) carry the flag on their parts.
         const flagged = 'isSample' in o ? o.isSample : Object.values(o).some((v) => (v as { isSample?: boolean })?.isSample === true);
-        expect(flagged, name).toBe(true);
+        // Bot types and weapons are the real ones from the game, not sample data.
+        expect(flagged, name).toBe(!REAL.has(name));
       }
-      expectAllSample(value, name);
+      if (!REAL.has(name)) expectAllSample(value, name);
     }
   });
 

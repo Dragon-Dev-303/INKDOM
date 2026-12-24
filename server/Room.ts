@@ -104,7 +104,7 @@ export class Room {
       if (this.phase !== 'LOBBY') return false;
       i = seatIndex !== undefined && seatIndex < this.seats.length && !this.seats[seatIndex] ? seatIndex : this.freeSeat();
       if (i < 0) return false;
-      this.seats[i] = { identity: conn.identity, conn, weapon: 'FISTS', ready: false, wantsRematch: false, disconnectedAt: 0 };
+      this.seats[i] = { identity: conn.identity, conn, weapon: 'PISTOL', ready: false, wantsRematch: false, disconnectedAt: 0 };
     }
     this.lastActive = Date.now();
     this.broadcastRoom();
@@ -235,7 +235,7 @@ export class Room {
   }
 
   choices(): ModeChoices {
-    return { ...this.settings, slots: this.seats.map((s) => (s ? { controller: 'HUMAN', weapon: s.weapon } : { controller: 'CPU', weapon: 'FISTS' })) };
+    return { ...this.settings, slots: this.seats.map((s) => (s ? { controller: 'HUMAN', weapon: s.weapon } : { controller: 'CPU', weapon: 'SHOTGUN' })) };
   }
 
   private startMatch(): void {

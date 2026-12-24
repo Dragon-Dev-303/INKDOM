@@ -133,6 +133,7 @@ export class OnlineGameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: hints,
+      follow: this.settings.closeCamera ? [this.you] : undefined,
       playerNames: this.names,
     });
     this.presenter.prune(nowMs);

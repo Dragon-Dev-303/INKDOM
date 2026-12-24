@@ -2,6 +2,7 @@
 
 import { useEffect, type CSSProperties } from 'react';
 import { levelFor, levelProgress, type Career } from '@/game/career';
+import { getCharacter } from '@/game/config/characters';
 import { OBJECTIVE_INFO } from '@/game/modes/build';
 import type { ModeDef, Reward } from '@/game/modes/types';
 import type { MatchResults } from '@/game/sim/match';
@@ -40,6 +41,11 @@ export function headline(r: MatchResults, config: Pick<MatchConfig, 'players' | 
   return { word: `${title} ${r.objective === 'SIEGE' ? 'WIN' : 'WINS'}`, color: TEAM_CSS_VAR[r.winner] };
 }
 
+const fighterName = (config: Pick<MatchConfig, 'players'>, player: number) => {
+  const c = getCharacter(config.players[player]?.character);
+  return c ? ` · ${c.name}` : '';
+};
+
 export function Scoreboard({ results, config, me, names }: {
   results: MatchResults; config: Pick<MatchConfig, 'players' | 'rules'>; me: number | null; names?: readonly (string | null)[];
 }) {
@@ -58,7 +64,7 @@ export function Scoreboard({ results, config, me, names }: {
             <tbody>
               {results.players.filter((p) => p.team === t).map((p) => (
                 <tr key={p.player} className={p.player === me ? css.you : undefined}>
-                  <td>{playerLabel({ config: config as MatchConfig }, p.player, names)}{p.player === me ? ' (you)' : ''}</td>
+                  <td>{playerLabel({ config: config as MatchConfig }, p.player, names)}{p.player === me ? ' (you)' : ''}{fighterName(config, p.player)}</td>
                   <td>{p.kos}</td><td>{p.deaths}</td><td>{p.damage}</td><td>{p.squadKos}</td>
                 </tr>
               ))}
@@ -97,7 +103,7 @@ export function RewardPanel({ mode, info }: { mode: ModeDef; info: RewardInfo | 
 export default function ModeResults(props: {
   results: MatchResults; config: MatchConfig; mode: ModeDef; reward: RewardInfo | null; me: number | null;
   session: { played: number; wins: number }; uploadStatus: string;
-  onRematch: () => void; onSwap: (() => void) | null; onModes: () => void; onHome: () => void; onFeedback: () => void; onDownload: (() => void) | null;
+  onRematch: () => void; onSwap: (() => void) | null; onFighters: () => void; onModes: () => void; onHome: () => void; onFeedback: () => void; onDownload: (() => void) | null;
 }) {
   const { results: r, config, mode } = props;
   const h = headline(r, config, props.me);
@@ -128,6 +134,7 @@ export default function ModeResults(props: {
         <div className={css.actions} style={{ justifyContent: 'center' }}>
           <button className={css.start} onClick={props.onRematch} autoFocus>{r.objective === 'TRAINING' ? 'TRAIN AGAIN' : 'REMATCH'}</button>
           {props.onSwap && <button className="btn" onClick={props.onSwap}>SWAP SIDES</button>}
+          <button className="btn" onClick={props.onFighters}>CHANGE FIGHTERS</button>
           <button className="btn" onClick={props.onModes}>CHANGE MODE</button>
           <button className="btn" onClick={props.onHome}>HUB</button>
         </div>

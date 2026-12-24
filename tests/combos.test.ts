@@ -5,7 +5,7 @@ import { canUse, neutralStarter } from '@/game/combat/resolver';
 import { BUTTONS } from '@/game/combat/types';
 import { TUNING } from '@/game/config/tuning';
 import { createMatch, stepMatch } from '@/game/sim/match';
-import { EMPTY_INPUT, type GameEvent, type InputFrame, type MatchState, type WeaponId } from '@/game/sim/types';
+import { EMPTY_INPUT, WEAPON_IDS, type GameEvent, type InputFrame, type MatchState, type WeaponId } from '@/game/sim/types';
 import { duelState, input, P1, P2, place, run } from './helpers';
 
 type Step = { t: number; i: Partial<InputFrame> };
@@ -205,7 +205,7 @@ describe('move database (T-C12)', () => {
   it('every weapon has a neutral move on every button that needs none', () => {
     const s = duelState();
     const f = P1(s);
-    for (const weapon of ['FISTS', 'SHORT_SWORD', 'IRON_BAR'] as const) {
+    for (const weapon of WEAPON_IDS) {
       f.weapon = weapon;
       f.energy = 100;
       for (const b of BUTTONS) {

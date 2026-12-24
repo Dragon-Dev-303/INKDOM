@@ -3,7 +3,7 @@ import { defaultConfig } from '../src/game/modes/build';
 import { getMode } from '../src/game/modes/registry';
 import { createMatch, stepMatch } from '../src/game/sim/match';
 import { bodyBox, overlaps } from '../src/game/sim/physics';
-import { teamRecord, type GameEvent, type LegacyMatchConfig, type MatchConfig, type Team } from '../src/game/sim/types';
+import { teamRecord, WEAPON_IDS, type GameEvent, type LegacyMatchConfig, type MatchConfig, type Team } from '../src/game/sim/types';
 import { TUNING } from '../src/game/config/tuning';
 
 export interface SoakReport {
@@ -50,8 +50,8 @@ export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingS
       };
     } else {
       const base = defaultConfig(mode);
-      const weapons = ['FISTS', 'SHORT_SWORD', 'IRON_BAR'] as const;
-      config = { ...base, players: base.players.map((p, i) => ({ ...p, controller: 'CPU', weapon: weapons[(i + m) % 3] })) };
+
+      config = { ...base, players: base.players.map((p, i) => ({ ...p, controller: 'CPU', weapon: WEAPON_IDS[(i + m * 5) % WEAPON_IDS.length] })) };
     }
     const s = createMatch(config, seed);
     const level = getLevel(s.config.map);

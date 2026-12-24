@@ -1,10 +1,11 @@
-import { ARMED_IDLE, BLOCK_HIGH, BLOCK_LOW, CROUCH, DODGE, GUARD, GUARDBREAK, HIT_HIGH, HIT_LOW, HIT_MID, LAUNCHED, LYING } from '../anim/authored';
+import { ARMED_IDLE, BLOCK_HIGH, BLOCK_LOW, CROUCH, DODGE, GUARD, GUARDBREAK, GUN_IDLE, HIT_HIGH, HIT_LOW, HIT_MID, LAUNCHED, LYING } from '../anim/authored';
 import { FLEX, moveClipTime, sampleClip, strikeWeight, type Clip } from '../anim/clips';
 import { allClipIds, getClip } from '../anim/library';
 import { getMove } from '../combat/moves';
 import type { MoveDef } from '../combat/types';
 import { TUNING } from '../config/tuning';
-import type { Fighter } from '../sim/types';
+import { getWeapon, WEAPONS } from '../config/weapons';
+import type { Fighter, WeaponId } from '../sim/types';
 
 /**
  * Forward-kinematics stickman rig (plan §4.10.1, §4.11).
@@ -23,8 +24,8 @@ export const BONES = {
   thigh: 0.5,
   shin: 0.5,
   torso: 0.46,
-  neck: 0.07,
-  headR: 0.17,
+  neck: 0.05,
+  headR: 0.2,
   upperArm: 0.38,
   forearm: 0.36,
 } as const;
@@ -58,20 +59,24 @@ export function mixPose(a: Pose, b: Pose, t: number): Pose {
 }
 
 /** Base stance: boxing guard when unarmed, weapon stance when armed. */
-export const baseStance = (f: Pick<Fighter, 'weapon'>): Pose => (f.weapon === 'FISTS' ? GUARD : ARMED_IDLE);
+export const baseStance = (f: Pick<Fighter, 'weapon'>): Pose => {
+  const kind = getWeapon(f.weapon).kind;
+  return kind === 'unarmed' ? GUARD : kind === 'gun' ? GUN_IDLE : ARMED_IDLE;
+};
 const over = (base: Pose, p: Partial<Pose>): Pose => ({ ...base, ...p });
 
-function runPose(base: Pose, stride: number, cycleLen: number, lean: number, unarmed: boolean): Pose {
+function runPose(base: Pose, stride: number, cycleLen: number, lean: number, unarmed: boolean, gun = false): Pose {
   const p = (stride / cycleLen) * Math.PI * 2;
   const s = Math.sin(p);
   return over(base, {
-    torso: lean,
-    hF: 0.55 * s, kF: 0.2 + 0.9 * Math.max(0, Math.cos(p)),
-    hB: -0.55 * s, kB: 0.2 + 0.9 * Math.max(0, -Math.cos(p)),
-    drop: 0,
-    ...(unarmed
-      ? { aF: base.aF - 0.25 * s, aB: base.aB + 0.25 * s }
-      : { aF: -0.6 * s + 0.2, eF: 1.2, aB: 0.6 * s - 0.1, eB: 1.2 }),
+    torso: lean + 0.04 * Math.abs(s),
+    // Knee drive forward, heel folds up behind on the recovery, slight bend on landing.
+    hF: 0.12 + 0.68 * s, kF: 0.22 + 1.35 * Math.max(0, Math.cos(p)) ** 1.3,
+    hB: 0.12 - 0.68 * s, kB: 0.22 + 1.35 * Math.max(0, -Math.cos(p)) ** 1.3,
+    drop: -0.05 * Math.abs(Math.cos(p)),
+    ...(gun ? { aF: base.aF - 0.08 * s, aB: base.aB - 0.08 * s } : unarmed
+      ? { aF: base.aF - 0.4 * s, aB: base.aB + 0.4 * s, eF: base.eF - 0.25 * s, eB: base.eB + 0.25 * s }
+      : { aF: -0.6 * s + 0.2, eF: 1.2 - 0.35 * s, aB: 0.75 * s - 0.1, eB: 1.2 + 0.35 * s }),
   });
 }
 
@@ -100,6 +105,7 @@ export function poseFor(f: Fighter, tick: number): Pose {
   const t = f.actionTick;
   const base = baseStance(f);
   const unarmed = f.weapon === 'FISTS';
+  const gun = getWeapon(f.weapon).kind === 'gun';
   switch (f.action) {
     case 'DEAD': return mixPose(over(base, HIT_HIGH), over(base, LYING), ease(t / 20));
     case 'KNOCKDOWN': return mixPose(over(base, reactionPose(f)), over(base, LYING), ease(t / 10));
@@ -128,6 +134,7 @@ export function poseFor(f: Fighter, tick: number): Pose {
       const ct = moveClipTime(m.frames, t, clip);
       let pose = sampleClip(clip, ct, base);
       if (f.mode !== 'AIR') pose = aimStrike(pose, m, clip, strikeWeight(clip, ct));
+      if (m.shot) pose = { ...pose, aF: pose.aF + (f.aim || 0), aB: pose.aB + (f.aim || 0) };
       if (f.mode === 'AIR' && m.trigger?.air !== 'air' && m.category !== 'kick') pose = { ...pose, hF: 0.7, kF: 1.2, hB: -0.1, kB: 0.6 };
       return pose;
     }
@@ -139,23 +146,24 @@ export function poseFor(f: Fighter, tick: number): Pose {
     return over(base, { torso: 0, drop: 0, aF: 2.7 + 0.25 * s, eF: 0.6, aB: 2.7 - 0.25 * s, eB: 0.6, hF: 0.9 + 0.3 * s, kF: 1.4, hB: 0.9 - 0.3 * s, kB: 1.4, wpn: 0.8 });
   }
   if (f.mode === 'AIR') {
+    if (gun) return over(base, f.vel.y > 0 ? { drop: 0, hF: 1.0, kF: 1.7, hB: 0.3, kB: 1.5 } : { drop: 0, hF: 0.5, kF: 0.6, hB: -0.3, kB: 0.4 });
     return f.vel.y > 0
-      ? over(base, { drop: 0, hF: 0.7, kF: 1.3, hB: -0.1, kB: 0.5, aF: 2.2, eF: 0.4, aB: 2.0, eB: 0.4 })
+      ? over(base, { drop: 0, torso: 0.1, hF: 1.15, kF: 1.9, hB: 0.35, kB: 1.7, aF: 2.2, eF: 0.5, aB: 2.0, eB: 0.6 })
       : over(base, { drop: 0, hF: 0.3, kF: 0.3, hB: -0.2, kB: 0.2, aF: 2.4, eF: 0.3, aB: 2.2, eB: 0.3 });
   }
   if (f.crouching) return over(base, CROUCH);
   if (f.mode === 'STAIR') {
-    if (Math.abs(f.vel.x) > 0.1) return runPose(base, f.stride, 1.2, 0.15, unarmed);
+    if (Math.abs(f.vel.x) > 0.1) return runPose(base, f.stride, 1.2, 0.15, unarmed, gun);
     return base;
   }
-  if (Math.abs(f.vel.x) > 0.3) return runPose(base, f.stride, 1.6, 0.2, unarmed);
+  if (Math.abs(f.vel.x) > 0.3) return runPose(base, f.stride, 1.6, f.vel.x * f.facing < 0 ? -0.12 : 0.24, unarmed, gun);
   if (unarmed) {
     const idle = getClip('guard_idle');
     if (idle) return sampleClip(idle, tick / 80, base);
   }
   // Idle breathing.
   const b = Math.sin((tick / 72) * Math.PI * 2) * 0.03;
-  return over(base, { torso: 0.05 + b, aF: 0.35 + b, aB: -0.15 - b });
+  return over(base, { torso: base.torso + b, neck: base.neck - b, aF: base.aF + b, eF: base.eF + b * 2, aB: base.aB - b, eB: base.eB + b * 2, kF: base.kF + 0.05 + b, kB: base.kB + 0.05 + b });
 }
 
 /** Clips whose fist/foot is steered onto the move's hitbox around contact (straight-line strikes). */
@@ -272,11 +280,23 @@ function mapJoints(j: Joints, fn: (p: Vec) => Vec): Joints {
   };
 }
 
-export const WEAPON_LENGTH = { FISTS: 0, IRON_BAR: 0.9, SHORT_SWORD: 0.75 } as const;
+export const WEAPON_LENGTH = Object.fromEntries(WEAPONS.map((w) => [w.id, w.length])) as Record<WeaponId, number>;
+
+/** Showing off after a KO: arms pumping in the air, bouncing on the knees. */
+export function cheerPose(base: Pose, tick: number): Pose {
+  const s = Math.sin(tick / 4);
+  return over(base, { torso: -0.08, neck: -0.1, aF: 2.8 + 0.25 * s, eF: 0.35, aB: 2.8 - 0.25 * s, eB: 0.35, drop: 0.08 + 0.07 * s, hF: 0.25, kF: 0.5 + 0.3 * s, hB: -0.25, kB: 0.4 + 0.3 * s, wpn: 0 });
+}
+
+/** Hurt and running for it: arms windmill overhead. */
+export function panicArms(p: Pose, tick: number): Pose {
+  const a = tick / 3.2;
+  return { ...p, torso: 0.02, neck: -0.2, aF: 2.6 + 0.8 * Math.sin(a), eF: 0.5, aB: 2.6 - 0.8 * Math.sin(a), eB: 0.5 };
+}
 
 /** Every pose the game can show (stances, reactions and every clip's keys) — exercised by the rig sanity test. */
 export function allStaticPoses(): Record<string, Pose> {
-  const out: Record<string, Pose> = { GUARD, ARMED_IDLE };
+  const out: Record<string, Pose> = { GUARD, ARMED_IDLE, GUN_IDLE, CHEER: cheerPose(ARMED_IDLE, 7), PANIC: panicArms(GUARD, 9) };
   const partials: Record<string, Partial<Pose>> = { CROUCH, BLOCK_HIGH, BLOCK_LOW, DODGE, HIT_HIGH, HIT_MID, HIT_LOW, LAUNCHED, GUARDBREAK, LYING };
   for (const [k, p] of Object.entries(partials)) { out[k] = over(GUARD, p); out[k + '_ARMED'] = over(ARMED_IDLE, p); }
   for (const id of allClipIds()) {
