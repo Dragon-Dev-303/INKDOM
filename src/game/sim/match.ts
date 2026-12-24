@@ -3,7 +3,7 @@ import type { CharacterId } from '../config/characters';
 import { magOf } from '../config/weapons';
 import { TUNING, secondsToTicks } from '../config/tuning';
 import { recordPresses, resolveMove } from '../combat/resolver';
-import type { LevelDef } from '../level/building';
+import { topFloor, type LevelDef } from '../level/building';
 import { getLevel } from '../level/maps';
 import { computeAiInput, createBotMemory, dummyInput } from '../ai/brain';
 import { healAllies, isAlive, killFighter, regenHealth, regenStamina, releaseTokensFor, holdStrikes, resolveHits, spendStamina, startMove, updateComboState } from './combat';
@@ -286,10 +286,10 @@ function setCommand(state: MatchState, player: number, command: SquadCommand, ev
   events.push({ type: 'COMMAND', team: b.team, player, command });
 }
 
-/** Upper floors (F4 and roof) the defenders must not lose control of. */
-export function attackersThreatenTop(state: MatchState): boolean {
+/** The roof and the floor under it, which the defenders must not lose control of. */
+export function attackersThreatenTop(state: MatchState, level: LevelDef = getLevel(state.config.map)): boolean {
   return state.capture.progress > 0
-    || state.fighters.some((f) => f.team === 'ATTACKER' && isAlive(f) && f.floor >= 3);
+    || state.fighters.some((f) => f.team === 'ATTACKER' && isAlive(f) && f.floor >= topFloor(level) - 1);
 }
 
 /**
@@ -300,7 +300,7 @@ function cpuDefenderOrders(state: MatchState, events: GameEvent[], level: LevelD
   // With siege doors the garrison is posted by sim/siege.ts.
   if (hasDoors(state)) return;
   if (state.config.rules.objective !== 'SIEGE' || state.playTicks % 60 !== 0 || !level.homeAnchors) return;
-  const threat = attackersThreatenTop(state);
+  const threat = attackersThreatenTop(state, level);
   state.config.players.forEach((slot, pi) => {
     if (slot.team !== 'DEFENDER' || slot.controller === 'HUMAN') return;
     const squad = state.squads[pi];
@@ -308,7 +308,7 @@ function cpuDefenderOrders(state: MatchState, events: GameEvent[], level: LevelD
     for (const f of state.fighters) {
       if (f.owner !== pi || f.isBoss) continue;
       anchors[f.id] = threat
-        ? { floor: 4, x: (level.flagPoleX ?? 0) + (f.botIndex - 2) * 2 }
+        ? { floor: topFloor(level), x: (level.flagPoleX ?? 0) + (f.botIndex - 2) * 2 }
         : { ...level.homeAnchors![f.botIndex] };
     }
     if (squad.command === 'HOLD' && JSON.stringify(squad.anchors) === JSON.stringify(anchors)) return;

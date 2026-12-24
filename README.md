@@ -1,6 +1,6 @@
 # Inkdom (Beta MVP)
 
-A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a 4-floor building. Every floor is closed by a door: attackers smash the front door, and each inner door unlocks only when every defender on that floor is down. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
+A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a building (six to choose from, 3 to 8 floors). Every floor is closed by a door: attackers smash the front door, and each inner door unlocks only when every defender on that floor is down. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
 
 Built to the brief `Stick_Empire_Low_Cost_Beta_MVP_Plan.docx` and the detailed plan `Stick_Empire_Beta_Completion_Plan.md` (the game was called Stick Empire then; both documents are kept outside this repository).
 
@@ -156,6 +156,7 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 | XP rewards (pure; server computes online XP) and local career | `src/game/modes/rewards.ts`, `src/game/career.ts` |
 | Objective rules (siege, deathmatch, CTF, territory, training) | `src/game/sim/objectives.ts` |
 | Battlefields: Tower, Ink Pit, Foundry Yard, Market District | `src/game/level/building.ts`, `src/game/level/maps.ts` |
+| Siege buildings: Office Block, Grand Hotel, Warehouse, Stone Castle, Skyscraper (add one with `makeBuilding`; measure it with `npx tsx scripts/siege-balance.ts 20 1 "" 500 office`) | `src/game/level/buildings.ts`, furniture in `src/game/render/decorArt.ts` |
 | Fighter types: 10 types with stats and a passive (`npx tsx scripts/fighter-balance.ts` measures them) | `src/game/config/characters.ts`, headgear in `src/game/render/characterLook.ts` |
 | Building fight: doors, locks, garrison (`npx tsx scripts/siege-balance.ts` measures it) | `src/game/sim/siege.ts`, gates in `src/game/level/building.ts` |
 | Bot types: 10 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |

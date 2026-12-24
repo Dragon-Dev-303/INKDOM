@@ -84,7 +84,7 @@ export function validateLevel(level: LevelDef): string[] {
       if (!f) errors.push(`${team} spawn (${sp.x},${sp.y}) not on a floor`);
     }
   }
-  if (level.flagZone && Math.abs(level.flagZone.y0 - level.floors[4]?.y) > 1e-6) errors.push('flag zone not on roof');
+  if (level.flagZone && Math.abs(level.flagZone.y0 - level.floors[level.floors.length - 1].y) > 1e-6) errors.push('flag zone not on roof');
   for (const [team, b] of Object.entries(level.ctfBases ?? {})) if (b && !onFloor(b.x, b.y)) errors.push(`${team} CTF base not on a floor`);
   for (const z of level.zones ?? []) {
     const fl = level.floors[z.floor];

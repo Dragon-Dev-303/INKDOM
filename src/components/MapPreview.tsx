@@ -20,14 +20,16 @@ export default function MapPreview({ level = BUILDING, objective = 'SIEGE', team
   const pts = (p: number[][]) => p.map(([x, y]) => `${X(x)},${Y(y)}`).join(' ');
   const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
   const fs = Math.max(0.7, w / 48);
-  const classicSiege = L.id === 'tower' && objective === 'SIEGE';
+  const siege = objective === 'SIEGE' && !!L.gates;
+  // The attackers' way up: along every floor from stairs to stairs, then to the flag.
+  const route = [[-7, 0.6], ...L.stairs.flatMap((s) => [[s.foot.x, s.foot.y + 0.6], [s.top.x, s.top.y + 0.6]]), [L.flagPoleX ?? 0, (L.flagZone?.y0 ?? 0) + 0.6]];
   return (
     <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Map preview: ${L.name}. ${L.blurb}`}>
       <rect x={0} y={0} width={w} height={h} fill="#1B1F2A" />
       {(L.skyline ?? []).map(([x, hh], i) => <rect key={`s${i}`} x={X(x)} y={Y(hh)} width={2.2} height={hh} fill="#20263a" />)}
-      {interiors.map((r, i) => <rect key={`i${i}`} x={X(r.x0)} y={Y(r.y1)} width={r.x1 - r.x0} height={r.y1 - r.y0} fill="#343a46" />)}
+      {interiors.map((r, i) => <rect key={`i${i}`} x={X(r.x0)} y={Y(r.y1)} width={r.x1 - r.x0} height={r.y1 - r.y0} fill={L.theme?.interior ?? '#343a46'} />)}
       {L.solids.slice(3).map((s, i) => (
-        <rect key={i} x={X(s.x0)} y={Y(s.y1)} width={s.x1 - s.x0} height={s.y1 - s.y0} fill="#6B7280" />
+        <rect key={i} x={X(s.x0)} y={Y(s.y1)} width={s.x1 - s.x0} height={s.y1 - s.y0} fill={L.theme?.wall ?? '#6B7280'} />
       ))}
       <rect x={X(cam.x0)} y={Y(0)} width={w} height={1} fill="#2a2f3a" />
       {L.stairs.map((s) => (
@@ -48,10 +50,10 @@ export default function MapPreview({ level = BUILDING, objective = 'SIEGE', team
           <text x={X((L.flagZone.x0 + L.flagZone.x1) / 2)} y={Y(L.flagZone.y1 + 0.6)} fontSize={0.9} fill="#F4D35E" textAnchor="middle" fontWeight={800}>FLAG</text>
         </>
       )}
-      {classicSiege && (
+      {siege && (
         <>
-          <polyline points={pts([[-7, 0.6], [20, 0.6], [16, 4.6], [4, 4.6], [8, 8.6], [20, 8.6], [16, 12.6], [4, 12.6], [8, 16.6], [17, 16.6]])} fill="none" stroke="#E4572E" strokeWidth={0.18} strokeDasharray="0.6 0.3" />
-          <polyline points={pts([[-7, 1.2], [-1, 1.2], [-1, 4.9], [4, 4.9]])} fill="none" stroke="#fbbf24" strokeWidth={0.18} strokeDasharray="0.3 0.3" />
+          <polyline points={pts(route)} fill="none" stroke="#E4572E" strokeWidth={0.18} strokeDasharray="0.6 0.3" />
+          <polyline points={pts([[-7, 1.2], [-1, 1.2], [-1, 4.9], [3, 4.9]])} fill="none" stroke="#fbbf24" strokeWidth={0.18} strokeDasharray="0.3 0.3" />
           <text x={X(-11.5)} y={Y(5.6)} fontSize={0.6} fill="#fbbf24">ladder (opens after F2)</text>
         </>
       )}
@@ -78,7 +80,7 @@ export default function MapPreview({ level = BUILDING, objective = 'SIEGE', team
         return <text key={`p${t}`} x={X(sp.x)} y={Y(sp.y + 1.4)} fontSize={fs} fill={TEAM_FILL[t]} textAnchor="middle" fontWeight={900}>{TEAM_MARK[t]}</text>;
       })}
       {L.labelX !== undefined && L.floors.map((f) => (
-        <text key={f.id} x={X(L.labelX!)} y={Y(f.y + 0.6)} fontSize={0.7} fill="#9CA3AF" textAnchor="end">{f.name}</text>
+        <text key={f.id} x={X(L.labelX!)} y={Y(f.y + 0.6)} fontSize={fs} fill="#9CA3AF" textAnchor="end">{f.name}</text>
       ))}
     </svg>
   );

@@ -6,7 +6,7 @@ import type { Career } from '@/game/career';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
 import { WEAPONS } from '@/game/config/weapons';
 import { getLevel, MAPS } from '@/game/level/maps';
-import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, slotTeams, validateChoices } from '@/game/modes/build';
+import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, slotTeams, suggestedTimer, validateChoices } from '@/game/modes/build';
 import { AI_FACTOR, ONLINE_BONUS } from '@/game/modes/rewards';
 import type { ModeChoices, ModeDef } from '@/game/modes/types';
 import { TEAM_COLOR_NAME, TEAM_CSS_VAR, TEAM_SHAPE } from '@/game/sim/teams';
@@ -101,11 +101,14 @@ export function ModeOptions({ mode, choices, onChange, disabled, online }: {
           options={[...o.bots].sort((a, b) => a - b).map((v) => ({ v, label: String(v) }))} />
       )}
       <div className={css.optRow}>
-        <span className={css.optLabel}>Battlefield</span>
+        <span className={css.optLabel}>{choices.objective === 'SIEGE' ? 'Building' : 'Battlefield'}</span>
         <div className={css.maps}>
           {o.maps.map((id) => (
-            <button key={id} type="button" className={css.mapBtn} aria-pressed={choices.map === id} disabled={disabled} onClick={() => set({ map: id })}>
+            <button key={id} type="button" className={css.mapBtn} aria-pressed={choices.map === id} disabled={disabled} onClick={() => set({ map: id, timerSeconds: suggestedTimer(mode, id, choices.objective) })}>
               <span className={css.mapName}>{MAPS[id].name}</span>
+              {choices.objective === 'SIEGE' && MAPS[id].gates && (
+                <span className={css.mapSize}>{MAPS[id].floors.length - 1} floors · {MAPS[id].building.x1} m wide</span>
+              )}
               <span className={css.mapBlurb}>{MAPS[id].blurb}</span>
             </button>
           ))}
