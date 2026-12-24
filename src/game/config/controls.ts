@@ -7,10 +7,10 @@
 export type Action =
   | 'left' | 'right' | 'up' | 'down'
   | 'punch' | 'kick' | 'heavy' | 'weapon' | 'special'
-  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot';
+  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot' | 'repair' | 'grab';
 
 export const ACTIONS: readonly Action[] = [
-  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot',
+  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot', 'repair', 'grab',
 ];
 
 export type Bindings = Record<Action, string[]>;
@@ -33,6 +33,8 @@ export const ACTION_LABELS: Record<Action, { name: string; hint: string }> = {
   command: { name: 'Squad command', hint: 'Cycles FOLLOW → HOLD → ATTACK' },
   addBot: { name: 'Call a bot', hint: 'Adds a reinforcement to your squad during the match' },
   nextBot: { name: 'Next bot type', hint: 'Changes which bot type joins next' },
+  repair: { name: 'Repair (hold)', hint: 'Siege defenders: mend doors, walls, windows and furniture next to you' },
+  grab: { name: 'Grab / throw object', hint: 'Sieges: lift a chair, plant, TV… and throw it; push tall furniture over' },
 };
 
 export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
@@ -51,6 +53,8 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     command: ['KeyQ'],
     addBot: ['KeyE'],
     nextBot: ['KeyR'],
+    repair: ['KeyF'],
+    grab: ['KeyG'],
   },
   localP1: {
     left: ['KeyA'],
@@ -67,6 +71,8 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     command: ['KeyQ'],
     addBot: ['KeyE'],
     nextBot: ['KeyZ'],
+    repair: ['KeyX'],
+    grab: ['KeyC'],
   },
   localP2: {
     left: ['ArrowLeft'],
@@ -83,6 +89,8 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     command: ['NumpadEnter', 'Enter'],
     addBot: ['NumpadAdd', 'BracketRight'],
     nextBot: ['NumpadSubtract', 'BracketLeft'],
+    repair: ['Numpad7', 'Quote'],
+    grab: ['Numpad8', 'Backslash'],
   },
 };
 
@@ -141,6 +149,8 @@ export function controlLabels(b: Bindings) {
     command: bindingLabel(b, 'command'),
     addBot: bindingLabel(b, 'addBot'),
     nextBot: bindingLabel(b, 'nextBot'),
+    repair: bindingLabel(b, 'repair'),
+    grab: bindingLabel(b, 'grab'),
   };
 }
 

@@ -3,6 +3,9 @@
 import { useRef, useState, type CSSProperties } from 'react';
 import { CHARACTERS, getCharacter, type CharacterDef, type CharacterId } from '@/game/config/characters';
 import { getMove } from '@/game/combat/moves';
+import { formatInputs, listMoveDocs } from '@/game/combat/movelist';
+import { DEFAULT_BINDINGS } from '@/game/config/controls';
+import { getStyle, STYLES, type StyleId } from '@/game/config/styles';
 import { WEAPONS } from '@/game/config/weapons';
 import { TUNING } from '@/game/config/tuning';
 import { slotTeams } from '@/game/modes/build';
@@ -23,10 +26,16 @@ const STATS: { label: string; value: (c: CharacterDef) => number; text: (c: Char
 ];
 const DIFFICULTY = ['', 'Easy to play', 'Medium', 'Hard to master'];
 
+/** " Shoulder throw (U), …": the moves a fighting method adds, with their solo keys. */
+const styleMoves = (id: StyleId) => {
+  const list = listMoveDocs().filter((d) => getMove(d.id)?.requires?.style === id);
+  return list.length ? ` ${list.map((d) => `${d.name} (${formatInputs(d.inputs, DEFAULT_BINDINGS.solo)})`).join(', ')}.` : '';
+};
+
 /** Fighter type selection: one pick per boss slot, humans first (between setup and the battle). */
-export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeapon, onStart, onBack }: {
+export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeapon, onStyle, onStart, onBack }: {
   mode: ModeDef; choices: ModeChoices; nextLabel: string;
-  onPick: (slot: number, id: CharacterId | undefined) => void; onWeapon: (slot: number, id: WeaponId) => void; onStart: () => void; onBack: () => void;
+  onPick: (slot: number, id: CharacterId | undefined) => void; onWeapon: (slot: number, id: WeaponId) => void; onStyle: (slot: number, id: StyleId) => void; onStart: () => void; onBack: () => void;
 }) {
   const teams = slotTeams(choices.teamCount, choices.slotsPerTeam);
   const humans = choices.slots.flatMap((s, i) => (s.controller === 'HUMAN' ? [i] : []));
@@ -42,6 +51,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
   const training = choices.objective === 'TRAINING';
   const blankName = training && slot.controller === 'CPU' ? 'Plain dummy' : 'Random';
   const slotName = (i: number) => (choices.slots[i].controller === 'HUMAN' ? `P${humans.indexOf(i) + 1}` : training ? 'Dummy' : `CPU ${choices.slots.slice(0, i + 1).filter((s) => s.controller === 'CPU').length}`);
+  const style = slot.style ?? (slot.controller === 'HUMAN' ? 'street' : undefined);
   const shown = getCharacter(hover === undefined ? slot.character : hover);
 
   const choose = (id: CharacterId | undefined) => {
@@ -85,7 +95,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
         <div className={css.pick}>
           <section className={`${css.panel} ${css.pickInfo}`} aria-label="Fighter details">
             <div className={css.pickStage}>
-              <FighterFigure key={`${shown?.id ?? 'random'}-${slot.weapon}`} id={shown?.id ?? null} team={team} weapon={slot.weapon} animate className={css.pickFigure} />
+              <FighterFigure key={`${shown?.id ?? 'random'}-${slot.weapon}-${style}`} id={shown?.id ?? null} team={team} weapon={slot.weapon} style={style} animate className={css.pickFigure} />
               <TeamChip team={team} objective={choices.objective} />
             </div>
             <div className={css.pickHead}>
@@ -105,7 +115,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
                   ))}
                 </dl>
                 <div className={css.victory}><b>{shown.passive.name}.</b> {shown.passive.text}</div>
-                <p className={css.hint}>{slot.weapon === 'FISTS' ? `Shown: ${getMove(shown.showMove)?.name}. ` : ''}Every fighter has the full move list.</p>
+                <p className={css.hint}>{style && style !== 'street' ? `Shown: ${getMove(getStyle(style).showMove)?.name}. ` : slot.weapon === 'FISTS' ? `Shown: ${getMove(shown.showMove)?.name}. ` : ''}Every fighter has the full move list.</p>
               </>
             ) : (
               <p className={css.pickTag}>
@@ -120,6 +130,12 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
                 <button key={w.id} type="button" className={css.miniBtn} aria-pressed={slot.weapon === w.id} title={w.blurb} onClick={() => onWeapon(active, w.id)}>{w.icon} {w.name}</button>
               ))}
               <span className={css.hint}>{WEAPONS.find((w) => w.id === slot.weapon)?.blurb}</span>
+            </div>
+            <div className={css.weapons} role="group" aria-label={`Fighting method for ${slotName(active)}`}>
+              {STYLES.map((s) => (
+                <button key={s.id} type="button" className={css.miniBtn} aria-pressed={style === s.id} title={s.blurb} onClick={() => onStyle(active, s.id)}>{s.icon} {s.name}</button>
+              ))}
+              <span className={css.hint}>{style ? `${getStyle(style).blurb}${styleMoves(style)}` : 'Fighting method: drawn when the battle starts.'}</span>
             </div>
             <div className={css.fighters} onMouseLeave={() => setHover(undefined)}>
               {CHARACTERS.map((c) => (

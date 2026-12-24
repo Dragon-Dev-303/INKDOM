@@ -370,9 +370,163 @@ export const MOVES: readonly MoveDef[] = [
     frames: { startup: 6, active: 3, recovery: 12 },
     hit: { damage: 7, height: 'high', reach: 0.85, yBand: HIGH, knockback: 5, hitstun: 17, hitstop: 4, stagger: 1 },
   },
+  // ---------------- Fighting styles (config/styles.ts): used instead of the common move on the same buttons ----------------
+  {
+    id: 'judo_seoi', name: 'Shoulder throw', category: 'heavy', clip: 'throw_over', source: AUTHORED,
+    description: 'Seoi-nage: over the shoulder and onto the floor behind you (U). Cannot be blocked.',
+    trigger: { button: 'H', air: 'ground' }, requires: { style: 'judo' }, cost: { stamina: 14 },
+    frames: { startup: 9, active: 3, recovery: 20 },
+    hit: { damage: 15, height: 'mid', reach: 0.6, yBand: [0.4, 1.6], knockback: 5, launch: 8, hitstun: 26, hitstop: 7, stagger: 3, knockdown: true, grab: true, behind: true },
+  },
+  {
+    id: 'judo_tomoe', name: 'Stomach throw', category: 'heavy', clip: 'throw_back', source: AUTHORED,
+    description: 'Tomoe-nage: fall back and send them flying (Forward + U). Cannot be blocked.',
+    trigger: { button: 'H', dir: 'F', air: 'ground' }, requires: { style: 'judo' }, dash: 0.5, cost: { stamina: 16 },
+    frames: { startup: 12, active: 3, recovery: 28 },
+    hit: { damage: 13, height: 'mid', reach: 0.65, yBand: [0.4, 1.6], knockback: 11, launch: 10, hitstun: 28, hitstop: 7, stagger: 3, knockdown: true, grab: true, behind: true },
+  },
+  {
+    id: 'judo_osoto', name: 'Outer reap', category: 'kick', clip: 'reap', source: AUTHORED,
+    description: 'Osoto-gari: hook the leg and push (Forward + K). Cannot be blocked.',
+    trigger: { button: 'K', dir: 'F', air: 'ground' }, requires: { style: 'judo' }, dash: 0.5,
+    frames: { startup: 8, active: 3, recovery: 18 },
+    hit: { damage: 11, height: 'low', reach: 0.65, yBand: [0, 1.4], knockback: 3, hitstun: 24, hitstop: 5, stagger: 3, knockdown: true, grab: true },
+  },
+  {
+    id: 'karate_gyaku', name: 'Reverse punch', category: 'punch', clip: 'lunge_punch', source: AUTHORED,
+    description: 'Gyaku-zuki: the straight punch karate is known for (Forward + J).',
+    trigger: { button: 'P', dir: 'F', air: 'ground' }, requires: { style: 'karate' }, dash: 1.3, chains: { K: ['roundhouse'], P: ['cross'] },
+    frames: { startup: 8, active: 3, recovery: 14 },
+    hit: { damage: 11, height: 'mid', reach: 1.0, yBand: [0.7, 1.6], knockback: 4, hitstun: 18, hitstop: 5, stagger: 1.25 },
+  },
+  {
+    id: 'karate_shuto', name: 'Knife-hand chop', category: 'heavy', clip: 'chop', source: AUTHORED,
+    description: 'Shuto: a chop from above that crushes the guard (U).',
+    trigger: { button: 'H', air: 'ground' }, requires: { style: 'karate' }, cost: { stamina: 12 },
+    frames: { startup: 10, active: 3, recovery: 16 },
+    hit: { damage: 13, height: 'overhead', reach: 0.95, yBand: OVER, knockback: 3, hitstun: 20, hitstop: 6, stagger: 1.75, guardCrush: 30 },
+  },
+  {
+    id: 'karate_yoko', name: 'Flying side kick', category: 'kick', clip: 'fly_side_kick', source: AUTHORED,
+    description: 'Tobi-yoko-geri: cross the room foot first (Forward + K).',
+    trigger: { button: 'K', dir: 'F', air: 'ground' }, requires: { style: 'karate' }, dash: 1.9,
+    frames: { startup: 11, active: 5, recovery: 18 },
+    hit: { damage: 12, height: 'mid', reach: 1.2, yBand: [0.6, 1.7], knockback: 8, hitstun: 20, hitstop: 6, stagger: 2, knockdown: 'counter' },
+  },
+  {
+    id: 'boxing_body', name: 'Body hook', category: 'punch', clip: 'lead_hook', source: AUTHORED,
+    description: 'Hook to the ribs (K). Drains the guard.',
+    trigger: { button: 'K', air: 'ground' }, requires: { style: 'boxing' }, chains: { P: ['rear_uppercut'], K: ['boxing_gazelle'] },
+    frames: { startup: 6, active: 3, recovery: 11 },
+    hit: { damage: 8, height: 'mid', reach: 0.8, yBand: MID, knockback: 1.5, hitstun: 17, hitstop: 4, stagger: 1, guardCrush: 12 },
+  },
+  {
+    id: 'boxing_gazelle', name: 'Gazelle punch', category: 'punch', clip: 'lead_hook', source: AUTHORED,
+    description: 'Spring in with a hook to the jaw (Forward + K, or K → K). Launches.',
+    trigger: { button: 'K', dir: 'F', air: 'ground' }, requires: { style: 'boxing' }, dash: 1.2,
+    frames: { startup: 9, active: 3, recovery: 17 },
+    hit: { damage: 11, height: 'high', reach: 0.85, yBand: HIGH, knockback: 3, launch: 6, hitstun: 22, hitstop: 6, stagger: 2 },
+  },
+  {
+    id: 'boxing_dempsey', name: 'Dempsey roll', category: 'special', clip: 'overhand', source: AUTHORED,
+    description: 'Weave, weave, lights out (O). Costs 50 energy.',
+    trigger: { button: 'S', air: 'ground' }, requires: { style: 'boxing', energy: 50 }, cost: { energy: 50 }, dash: 0.9,
+    frames: { startup: 12, active: 4, recovery: 20 },
+    hit: { damage: 19, height: 'high', reach: 0.95, yBand: [0.9, 1.8], knockback: 7, launch: 6, hitstun: 28, hitstop: 9, stagger: 3, knockdown: true },
+  },
+  {
+    id: 'thai_elbow', name: 'Spinning elbow', category: 'heavy', clip: 'elbow', source: AUTHORED,
+    description: 'Sok klap: turn and cut with the elbow (U). Crushes guard.',
+    trigger: { button: 'H', air: 'ground' }, requires: { style: 'muaythai' }, dash: 0.4, cost: { stamina: 12 }, chains: { K: ['knee'] },
+    frames: { startup: 9, active: 3, recovery: 15 },
+    hit: { damage: 14, height: 'high', reach: 0.65, yBand: HIGH, knockback: 3, hitstun: 21, hitstop: 6, stagger: 2, guardCrush: 25 },
+  },
+  {
+    id: 'thai_clinch', name: 'Clinch knee', category: 'heavy', clip: 'knee', source: AUTHORED,
+    description: 'Pull the head down onto the knee (Forward + U). Cannot be blocked.',
+    trigger: { button: 'H', dir: 'F', air: 'ground' }, requires: { style: 'muaythai' }, dash: 0.4, cost: { stamina: 14 },
+    frames: { startup: 9, active: 3, recovery: 16 },
+    hit: { damage: 13, height: 'mid', reach: 0.6, yBand: [0.5, 1.6], knockback: 2, hitstun: 26, hitstop: 7, stagger: 2, grab: true },
+  },
+  {
+    id: 'thai_flying_knee', name: 'Flying knee', category: 'kick', clip: 'fly_knee', source: AUTHORED,
+    description: 'Khao loi: jump in knee first (Forward + K).',
+    trigger: { button: 'K', dir: 'F', air: 'ground' }, requires: { style: 'muaythai' }, dash: 1.5,
+    frames: { startup: 9, active: 4, recovery: 17 },
+    hit: { damage: 12, height: 'mid', reach: 0.75, yBand: [0.7, 1.8], knockback: 5, launch: 6, hitstun: 22, hitstop: 6, stagger: 2 },
+  },
+  {
+    id: 'tkd_dollyo', name: 'High roundhouse', category: 'kick', clip: 'roundhouse', source: AUTHORED,
+    description: 'Dollyo chagi: a quick kick to the head (K).',
+    trigger: { button: 'K', air: 'ground' }, requires: { style: 'taekwondo' }, chains: { K: ['tkd_twist'], P: ['cross'] },
+    frames: { startup: 7, active: 3, recovery: 12 },
+    hit: { damage: 8, height: 'high', reach: 1.3, yBand: [1.0, 1.8], knockback: 3.5, hitstun: 17, hitstop: 4, stagger: 1 },
+  },
+  {
+    id: 'tkd_twist', name: 'Twist kick', category: 'kick', clip: 'tornado_kick', source: AUTHORED,
+    description: 'Bituro chagi: a full turn in the air (Forward + K, or K → K).',
+    trigger: { button: 'K', dir: 'F', air: 'ground' }, requires: { style: 'taekwondo' }, dash: 1.0,
+    frames: { startup: 11, active: 4, recovery: 18 },
+    hit: { damage: 13, height: 'mid', reach: 1.3, yBand: [0.6, 1.8], knockback: 7, hitstun: 22, hitstop: 6, stagger: 2, knockdown: 'counter' },
+  },
+  {
+    id: 'tkd_naeryeo', name: 'Falling axe kick', category: 'heavy', clip: 'axe_kick', source: AUTHORED,
+    description: 'Naeryeo chagi: heel first onto the head (U).',
+    trigger: { button: 'H', air: 'ground' }, requires: { style: 'taekwondo' }, cost: { stamina: 14 },
+    frames: { startup: 12, active: 4, recovery: 16 },
+    hit: { damage: 14, height: 'overhead', reach: 1.2, yBand: OVER, knockback: 3, hitstun: 22, hitstop: 7, stagger: 2, knockdown: 'counter' },
+  },
+  {
+    id: 'wrestling_suplex', name: 'Suplex', category: 'heavy', clip: 'throw_back', source: AUTHORED,
+    description: 'Lift them and fall backwards (U). Cannot be blocked.',
+    trigger: { button: 'H', air: 'ground' }, requires: { style: 'wrestling' }, cost: { stamina: 16 },
+    frames: { startup: 11, active: 3, recovery: 26 },
+    hit: { damage: 17, height: 'mid', reach: 0.55, yBand: [0.4, 1.6], knockback: 3, launch: 9, hitstun: 28, hitstop: 9, stagger: 3, knockdown: true, grab: true, behind: true },
+  },
+  {
+    id: 'wrestling_tackle', name: 'Double-leg tackle', category: 'kick', clip: 'tackle', source: AUTHORED,
+    description: 'Dive at the legs (Forward + K). Cannot be blocked.',
+    trigger: { button: 'K', dir: 'F', air: 'ground' }, requires: { style: 'wrestling' }, dash: 1.8,
+    frames: { startup: 12, active: 4, recovery: 24 },
+    hit: { damage: 11, height: 'low', reach: 0.6, yBand: [0, 1.2], knockback: 5, hitstun: 24, hitstop: 5, stagger: 3, knockdown: true, grab: true },
+  },
+  {
+    id: 'wrestling_lariat', name: 'Clothesline', category: 'punch', clip: 'lariat', source: AUTHORED,
+    description: 'Run at them with a straight arm (Forward + J).',
+    trigger: { button: 'P', dir: 'F', air: 'ground' }, requires: { style: 'wrestling' }, dash: 1.5,
+    frames: { startup: 10, active: 5, recovery: 18 },
+    hit: { damage: 12, height: 'high', reach: 0.95, yBand: [1.0, 1.8], knockback: 5, launch: 4, hitstun: 22, hitstop: 7, stagger: 2, knockdown: 'counter' },
+  },
 ];
 
-export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries(MOVES.map((m) => [m.id, m]));
+/** Moves with room objects (sim/objects.ts): started by the grab key, not by the combo buttons. */
+export const OBJECT_MOVES: readonly MoveDef[] = [
+  {
+    id: 'object_throw', name: 'Throw object', category: 'weapon', clip: 'object_throw', source: AUTHORED,
+    description: 'Throw what you carry.',
+    trigger: null, prop: true,
+    frames: { startup: 9, active: 2, recovery: 14 },
+    hit: { damage: 12, height: 'mid', reach: 6, yBand: MID, knockback: 7, launch: 4, hitstun: 24, hitstop: 5, stagger: 2.5, knockdown: true },
+    shot: { pellets: 1, speed: 13, range: 11, spread: 0.02, recoil: 0 },
+  },
+  {
+    id: 'object_barrel', name: 'Throw barrel', category: 'weapon', clip: 'object_throw', source: AUTHORED,
+    description: 'Throw a barrel. It explodes.',
+    trigger: null, prop: true,
+    frames: { startup: 11, active: 2, recovery: 16 },
+    hit: { damage: 18, height: 'mid', reach: 6, yBand: MID, knockback: 8, launch: 9, hitstun: 26, hitstop: 5, stagger: 4, knockdown: true },
+    shot: { pellets: 1, speed: 12, range: 11, spread: 0.02, recoil: 0, blast: 1.7 },
+  },
+  {
+    id: 'object_push', name: 'Push over', category: 'heavy', clip: 'tackle', source: AUTHORED,
+    description: 'Push a tall piece of furniture onto them.',
+    trigger: null, prop: true,
+    frames: { startup: 12, active: 3, recovery: 20 },
+    hit: { damage: 20, height: 'overhead', reach: 0.05, yBand: [0, 0.05], knockback: 3, hitstun: 30, hitstop: 7, stagger: 4, knockdown: true, guardBreak: true },
+  },
+];
+
+export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES].map((m) => [m.id, m]));
 
 export function getMove(id: string | null | undefined): MoveDef | null {
   return id ? MOVE_BY_ID[id] ?? null : null;

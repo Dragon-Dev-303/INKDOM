@@ -2,12 +2,14 @@ import { getMove, moveTotal } from '../combat/moves';
 import type { MoveDef } from '../combat/types';
 import { botKit, fighterKit } from '../config/botTypes';
 import { kitOf, type CharacterKit } from '../config/characters';
+import { getStyle } from '../config/styles';
 import { TUNING } from '../config/tuning';
 import { overlaps } from './physics';
 import type { LevelDef } from '../level/building';
 import { getLevel } from '../level/maps';
 import { beginShot } from './shots';
-import { doorBetween, hitDoor } from './siege';
+import { damageAt, damageParts } from './damage';
+import { defenderDamage, doorBetween, hitDoor } from './siege';
 import type { AABB, Fighter, GameEvent, HitReaction, MatchState } from './types';
 
 /**
@@ -72,8 +74,8 @@ export function hitbox(f: Fighter): AABB | null {
  * Fighters walk through each other, but a strike stops at the enemy it is aimed at: without this,
  * lunges and running attacks would carry the attacker past the target and miss.
  */
-export function holdStrikes(state: MatchState): void {
-  for (const a of state.fighters) {
+export function holdStrikes(state: MatchState, who: readonly Fighter[] = state.fighters): void {
+  for (const a of who) {
     const phase = attackPhase(a);
     if ((phase !== 'startup' && phase !== 'active') || currentMove(a)?.shot || a.mode === 'STAIR' || a.mode === 'LADDER') continue;
     const moved = (a.pos.x - a.prevPos.x) * a.facing;
@@ -186,11 +188,11 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
   const ak = fighterKit(a);
   const vk = fighterKit(v);
   const mult = baseDamage(state, a)
-    * (ak.category[m.category] ?? 1) * (facesAttacker(v, a, dir) ? 1 : ak.backstab) * power;
-  const blocking = v.action === 'BLOCK' && v.actionTick >= C.block.activationTicks && facesAttacker(v, a, dir);
+    * (ak.category[m.category] ?? 1) * (getStyle(a.style).category[m.category] ?? 1) * (facesAttacker(v, a, dir) ? 1 : ak.backstab) * power;
+  const blocking = !hit.grab && v.action === 'BLOCK' && v.actionTick >= C.block.activationTicks && facesAttacker(v, a, dir);
   const blocked = blocking && blocksHeight(v, hit.height);
   const counter = !blocked && v.action === 'ATTACK' && attackPhase(v) === 'startup';
-  let damage = hit.damage * mult * (v.team === 'DEFENDER' && !v.isBoss && state.doors.length ? TUNING.doors.guardDamageTaken : 1);
+  let damage = hit.damage * mult * defenderDamage(state, v);
   let kb = hit.knockback * vk.knockbackTaken;
   let guardBreak = false;
   let combo = 0;
@@ -221,6 +223,7 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
       v.stagger >= C.stagger.threshold + vk.staggerBonus || v.juggleHits > C.juggleLimit;
     if (knockdown) {
       v.stagger = 0;
+      damageAt(state, getLevel(state.config.map), v.pos.x, v.pos.y + 0.6, 0.6, a, TUNING.damage.bodySlam, events);
       setAction(v, 'KNOCKDOWN', C.stagger.knockdownTicks);
       if (v.mode === 'STAIR') v.mode = 'AIR';
     } else {
@@ -238,7 +241,7 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
   v.lastHitTick = tick;
   v.lastHitterId = a.id;
   v.flashUntil = tick + TUNING.fx.hitFlashTicks;
-  const away: 1 | -1 = dir ?? ((Math.sign(v.pos.x - a.pos.x) || a.facing) as 1 | -1);
+  const away = (dir ?? (hit.behind ? -a.facing : Math.sign(v.pos.x - a.pos.x) || a.facing)) as 1 | -1;
   v.vel.x = kb * away;
   if (v.mode === 'LADDER') {
     v.mode = 'AIR';
@@ -272,11 +275,16 @@ export function resolveHits(state: MatchState, events: GameEvent[], level: Level
     const hb = hitbox(a);
     const m = currentMove(a);
     if (!hb || !m) continue;
+    // Each swing also catches what stands around; only big blows leave marks on the walls.
+    if (state.parts.length && a.hitstop === 0 && a.actionTick === m.frames.startup) {
+      damageParts(state, level, hb, a, m.hit.damage * baseDamage(state, a) * TUNING.damage.melee, events, m.hit.damage >= 11);
+    }
     for (const v of state.fighters) {
       if (v.team === a.team || !isAlive(v) || isInvulnerable(v, state.tick)) continue;
       if (a.attackHitIds.includes(v.id)) continue;
       if (m.hit.height === 'high' && v.crouching) continue; // ducked
       if (!overlaps(hb, hurtbox(v))) continue;
+      if (m.hit.grab && (v.mode !== 'GROUND' || !v.grounded || v.action === 'KNOCKDOWN' || v.action === 'GETUP')) continue; // nobody to hold on to
       if (doorBetween(state, level, a.pos, v.pos)) continue;
       a.attackHitIds.push(v.id);
       pending.push({ a, v, m });

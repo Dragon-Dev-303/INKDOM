@@ -30,9 +30,13 @@ describe('building', () => {
     expect(createMatch(defaultConfig('tdm', { map: 'tower' }), 1).doors).toEqual([]);
   });
 
-  it('starts with a guard on every floor', () => {
-    const s = siege();
-    expect(s.fighters.filter((f) => f.team === 'DEFENDER').map((f) => f.floor).sort()).toEqual([0, 1, 2, 3]);
+  it('starts with a guard on the lower floors; the boss lands on the roof and is on the top floor before anyone can get there', () => {
+    const s = siege({ controller: 'CPU' });
+    const floors = () => s.fighters.filter((f) => f.team === 'DEFENDER').map((f) => f.floor).sort();
+    expect(floors()).toEqual([0, 1, 2, 4]);
+    run(s, 240);
+    expect(s.doors[0].state).not.toBe('BROKEN');
+    expect(floors()).toEqual([0, 1, 2, 3]);
   });
 });
 

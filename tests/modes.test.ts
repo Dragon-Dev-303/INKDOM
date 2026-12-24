@@ -352,6 +352,7 @@ describe('renderer smoke for every mode and battlefield (T-V1)', () => {
       set(target, prop: string, value) { target[prop] = value; return true; },
     });
     const canvas = { width: 0, height: 0, getContext: () => ctx, getBoundingClientRect: () => ({ width: 1366, height: 768 }) } as unknown as HTMLCanvasElement;
+    (globalThis as unknown as { document: unknown }).document = { createElement: () => canvas };
     for (const mode of MODES) {
       for (const objective of mode.objectives) {
         const c0 = normalizeChoices(mode, { objective }, 99);

@@ -104,7 +104,27 @@ export const TUNING = {
     hp: [300, 420, 500, 580, 640],
     /** Home ground: damage defending bots take in a siege (one guard per floor faces the whole attack). */
     guardDamageTaken: 0.85,
+    /** Bigger teams break in faster: door strength, and damage every defender takes, for 1, 2, 3, 4 bosses a side. */
+    teamDoorHp: [1, 1.5, 2, 2.5],
+    teamDamageTaken: [1, 0.84, 0.7, 0.6],
   },
+  /** Damage to the building and its repair in a siege (sim/damage.ts). */
+  damage: {
+    wallsPerFloor: 4, wallHp: 150, windowHp: 30, furnitureHp: 45, tallFurnitureHp: 70,
+    /** Share of a hit's damage that reaches the building: fists and swings, bullets, blasts, falling bodies (flat). */
+    melee: 0.4, bullet: 0.7, blast: 2, bodySlam: 10,
+    /** Defenders do this share of the damage to their own building. */
+    ownHouse: 0.4,
+    /** A completely wrecked floor makes its door take this much more damage. */
+    doorWeakness: 0.35,
+    repairPerSecond: 22, repairDoorPerSecond: 18, repairReach: 1.2,
+    /** Bots start mending below this share of health. */
+    aiRepairBelow: 0.7,
+  },
+  /** Room objects as weapons (sim/objects.ts). */
+  objects: { reach: 0.9, toppleLength: 2.3, gravity: 9, lift: 0.12, carrySpeed: 0.85, aiChance: 0.12 },
+  /** Helicopter and truck (sim/rides.ts). */
+  rides: { arriveTicks: 150, leaveTicks: 90, hopTick: 80, dropHeight: 2.4, truckX: -9.4 },
   /** Guns (sim/shots.ts). Muzzle height clears a crouching fighter; aim assist stays within maxAim. */
   shots: { muzzleHeight: 1.4, aimHeight: 1.4, maxAim: 0.6, stepLength: 0.2, idleReloadTicks: 150 },
   /** Bots called in during a match, per player. */

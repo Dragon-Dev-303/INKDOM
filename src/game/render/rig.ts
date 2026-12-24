@@ -100,6 +100,9 @@ function reactionPose(f: Fighter): Partial<Pose> {
   }
 }
 
+/** Ticks per hammer blow while repairing. */
+export const REPAIR_SWING = 24;
+
 /** Pose for a fighter at the current simulation tick (render-only; never feeds back into the sim). */
 export function poseFor(f: Fighter, tick: number): Pose {
   const t = f.actionTick;
@@ -139,6 +142,12 @@ export function poseFor(f: Fighter, tick: number): Pose {
       return pose;
     }
     default: break;
+  }
+  if (f.repairing) {
+    // Hammering: wind up slowly, strike fast.
+    const p = (tick % REPAIR_SWING) / REPAIR_SWING;
+    const up = p < 0.65 ? ease(p / 0.65) : 1 - ease((p - 0.65) / 0.2);
+    return over(GUARD, { torso: 0.22 - 0.16 * up, drop: 0.08, aF: 1.35 + 1.25 * up, eF: 0.35 + 1.0 * up, aB: 1.2, eB: 0.5, hF: 0.35, kF: 0.4, hB: -0.25, kB: 0.35 });
   }
   if (f.mode === 'LADDER') {
     const p = (f.stride / 0.8) * Math.PI * 2;

@@ -1,45 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
 import { tokenIsIdentity } from '../server/auth';
 import { startGameServer, type GameServer } from '../server/gameServer';
 import { memoryMatchStore } from '../server/persistence';
 import { applySnapshot, decodeInput, encodeInput, encodeState } from '@/game/net/codec';
-import { parseClientMsg, PROTOCOL_VERSION, type ServerMsg } from '@/game/net/protocol';
+import { parseClientMsg } from '@/game/net/protocol';
 import { createMatch, stepMatch } from '@/game/sim/match';
 import { EMPTY_INPUT, type InputFrame } from '@/game/sim/types';
-
-/** A scripted protocol client that records every server message. */
-class Client {
-  ws: WebSocket;
-  msgs: ServerMsg[] = [];
-  private opened: Promise<void>;
-  private waiters: { pred: (m: ServerMsg) => boolean; done: (m: ServerMsg) => void }[] = [];
-  constructor(port: number, readonly token: string) {
-    this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-    this.opened = new Promise<void>((r) => this.ws.once('open', () => r()));
-    this.ws.on('message', (d) => {
-      const m = JSON.parse(d.toString()) as ServerMsg;
-      this.msgs.push(m);
-      this.waiters = this.waiters.filter((w) => (w.pred(m) ? (w.done(m), false) : true));
-    });
-  }
-  open() { return this.opened; }
-  send(m: unknown) { this.ws.send(JSON.stringify(m)); }
-  wait<T extends ServerMsg['t']>(t: T, pred: (m: Extract<ServerMsg, { t: T }>) => boolean = () => true, ms = 8000): Promise<Extract<ServerMsg, { t: T }>> {
-    const found = this.msgs.find((m) => m.t === t && pred(m as Extract<ServerMsg, { t: T }>));
-    if (found) return Promise.resolve(found as Extract<ServerMsg, { t: T }>);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timeout waiting for ${t}`)), ms);
-      this.waiters.push({ pred: (m) => m.t === t && pred(m as Extract<ServerMsg, { t: T }>), done: (m) => { clearTimeout(timer); resolve(m as Extract<ServerMsg, { t: T }>); } });
-    });
-  }
-  async hello() {
-    await this.open();
-    this.send({ t: 'hello', v: PROTOCOL_VERSION, token: this.token });
-    return this.wait('welcome');
-  }
-  close() { this.ws.close(); }
-}
+import { Client } from './netClient';
 
 describe('protocol codec (T-N01)', () => {
   it('input bitmask round-trips every field', () => {
@@ -80,7 +47,6 @@ describe('protocol codec (T-N01)', () => {
     expect(parseClientMsg(JSON.stringify({ t: 'room.settings', settings: { map: 'moon' } }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: 'room.settings', settings: { hack: 1 } }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: 'room.settings', settings: { map: 'city', timerSeconds: 300 } }))).toEqual({ t: 'room.settings', settings: { map: 'city', timerSeconds: 300 } });
-    expect(parseClientMsg(JSON.stringify({ t: 'input', seq: 1, bits: -1 }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: 'room.join', code: 'abcdef' }))).toEqual({ t: 'room.join', code: 'ABCDEF' });
     expect(parseClientMsg('x'.repeat(5000))).toBeNull();
   });
@@ -136,8 +102,8 @@ describe('game server (T-N02)', () => {
     // Player B walks right and punches; inputs reach the authoritative sim.
     let seq = 0;
     const pump = setInterval(() => {
-      b.send({ t: 'input', seq: seq++, bits: encodeInput({ ...EMPTY_INPUT, right: true, punchPressed: seq % 20 === 0 }) });
-      a.send({ t: 'input', seq, bits: 0 });
+      b.input(seq++, encodeInput({ ...EMPTY_INPUT, right: true, punchPressed: seq % 20 === 0 }));
+      a.input(seq, 0);
     }, 16);
     const firstSnap = await b.wait('snap');
     expect(firstSnap.s.f).toHaveLength(8);

@@ -10,7 +10,7 @@ import type { Button } from '../combat/types';
 import type { Fighter, WeaponId } from '../sim/types';
 
 /** `open` = how the first button is pressed: with a direction (F forward, D crouching) or in the air. */
-export interface Routine { buttons: readonly Button[]; weight: number; weapons?: readonly WeaponId[]; energy?: number; open?: 'F' | 'D' | 'AIR' }
+export interface Routine { buttons: readonly Button[]; weight: number; weapons?: readonly WeaponId[]; energy?: number; /** Only for fighters with a style. */ styled?: boolean; open?: 'F' | 'D' | 'AIR' }
 
 const COMBO2: readonly WeaponId[] = MELEE_IDS;
 
@@ -31,6 +31,9 @@ export const ROUTINES: readonly Routine[] = [
   // Openers with a direction.
   { buttons: ['P', 'K'], weight: 1.4, open: 'F' },
   { buttons: ['K'], weight: 1, open: 'F' },
+  { buttons: ['H'], weight: 1.6, styled: true },
+  { buttons: ['H'], weight: 1.2, open: 'F', styled: true },
+  { buttons: ['K'], weight: 1.4, open: 'F', styled: true },
   { buttons: ['K'], weight: 1.1, open: 'D' },
   { buttons: ['P'], weight: 0.9, open: 'D' },
   { buttons: ['W', 'W', 'W'], weight: 1, weapons: ['SHORT_SWORD'] },
@@ -50,6 +53,7 @@ export function routineRange(f: Fighter, r: Routine): number {
 export function usableRoutines(f: Fighter, dist: number): Routine[] {
   return ROUTINES.filter((r) => {
     if (r.weapons && !r.weapons.includes(f.weapon)) return false;
+    if (r.styled && (!f.style || f.style === 'street')) return false;
     if (r.energy && f.energy < r.energy) return false;
     const first = starterMove(f, r.buttons[0], r.open);
     if (!first || !canUse(f, first)) return false;

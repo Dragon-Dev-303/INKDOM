@@ -45,6 +45,7 @@ function pending(f: Fighter, tick: number) {
 /** Requirements that depend on the fighter (weapon, resources). */
 export function canUse(f: Fighter, m: MoveDef): boolean {
   const r = m.requires;
+  if (r?.style && r.style !== f.style) return false;
   if (r?.weapons && !r.weapons.includes(f.weapon)) return false;
   if (m.shot && f.ammo <= 0) return false;
   if (r?.energy && f.energy < r.energy) return false;
@@ -74,6 +75,9 @@ export function inChainWindow(f: Fighter): boolean {
   return f.actionTick >= opens && f.actionTick <= moveTotal(m) - C.chainCloseBeforeEnd;
 }
 
+/** Moves of a style win over the common ones on the same buttons. */
+const BY_STYLE = [...MOVES.filter((m) => m.requires?.style), ...MOVES.filter((m) => !m.requires?.style)];
+
 const starterAir = (m: MoveDef, air: boolean) => {
   const where = m.trigger?.air ?? 'ground';
   return where === 'any' || (where === 'air') === air;
@@ -81,7 +85,7 @@ const starterAir = (m: MoveDef, air: boolean) => {
 
 /** Best neutral starter for a press (directional first, then plain). */
 function starterFor(f: Fighter, b: Button, dir: RelDir, air: boolean): MoveDef | null {
-  const candidates = MOVES.filter((m) => m.trigger && !m.trigger.chord && m.trigger.button === b && starterAir(m, air) && canUse(f, m));
+  const candidates = BY_STYLE.filter((m) => m.trigger && !m.trigger.chord && m.trigger.button === b && starterAir(m, air) && canUse(f, m));
   const exact = candidates.find((m) => m.trigger!.dir === dir);
   if (exact) return exact;
   return candidates.find((m) => !m.trigger!.dir) ?? null;

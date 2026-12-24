@@ -1,6 +1,7 @@
 import { TUNING } from '../config/tuning';
 import type { AABB, FloorId, Vec2 } from '../sim/types';
-import type { DecorDef, DecorKind, GateDef, LevelDef, LevelTheme, NavEdge, NavNode, StairDef } from './building';
+import { furnish, type RoomSpec } from './furnish';
+import type { DecorDef, GateDef, LevelDef, LevelTheme, NavEdge, NavNode, StairDef } from './building';
 
 /**
  * Siege buildings of any size. The layout is The Tower's, stretched: the stairs switch sides on every
@@ -20,14 +21,12 @@ export interface BuildingSpec {
   /** Suggested battle length. */
   siegeSeconds: number;
   theme: LevelTheme;
-  /** Furniture along the floor and on the walls, floor by floor (repeats from the start when it runs out). */
-  furniture: { floor: DecorKind[]; wall: DecorKind[] }[];
+  /** One room per floor, from the ground up. */
+  rooms: RoomSpec[];
 }
 
 const box = (x0: number, y0: number, x1: number, y1: number): AABB => ({ x0, y0, x1, y1 });
 const H = 4;
-/** Furniture taller than a window sill: never placed in front of a window. */
-const TALL: readonly DecorKind[] = ['shelf', 'pillar', 'server', 'armor'];
 
 /** Strength of door `i` of `n`, along the same curve as The Tower's five doors. */
 function doorHp(i: number, n: number, scale: number): number {
@@ -100,25 +99,12 @@ export function makeBuilding(spec: BuildingSpec): LevelDef {
   const paneX = [W * 0.38, W * 0.62];
   const panes = Array.from({ length: N }, (_, k) => paneX.map((x) => ({ floor: k as FloorId, rect: box(x - half, k * H + 1.3, x + half, k * H + 3) }))).flat();
 
-  const decor: DecorDef[] = [];
-  for (let k = 0; k < N; k++) {
-    const set = spec.furniture[k % spec.furniture.length];
-    const from = k === 0 ? 2 : floors[k].x0 + 1.4;
-    // Leave the stairs and the door in front of them clear.
-    const x0 = right(k) ? from : Math.max(from, 10);
-    const x1 = right(k) ? Math.min(floors[k].x1, W - 9.5) : floors[k].x1 - 1.4;
-    const n = Math.max(2, Math.round((x1 - x0) / 3.6));
-    for (let i = 0; i <= n; i++) {
-      const kind = set.floor[i % set.floor.length];
-      const x = x0 + ((x1 - x0) * i) / n;
-      if (TALL.includes(kind) && paneX.some((p) => Math.abs(p - x) < half + 1)) continue;
-      decor.push({ kind, x, y: k * H });
-    }
-    [0.2, 0.5, 0.8].forEach((t, i) => {
-      const x = W * t;
-      if (x > x0 - 1 && x < x1 + 1) decor.push({ kind: set.wall[i % set.wall.length], x, y: k * H });
-    });
-  }
+  // Furniture keeps clear of the stairs and the doors; one more piece stands in the corner behind the stairs.
+  const decor: DecorDef[] = Array.from({ length: N }, (_, k) => furnish(
+    spec.rooms[k % spec.rooms.length], k * H,
+    right(k) ? (k === 0 ? 1 : 8.7) : 8.4, right(k) ? W - 8.2 : W - 8.4,
+    panes.filter((p) => p.floor === k).map((p) => p.rect), right(k) ? W - 1.8 : 2.2,
+  )).flat();
 
   const spread = (x: number): Vec2[] => [0, -2, 2, -1].map((d) => ({ x: x + d, y: (N - 1) * H }));
   const skyline: [number, number][] = [];
@@ -160,10 +146,12 @@ export const OFFICE = makeBuilding({
   id: 'office', name: 'Office Block', blurb: 'Wide open floors full of desks. Room to run, nowhere to hide from a sniper.',
   floors: 5, width: 36, doorScale: 0.75, siegeSeconds: 420,
   theme: { interior: '#2f3a48', wall: '#64748b', slab: '#475569', pocket: '#3b4757', pocketLine: '#566579', glass: '#3f6d92', accent: '#38bdf8' },
-  furniture: [
-    { floor: ['plant', 'sofa', 'desk', 'sofa'], wall: ['painting', 'clock', 'painting'] },
-    { floor: ['desk', 'desk', 'plant'], wall: ['clock', 'painting', 'clock'] },
-    { floor: ['server', 'desk', 'server', 'crate'], wall: ['painting', 'clock', 'painting'] },
+  rooms: [
+    { floor: ['sofa', 'coffeeTable', 'armchair', 'plant', 'desk', 'vending', 'waterCooler'], wall: ['painting', 'clock'], corner: 'plant' }, // Lobby
+    { floor: ['desk', 'desk', 'bookcase', 'plant', 'desk', 'waterCooler'], wall: ['clock', 'painting'], corner: 'boxes' }, // Open office
+    { floor: ['kitchen', 'fridge', 'dining', 'dining', 'vending', 'plant'], wall: ['wallShelf', 'clock'], corner: 'boxes' }, // Canteen
+    { floor: ['server', 'desk', 'server', 'server', 'boxes', 'desk'], wall: ['lampHang', 'clock'], corner: 'server' }, // Server room
+    { floor: ['bookcase', 'desk', 'armchair', 'lamp', 'sofa', 'coffeeTable', 'piano', 'plant'], wall: ['painting'], corner: 'bookcase' }, // Boss's office
   ],
 });
 
@@ -171,9 +159,13 @@ export const HOTEL = makeBuilding({
   id: 'hotel', name: 'Grand Hotel', blurb: 'Six floors of bedrooms under a red-carpet lobby. Pillow fights not included.',
   floors: 6, width: 32, doorScale: 0.9, siegeSeconds: 420,
   theme: { interior: '#40303a', wall: '#8a6a5c', slab: '#7a4b45', pocket: '#4d3b40', pocketLine: '#6d555a', glass: '#4b4f7d', accent: '#fbbf24' },
-  furniture: [
-    { floor: ['plant', 'sofa', 'lamp', 'sofa'], wall: ['painting', 'clock', 'painting'] },
-    { floor: ['bed', 'lamp', 'bed', 'plant'], wall: ['painting', 'painting', 'painting'] },
+  rooms: [
+    { floor: ['sofa', 'coffeeTable', 'armchair', 'lamp', 'piano', 'fireplace', 'plant'], wall: ['chandelier', 'painting'], corner: 'plant' }, // Lobby
+    { floor: ['dining', 'plant', 'dining', 'kitchen', 'fridge'], wall: ['chandelier', 'wallShelf'], corner: 'boxes' }, // Restaurant
+    { floor: ['bed', 'nightstand', 'armchair', 'wardrobe', 'tv', 'plant'], wall: ['painting'], corner: 'wardrobe' }, // Bedroom
+    { floor: ['bath', 'washbasin', 'toilet', 'plant', 'chair', 'dresser'], wall: ['mirror', 'clock'], corner: 'plant' }, // Bathroom
+    { floor: ['nightstand', 'bed', 'bed', 'dresser', 'wardrobe', 'lamp'], wall: ['painting', 'mirror'], corner: 'dresser' }, // Family room
+    { floor: ['sofa', 'coffeeTable', 'tv', 'bed', 'nightstand', 'fireplace', 'plant'], wall: ['chandelier', 'painting'], corner: 'bookcase' }, // Suite
   ],
 });
 
@@ -181,9 +173,10 @@ export const WAREHOUSE = makeBuilding({
   id: 'warehouse', name: 'Warehouse', blurb: 'Only three floors, but twice as wide as the Tower. Long sight lines: bring a gun.',
   floors: 3, width: 48, doorScale: 1.4, siegeSeconds: 300,
   theme: { interior: '#38352c', wall: '#7a7466', slab: '#8a6b3a', pocket: '#474236', pocketLine: '#676050', glass: '#5b6d66', accent: '#f59e0b' },
-  furniture: [
-    { floor: ['crate', 'barrel', 'shelf', 'crate'], wall: ['lampHang', 'lampHang', 'lampHang'] },
-    { floor: ['shelf', 'crate', 'barrel'], wall: ['lampHang', 'clock', 'lampHang'] },
+  rooms: [
+    { floor: ['boxes', 'shelf', 'crate', 'barrel', 'workbench', 'boxes', 'shelf', 'crate'], wall: ['lampHang'], corner: 'crate' }, // Loading hall
+    { floor: ['workbench', 'shelf', 'barrel', 'boxes', 'workbench', 'chair', 'shelf'], wall: ['lampHang', 'clock'], corner: 'shelf' }, // Workshop
+    { floor: ['desk', 'sofa', 'tv', 'kitchen', 'fridge', 'dining', 'vending', 'crate', 'boxes', 'shelf'], wall: ['lampHang', 'clock'], corner: 'boxes' }, // Staff floor
   ],
 });
 
@@ -191,9 +184,11 @@ export const CASTLE = makeBuilding({
   id: 'castle', name: 'Stone Castle', blurb: 'Four great halls behind heavy doors. Slow to break, glorious to hold.',
   floors: 4, width: 42, doorScale: 1.3, siegeSeconds: 420,
   theme: { interior: '#33323d', wall: '#7d7a86', slab: '#5e5a68', pocket: '#45434f', pocketLine: '#5f5c6b', glass: '#7a5a34', accent: '#ef4444' },
-  furniture: [
-    { floor: ['armor', 'barrel', 'pillar', 'barrel'], wall: ['torch', 'banner', 'torch'] },
-    { floor: ['pillar', 'table', 'armor', 'table'], wall: ['banner', 'torch', 'banner'] },
+  rooms: [
+    { floor: ['armor', 'barrel', 'crate', 'pillar', 'chest', 'armor', 'barrel'], wall: ['torch', 'banner'], corner: 'barrel' }, // Armoury
+    { floor: ['feast', 'fireplace', 'pillar', 'barrel', 'feast', 'armor'], wall: ['chandelier', 'torch', 'banner'], corner: 'barrel' }, // Feast hall
+    { floor: ['bed', 'nightstand', 'fireplace', 'armchair', 'wardrobe', 'chest', 'dresser', 'bath'], wall: ['torch', 'painting'], corner: 'chest' }, // Bedchamber
+    { floor: ['pillar', 'throne', 'armor', 'chest', 'pillar', 'feast', 'plant'], wall: ['banner', 'torch'], corner: 'armor' }, // Throne room
   ],
 });
 
@@ -201,9 +196,14 @@ export const SKYSCRAPER = makeBuilding({
   id: 'skyscraper', name: 'Skyscraper', blurb: 'Eight floors straight up. The longest climb in the city.',
   floors: 8, width: 28, doorScale: 0.7, siegeSeconds: 600,
   theme: { interior: '#26313f', wall: '#4d6a85', slab: '#35506a', pocket: '#2e3e50', pocketLine: '#466079', glass: '#2f86a8', accent: '#a78bfa' },
-  furniture: [
-    { floor: ['plant', 'sofa', 'plant'], wall: ['painting', 'clock', 'painting'] },
-    { floor: ['desk', 'server', 'desk'], wall: ['clock', 'painting', 'clock'] },
-    { floor: ['sofa', 'table', 'lamp'], wall: ['painting', 'painting', 'painting'] },
+  rooms: [
+    { floor: ['sofa', 'coffeeTable', 'plant', 'vending', 'armchair'], wall: ['painting', 'clock'], corner: 'plant' }, // Lobby
+    { floor: ['desk', 'desk', 'server', 'waterCooler', 'bookcase'], wall: ['clock', 'painting'], corner: 'server' }, // Office
+    { floor: ['sofa', 'coffeeTable', 'tv', 'armchair', 'lamp', 'bookcase'], wall: ['painting'], corner: 'plant' }, // Living room
+    { floor: ['kitchen', 'dining', 'fridge', 'chair'], wall: ['wallShelf', 'clock'], corner: 'boxes' }, // Kitchen
+    { floor: ['bed', 'nightstand', 'wardrobe', 'dresser', 'chair'], wall: ['painting', 'mirror'], corner: 'wardrobe' }, // Bedroom
+    { floor: ['bath', 'washbasin', 'toilet', 'plant', 'dresser'], wall: ['mirror'], corner: 'plant' }, // Bathroom
+    { floor: ['desk', 'armchair', 'bookcase', 'lamp', 'plant'], wall: ['painting', 'wallShelf'], corner: 'bookcase' }, // Study
+    { floor: ['piano', 'sofa', 'fireplace', 'coffeeTable', 'plant', 'tv'], wall: ['chandelier', 'painting'], corner: 'plant' }, // Penthouse
   ],
 });

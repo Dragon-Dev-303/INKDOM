@@ -5,6 +5,8 @@ import { DT, TUNING } from '../config/tuning';
 import { nextRandom } from '../core/rng';
 import type { LevelDef } from '../level/building';
 import { hurtbox, isAlive, isInvulnerable, resolveDoorHit, applyShotHit } from './combat';
+import { damageAt } from './damage';
+import { weightOf } from './objects';
 import { closedDoorAt } from './siege';
 import type { Fighter, GameEvent, MatchState, Shot } from './types';
 
@@ -38,6 +40,7 @@ export function aimAngle(state: MatchState, f: Fighter, range: number): number {
 export function beginShot(state: MatchState, f: Fighter, m: MoveDef): void {
   if (!m.shot) return;
   f.aim = aimAngle(state, f, m.shot.range);
+  if (m.prop) { f.aim += TUNING.objects.lift; return; }
   f.ammo = Math.max(0, f.ammo - 1);
   const gun = gunOf(f.weapon);
   if (gun) f.reloadAt = state.tick + moveLength(m) + (f.ammo === 0 ? gun.reloadTicks : S.idleReloadTicks);
@@ -53,35 +56,54 @@ export function tickReload(f: Fighter, tick: number): void {
 
 function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[]): void {
   const d = m.shot!;
+  if (m.prop && f.carry < 0) return;
   const y = muzzleY(f);
   for (let i = 0; i < d.pellets; i++) {
     const fan = d.pellets > 1 ? (i / (d.pellets - 1) - 0.5) * 2 : nextRandom(state) * 2 - 1;
     const a = f.aim + fan * d.spread;
     state.shots.push({
       id: state.nextShot++, owner: f.id, move: m.id, x: f.pos.x, y, px: f.pos.x, py: y,
-      vx: Math.cos(a) * d.speed * f.facing, vy: Math.sin(a) * d.speed, left: Math.round((d.range / d.speed) * 60),
+      vx: Math.cos(a) * d.speed * f.facing, vy: Math.sin(a) * d.speed, left: Math.round((d.range / d.speed) * 60), prop: m.prop ? f.carry : -1,
     });
   }
-  if (f.mode === 'GROUND' || f.mode === 'AIR') f.vel.x -= f.facing * d.recoil;
-  events.push({ type: 'SHOT', fighter: f.id, move: m.id, x: f.pos.x, y, aim: f.aim });
+  kick(f, m, events);
 }
 
-/** Guns in their active frames fire: once, or every `every` ticks for automatic fire. */
+/** Recoil and the shot's event. */
+function kick(f: Fighter, m: MoveDef, events: GameEvent[]): void {
+  if (m.prop) f.carry = -1;
+  if (f.mode === 'GROUND' || f.mode === 'AIR') f.vel.x -= f.facing * m.shot!.recoil;
+  events.push({ type: 'SHOT', fighter: f.id, move: m.id, x: f.pos.x, y: muzzleY(f), aim: f.aim });
+}
+
+/** The gun move going off this tick: once in its active frames, or every `every` ticks for automatic fire. */
+function firing(f: Fighter): MoveDef | null {
+  if (f.action !== 'ATTACK' || f.hitstop > 0) return null;
+  const m = getMove(f.moveId);
+  if (!m?.shot) return null;
+  const t = f.actionTick - m.frames.startup;
+  if (t < 0 || t >= m.frames.active) return null;
+  return (m.shot.every ? t % m.shot.every === 0 : t === 0) ? m : null;
+}
+
 export function fireGuns(state: MatchState, events: GameEvent[]): void {
   for (const f of state.fighters) {
-    if (f.action !== 'ATTACK' || f.hitstop > 0) continue;
-    const m = getMove(f.moveId);
-    if (!m?.shot) continue;
-    const t = f.actionTick - m.frames.startup;
-    if (t < 0 || t >= m.frames.active) continue;
-    if (m.shot.every ? t % m.shot.every === 0 : t === 0) fire(state, f, m, events);
+    const m = firing(f);
+    if (m) fire(state, f, m, events);
   }
+}
+
+/** Online prediction: flash, sound and recoil at once; the bullet itself comes from the server. */
+export function predictShot(f: Fighter, events: GameEvent[]): void {
+  const m = firing(f);
+  if (m) kick(f, m, events);
 }
 
 function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: LevelDef, events: GameEvent[]): void {
   const radius = m.shot!.blast ?? 0;
   const owner = state.fighters[s.owner];
   events.push({ type: 'EXPLODE', x: s.x, y: s.y, r: radius });
+  damageAt(state, level, s.x, s.y, radius * 0.8, owner, m.hit.damage * TUNING.damage.blast, events);
   for (const v of state.fighters) {
     if (!isAlive(v)) continue;
     const cy = v.pos.y + 0.9 * v.scale;
@@ -116,6 +138,8 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
     s.px = s.x;
     s.py = s.y;
     const steps = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vy) * DT) / S.stepLength));
+    const thrown = s.prop >= 0;
+    if (thrown) s.vy -= TUNING.objects.gravity * DT;
     let done = --s.left < 0;
     let hit = -1;
     for (let i = 0; i < steps && !done; i++) {
@@ -143,8 +167,14 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
       }
     }
     if (!done) { keep.push(s); continue; }
+    // A bullet that missed ends up in the wall, a window or the furniture.
+    if (!m.shot.blast && hit < 0 && state.parts.length) {
+      damageAt(state, level, s.x, s.y, 0.3, owner, m.hit.damage * TUNING.damage.bullet, events);
+      if (s.left < 0) events.push({ type: 'IMPACT', x: s.x, y: s.y });
+    }
+    if (thrown) events.push({ type: 'BREAK', part: 'furniture', x: s.x, y: s.y });
     if (m.shot.blast) explode(state, s, m, hit, level, events);
-    else if (hit >= 0) applyShotHit(state, owner, state.fighters[hit], m, (Math.sign(s.vx) || 1) as 1 | -1, 1, events);
+    else if (hit >= 0) applyShotHit(state, owner, state.fighters[hit], m, (Math.sign(s.vx) || 1) as 1 | -1, thrown ? weightOf(level, s.prop) : 1, events);
   }
   state.shots = keep;
 }

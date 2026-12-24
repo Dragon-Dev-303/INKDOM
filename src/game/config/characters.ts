@@ -40,12 +40,14 @@ export interface CharacterKit {
   /** Effects on this boss's squad bots. */
   squadDamage: number;
   squadRespawn: number;
+  /** Speed of repairing the building in a siege. */
+  repair: number;
 }
 
 export const NEUTRAL_KIT: Readonly<CharacterKit> = {
   hp: 1, speed: 1, damage: 1, jump: 1, reach: 1, staminaRegen: 1, energyGain: 1, size: 1,
   knockbackTaken: 1, staggerBonus: 0, backstab: 1, counter: 1, category: {}, chipTaken: 1, blockCost: 1,
-  regenPerSecond: 0, regenDelaySeconds: 0, dodgeCost: 1, squadDamage: 1, squadRespawn: 1,
+  regenPerSecond: 0, regenDelaySeconds: 0, dodgeCost: 1, squadDamage: 1, squadRespawn: 1, repair: 1,
 };
 
 export interface CharacterDef {
@@ -94,8 +96,8 @@ export const CHARACTERS: readonly CharacterDef[] = [
   {
     id: 'engineer', name: 'Engineer', icon: '🔧', role: 'Solid guard', difficulty: 2, color: '#f97316', showMove: 'front_kick',
     tagline: 'Blocks everything and waits for the opening.',
-    passive: { name: 'Reinforced guard', text: 'Takes no damage through a block, and blocking costs half the stamina.' },
-    kit: kit({ chipTaken: 0, blockCost: 0.5 }),
+    passive: { name: 'Reinforced guard', text: 'Takes no damage through a block, and blocking costs half the stamina. Repairs the building twice as fast.' },
+    kit: kit({ chipTaken: 0, blockCost: 0.5, repair: 2 }),
   },
   {
     id: 'medic', name: 'Medic', icon: '⛑', role: 'Self-healing', difficulty: 1, color: '#f8fafc', showMove: 'knee',

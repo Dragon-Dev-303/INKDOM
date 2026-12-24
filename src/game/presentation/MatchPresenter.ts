@@ -4,6 +4,8 @@ import { getWeapon } from '../config/weapons';
 import { getBotType } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
 import type { Fx } from '../render/fx';
+import { helicopter, truck } from '../sim/rides';
+import { REPAIR_SWING } from '../render/rig';
 import { teamColor, type Banner, type Palette, type Toast } from '../render/renderer';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import { getLevel } from '../level/maps';
@@ -12,6 +14,8 @@ import type { GameEvent, MatchState } from '../sim/types';
 /** What certain weapons sound like in a comic. */
 const WORDS: Record<string, string> = {
   pan_slap: 'CLANG!', pan_bonk: 'BONK!', bat_homer: 'HOME RUN!', hammer_slam: 'CRUNCH!', gun_butt: 'THUNK!',
+  judo_seoi: 'IPPON!', judo_tomoe: 'WHEEE!', judo_osoto: 'TRIP!', wrestling_suplex: 'SUPLEX!', wrestling_tackle: 'OOF!', wrestling_lariat: 'CLOTHESLINED!',
+  karate_shuto: 'HAI-YA!', karate_yoko: 'KIAI!', boxing_dempsey: 'LIGHTS OUT!', thai_clinch: 'CRACK!', tkd_naeryeo: 'TIMBER!', object_throw: 'SMASH!', object_push: 'SQUASH!',
 };
 const SHOT_SOUND: Record<string, SfxName> = {
   pistol_shot: 'gunLight', smg_burst: 'gunRapid', shotgun_blast: 'gunHeavy', sniper_shot: 'gunSniper', rocket_shot: 'rocket',
@@ -26,6 +30,8 @@ export class MatchPresenter {
   banners: Banner[] = [];
   toasts: Toast[] = [];
   private lastCaptureTick = 0;
+  private lastHammer = 0;
+  private lastRide = -1;
 
   constructor(private fx: Fx, private sfx: Sfx, private names: () => readonly (string | null)[] = () => []) {}
 
@@ -33,6 +39,7 @@ export class MatchPresenter {
     this.banners = [];
     this.toasts = [];
     this.lastCaptureTick = 0;
+    this.lastHammer = 0;
   }
 
   banner(text: string, color: string, ms: number, sub?: string): void {
@@ -57,6 +64,18 @@ export class MatchPresenter {
       this.lastCaptureTick = state.tick;
       this.sfx.play('captureTick', state.capture.progress);
     }
+    if (state.tick !== this.lastRide && state.tick % 7 === 0) {
+      this.lastRide = state.tick;
+      if (helicopter(state)) this.sfx.play('chopper');
+      if (truck(state)?.moving) this.sfx.play('engine');
+    }
+    // Hammer blows land in time with the repair pose (rig.ts).
+    const blow = Math.floor((state.tick + REPAIR_SWING * 0.15) / REPAIR_SWING);
+    if (blow === this.lastHammer) return;
+    this.lastHammer = blow;
+    const busy = state.fighters.filter((f) => f.repairing);
+    for (const f of busy) this.fx.hammer(f.pos.x + f.facing * 0.75, f.pos.y + 1.25);
+    if (busy.length) this.sfx.play('hammer');
   }
 
   private playerLabel(state: MatchState, player: number): string {
@@ -96,6 +115,7 @@ export class MatchPresenter {
         case 'SHOT': {
           const f = state.fighters[e.fighter];
           if (!f) break;
+          if (getMove(e.move)?.prop) { this.sfx.play('swingHeavy'); break; }
           const reach = 0.55 + getWeapon(f.weapon).length * f.scale;
           this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, e.move !== 'pistol_shot' && e.move !== 'smg_burst');
           this.sfx.play(SHOT_SOUND[e.move] ?? 'gunLight');
@@ -171,11 +191,20 @@ export class MatchPresenter {
           }
           break;
         }
+        case 'BREAK': this.fx.smash(e.x, e.y, e.part); this.sfx.play(e.part === 'window' ? 'glass' : 'crash'); break;
+        case 'PICKUP': this.sfx.play('boing'); break;
+        case 'TOPPLE': this.fx.smash(e.x, e.y, 'furniture'); this.sfx.play('doorBreak'); break;
+        case 'REPAIRED': {
+          this.fx.text(e.x, e.y + 0.8, e.door >= 0 ? 'DOOR REPAIRED' : 'REPAIRED', '#4ade80');
+          if (state.fighters[e.by]?.isBoss) this.sfx.play('doorUnlock');
+          break;
+        }
         case 'REINFORCE': {
           const f = state.fighters[e.fighter];
           if (!f) break;
-          this.toast(`${this.playerLabel(state, e.player)} called in: ${getBotType(f.botType).name}`, teamColor(pal, f.team));
-          this.sfx.play('command');
+          const ride = !state.doors.length ? '' : f.team === 'DEFENDER' ? ' · helicopter on its way' : ' · truck on its way';
+          this.toast(`${this.playerLabel(state, e.player)} called in: ${getBotType(f.botType).name}${ride}`, teamColor(pal, f.team));
+          this.sfx.play(ride && f.team === 'ATTACKER' ? 'truckHorn' : 'command');
           break;
         }
         case 'CAPTURE_STATE':

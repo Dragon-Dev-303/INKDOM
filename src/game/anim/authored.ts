@@ -56,6 +56,16 @@ export const AUTHORED_CLIPS: Record<string, Clip> = {
   tornado_kick: strike('tornado_kick', { hB: -0.8, kB: 1.2, torso: -0.4, drop: 0.18 }, { hF: 1.8, kF: 0.05, torso: -0.7, hB: 0.3, kB: 1.6, drop: -0.3 }, { windT: 0.2, source: A, snap: 'hF', extra: [{ t: 0.33, pose: { hF: 2.0, kF: 1.5, torso: -0.6, drop: -0.2 } }] }),
   dive_punch: strike('dive_punch', { aF: 0.6, eF: 2.0, hF: 0.6, kF: 1.4 }, { aF: 1.95, eF: 0.1, torso: 0.4, hF: 0.6, kF: 1.4, hB: -0.2, kB: 1.0 }, { windT: 0.2, source: A, snap: 'aF' }),
   flying_kick: strike('flying_kick', { hF: 1.0, kF: 2.0, hB: 0.2, kB: 2.2 }, { hF: 1.42, kF: 0.05, hB: 0.25, kB: 2.4, torso: -0.3, aF: -0.4, aB: 1.6, eB: 1.2 }, { windT: 0.2, source: A, snap: 'hF' }),
+  // Throws and takedowns
+  throw_over: strike('throw_over', { aF: 1.5, eF: 0.4, aB: 1.5, eB: 0.4, torso: 0.15, drop: 0.05 }, { aF: 0.7, eF: 0.3, aB: 0.6, eB: 0.4, torso: 1.25, neck: 0.3, drop: 0.12, hF: 0.4, kF: 0.6, hB: -0.3, kB: 0.4 }, { windT: 0.18, contactT: 0.38, releaseT: 0.6, source: A, extra: [{ t: 0.28, pose: { aF: 2.6, eF: 0.8, aB: 2.6, eB: 0.8, torso: 0.2, drop: 0.3, hF: 0.7, kF: 1.3, hB: -0.2, kB: 1.2 } }] }),
+  throw_back: strike('throw_back', { aF: 1.4, eF: 0.6, aB: 1.4, eB: 0.6, torso: 0.3, drop: 0.3, hF: 0.6, kF: 1.2, hB: -0.3, kB: 1.2 }, { aF: 2.7, eF: 0.2, aB: 2.7, eB: 0.2, torso: -1.15, neck: -0.4, drop: 0.2, hF: 0.6, kF: 0.9, hB: 0.1, kB: 1.1 }, { releaseT: 0.64, source: A }),
+  reap: strike('reap', { aF: 1.5, eF: 0.5, aB: 1.5, eB: 0.5, hF: 1.1, kF: 0.5, torso: 0 }, { aF: 1.3, eF: 0.1, aB: 1.3, eB: 0.1, hF: -0.7, kF: 0.25, torso: 0.55, hB: 0.1, kB: 0.35 }, { source: A }),
+  tackle: strike('tackle', { aF: 0.8, eF: 1.0, aB: 0.8, eB: 1.0, torso: 0.5, drop: 0.3, hF: 0.7, kF: 1.4, hB: -0.3, kB: 1.1 }, { aF: 1.5, eF: 0.15, aB: 1.5, eB: 0.2, torso: 1.05, neck: -0.4, drop: 0.3, hF: 0.9, kF: 1.2, hB: -0.8, kB: 0.2 }, { source: A }),
+  lariat: strike('lariat', { aF: -0.5, eF: 0.2, torso: 0.1, hF: 0.6, kF: 0.8, hB: -0.5, kB: 0.6 }, { aF: 1.62, eF: 0.1, torso: 0.22, neck: -0.1, aB: -0.4, eB: 1.2, hF: 0.6, kF: 0.4, hB: -0.6, kB: 0.2 }, { source: A }),
+  chop: strike('chop', { aF: 2.9, eF: 1.0, torso: -0.15 }, { aF: 1.35, eF: 0.05, torso: 0.35, aB: 0.3, eB: 2.0, hF: 0.5, kF: 0.6, hB: -0.4, kB: 0.1, drop: 0.12 }, { windT: 0.28, source: A }),
+  fly_knee: strike('fly_knee', { hF: 0.5, kF: 1.4, drop: 0.2, torso: 0.2 }, { hF: 1.75, kF: 2.4, hB: -0.35, kB: 1.1, torso: -0.05, aF: 0.6, eF: 1.8, aB: 2.2, eB: 0.8, drop: -0.35 }, { source: A }),
+  fly_side_kick: strike('fly_side_kick', { hF: 1.3, kF: 2.2, hB: 0.6, kB: 2.0, torso: -0.2, drop: -0.2 }, { hF: 1.6, kF: 0.0, hB: 0.9, kB: 2.3, torso: -0.7, neck: 0.3, aF: -0.4, eF: 1.0, aB: 1.3, eB: 1.3, drop: -0.4 }, { source: A, snap: 'hF' }),
+  object_throw: strike('object_throw', { aF: 3.2, eF: 0.4, aB: 3.1, eB: 0.4, torso: -0.3, hF: 0.4, kF: 0.4, hB: -0.4, kB: 0.3 }, { aF: 1.5, eF: 0.1, aB: 1.4, eB: 0.1, torso: 0.45, hF: 0.6, kF: 0.6, hB: -0.5, kB: 0.1, drop: 0.1 }, { windT: 0.25, source: A }),
   // Weapons
   sword_slash: strike('sword_slash', { aF: -0.7, eF: 1.0, torso: -0.1, wpn: 0.2 }, { aF: 1.65, eF: 0.05, torso: 0.3, hF: 0.45, kF: 0.4, wpn: 0 }, { source: A }),
   sword_backslash: strike('sword_backslash', { aF: 2.4, eF: 0.3, wpn: 0.4, torso: 0.1 }, { aF: 0.9, eF: 0.2, torso: 0.25, wpn: -0.3, hF: 0.4, kF: 0.4 }, { source: A }),

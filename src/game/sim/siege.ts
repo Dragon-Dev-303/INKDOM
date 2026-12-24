@@ -1,6 +1,7 @@
 import { botKit } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
 import { topFloor, type GateDef, type LevelDef } from '../level/building';
+import { doorWeakness, shatterWindows } from './damage';
 import type { Fighter, FloorId, GameEvent, MatchState, Vec2 } from './types';
 
 /**
@@ -20,9 +21,21 @@ const midX = (g: GateDef) => (g.rect.x0 + g.rect.x1) / 2;
 
 export const hasDoors = (state: MatchState): boolean => state.doors.length > 0;
 
+/** The entry of a tuning table for this match's team size (bosses per side). */
+function byTeamSize(state: MatchState, table: readonly number[]): number {
+  return table[Math.min(table.length, state.config.players.filter((p) => p.team === 'DEFENDER').length) - 1] ?? 1;
+}
+
+/** Home ground: share of the damage a siege defender takes. */
+export function defenderDamage(state: MatchState, f: Fighter): number {
+  if (f.team !== 'DEFENDER' || !hasDoors(state)) return 1;
+  return byTeamSize(state, TUNING.doors.teamDamageTaken) * (f.isBoss ? 1 : TUNING.doors.guardDamageTaken);
+}
+
 export function initDoors(state: MatchState, level: LevelDef): void {
   const gates = state.config.rules.objective === 'SIEGE' ? level.gates ?? [] : [];
-  state.doors = gates.map((g, i) => ({ state: i === 0 ? 'UNLOCKED' : 'LOCKED', hp: g.hp, maxHp: g.hp, hitTick: -1000 }));
+  const strength = byTeamSize(state, TUNING.doors.teamDoorHp);
+  state.doors = gates.map((g, i) => ({ state: i === 0 ? 'UNLOCKED' : 'LOCKED', hp: g.hp * strength, maxHp: g.hp * strength, hitTick: -1000 }));
 }
 
 /** Floor being fought over: the lowest one whose exit is still locked; the roof once none is. */
@@ -62,11 +75,11 @@ export function closedDoorAt(state: MatchState, level: LevelDef, x0: number, x1:
 }
 
 /** Stop attackers at closed doors, whatever moved them this tick (running, knockback, lunges). */
-export function holdAtDoors(state: MatchState, level: LevelDef): void {
+export function holdAtDoors(state: MatchState, level: LevelDef, who: readonly Fighter[] = state.fighters): void {
   state.doors.forEach((d, i) => {
     if (d.state === 'BROKEN') return;
     const g = level.gates![i];
-    for (const f of state.fighters) {
+    for (const f of who) {
       if (f.team !== 'ATTACKER' || f.mode === 'STAIR' || f.mode === 'LADDER' || !atGateHeight(g, f.pos.y, PASSAGE_H)) continue;
       const left = f.prevPos.x < midX(g);
       const limit = left ? g.rect.x0 - HW : g.rect.x1 + HW;
@@ -95,10 +108,11 @@ export function hitDoor(state: MatchState, level: LevelDef, i: number, a: Fighte
     return;
   }
   const fortify = state.fighters.reduce((m, f) => (f.team === 'DEFENDER' && !f.isBoss && alive(f) ? Math.min(m, botKit(f.botType).fortify) : m), 1);
-  d.hp = Math.max(0, d.hp - damage * (a.isBoss ? 1 : botKit(a.botType).doorDamage) * fortify);
+  d.hp = Math.max(0, d.hp - damage * (a.isBoss ? 1 : botKit(a.botType).doorDamage) * fortify * doorWeakness(state, level, g));
   d.hitTick = state.tick;
   if (d.hp > 0) { events.push({ type: 'DOOR', door: i, action: 'HIT', by: a.id, x, y }); return; }
   d.state = 'BROKEN';
+  shatterWindows(state, level, g.from);
   events.push({ type: 'DOOR', door: i, action: 'BROKEN', by: a.id, x, y });
 }
 
@@ -120,21 +134,34 @@ export function tickDoors(state: MatchState, level: LevelDef, events: GameEvent[
     const squad = state.squads[p];
     if (slot.team !== 'DEFENDER' || squad.command !== 'HOLD') return;
     for (const key of Object.keys(squad.anchors)) {
-      if (squad.anchors[+key].floor < front) squad.anchors[+key] = post(level, state.fighters[+key], front);
+      if (squad.anchors[+key].floor < front) squad.anchors[+key] = post(state, level, state.fighters[+key], front);
     }
   });
 }
 
 /** Where a defender stands guard on a floor. */
-export function post(level: LevelDef, f: Fighter, floor: FloorId): { floor: FloorId; x: number } {
-  const spread = f.isBoss ? 0 : ((f.botIndex % 3) - 1) * 1.3;
+export function post(state: MatchState, level: LevelDef, f: Fighter, floor: FloorId): { floor: FloorId; x: number } {
+  const { rank } = rankInTeam(state, f);
+  const spread = f.isBoss ? Math.ceil(rank / 2) * (rank % 2 ? 1.6 : -1.6) : ((f.botIndex % 3) - 1) * 1.3 + rank * 0.4;
   return { floor, x: (level.garrison?.[floor] ?? 12) + spread };
 }
 
-/** Floor a defender guards at the start: bots from the bottom up, the boss right under the roof. */
-function homeFloor(level: LevelDef, f: Fighter): FloorId {
+/** Position of a fighter's player among the players of their team (0 = first), and the team's size. */
+function rankInTeam(state: MatchState, f: Fighter): { rank: number; size: number } {
+  const mates = state.config.players.flatMap((p, i) => (p.team === f.team ? [i] : []));
+  return { rank: Math.max(0, mates.indexOf(f.owner)), size: mates.length };
+}
+
+/**
+ * Floor a defender guards at the start: bots from the bottom up, the first boss right under the
+ * roof. In team sieges every further boss takes the next floor down, and the squads spread out.
+ */
+function homeFloor(state: MatchState, level: LevelDef, f: Fighter): FloorId {
   const last = topFloor(level) - 1;
-  return f.isBoss ? last : Math.min(last, f.botIndex - 1);
+  const { rank, size } = rankInTeam(state, f);
+  if (f.isBoss) return Math.max(0, last - rank);
+  const bots = Math.max(1, state.config.players[f.owner].bots);
+  return size === 1 ? Math.min(last, f.botIndex - 1) : (rank * bots + f.botIndex - 1) % (last + 1);
 }
 
 /** Where a fighter enters: null = the level's normal spawn point. */
@@ -143,12 +170,13 @@ export function siegeEntry(state: MatchState, level: LevelDef, f: Fighter, start
   if (f.team === 'ATTACKER') return null;
   const front = frontFloor(state, level);
   const roof = topFloor(level);
-  const home = homeFloor(level, f);
+  const home = homeFloor(state, level, f);
   // Roof fight: come up from the floor below. Otherwise wait on the floor above the fight.
-  const floor = start ? home : front === roof ? roof - 1 : Math.min(roof, Math.max(home, front + 1));
+  // The boss is let down onto the roof by helicopter.
+  const floor = start ? (f.isBoss ? roof : home) : front === roof ? roof - 1 : Math.min(roof, Math.max(home, front + 1));
   const squad = state.squads[f.owner];
-  const at = post(level, f, floor);
-  if (!f.isBoss && squad?.command === 'HOLD') squad.anchors[f.id] = front === roof ? post(level, f, roof) : at;
+  const at = post(state, level, f, floor);
+  if (!f.isBoss && squad?.command === 'HOLD') squad.anchors[f.id] = front === roof ? post(state, level, f, roof) : at;
   // Face the way the attackers come in.
   const exit = level.gates!.find((g) => g.from === floor);
   return { x: at.x, y: level.floors[floor].y, facing: exit?.dir === -1 ? 1 : -1 };

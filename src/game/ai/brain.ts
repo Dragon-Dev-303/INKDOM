@@ -5,6 +5,8 @@ import type { Button } from '../combat/types';
 import { nextRandom, randomInt } from '../core/rng';
 import { topFloor, type LevelDef } from '../level/building';
 import { attackPhase, currentMove, isAlive, releaseTokensFor } from '../sim/combat';
+import { repairGoal } from '../sim/damage';
+import { grabSpot } from '../sim/objects';
 import { bodyBox, overlaps } from '../sim/physics';
 import { defendersInRoom, doorBetween, frontFloor, hasDoors, ladderOpen, nextDoor, siegeEntry } from '../sim/siege';
 import { spawnPoint } from '../sim/spawn';
@@ -428,7 +430,24 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   }
 
   // --- Move to command goal ---
-  const task = doorTask(state, f, level);
+  // Quiet moment: put the house back together. Followers only do it when their boss does.
+  const order = f.isBoss ? 'HOLD' : state.squads[f.owner]?.command;
+  const own = f.team === 'DEFENDER' && (order !== 'FOLLOW' || boss(state, f).repairing) ? commandGoal(state, f, level) : null;
+  const fix = own && own.floor === f.floor ? repairGoal(state, level, f) : null;
+  if (fix && f.grounded && Math.abs(fix.x - f.pos.x) <= 0.4) {
+    mem.fsm = 'IDLE';
+    resetStuck(mem, tick);
+    input.repair = true;
+    return input;
+  }
+  if (fix && f.grounded && Math.abs(fix.x - f.pos.x) <= 1.5) {
+    // The last steps: path finding already counts as "there" a little too early to reach the job.
+    mem.fsm = 'MOVE';
+    resetStuck(mem, tick);
+    moveAlong(f, fix.x > f.pos.x ? 1 : -1, input, level);
+    return input;
+  }
+  const task = fix ? { goal: fix, breach: 0 as const } : doorTask(state, f, level);
   const goal = task?.goal ?? commandGoal(state, f, level);
   if (!goal) { mem.fsm = 'IDLE'; resetStuck(mem, tick); return input; }
   mem.fsm = f.isBoss || state.squads[f.owner]?.command !== 'FOLLOW' ? 'MOVE' : 'FOLLOW';
@@ -492,6 +511,8 @@ function fightInput(
     }
   }
 
+  if (objectInput(state, f, dist, towards, decide, input, level)) return input;
+
   if (gunOf(f.weapon) && f.ammo > 0) return gunInput(state, f, dist, towards, mem, decide, input, level);
 
   if (!hasToken) {
@@ -535,6 +556,23 @@ function fightInput(
     if (routine) startRoutine(mem, f, routine, input);
   }
   return input;
+}
+
+/** Use the room: throw what is lying about at someone further off, tip cupboards onto someone close. */
+function objectInput(state: MatchState, f: Fighter, dist: number, towards: 1 | -1, decide: boolean, input: InputFrame, level: LevelDef): boolean {
+  if (!state.parts.length || !decide || f.mode !== 'GROUND') return false;
+  if (f.carry >= 0) {
+    if (dist > 6) return false;
+    if (f.facing !== towards) pressFacing(towards, input);
+    else input.grabPressed = true;
+    return true;
+  }
+  if (dist > 7) return false;
+  const s = grabSpot(state, level, f);
+  if (!s || (s.heavy ? dist > 2.6 || (s.x - f.pos.x) * towards < 0 : dist < 2)) return false;
+  if (nextRandom(state) >= TUNING.objects.aiChance * (s.heavy ? 2.5 : 1)) return false;
+  input.grabPressed = true;
+  return true;
 }
 
 /** React to a bullet or rocket about to arrive. One decision per approach, so nobody dodges everything. */

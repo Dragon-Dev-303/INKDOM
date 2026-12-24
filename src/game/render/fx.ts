@@ -151,6 +151,20 @@ export class Fx {
     if (n > 10) this.shake(1.6);
   }
 
+  /** Part of the building gives way: glass, plaster or boards. */
+  smash(x: number, y: number, kind: 'wall' | 'window' | 'furniture') {
+    const [a, b] = kind === 'window' ? ['#dbeafe', '#93c5fd'] : kind === 'wall' ? ['#8b6a5c', '#9ca3af'] : ['#8a6234', '#c08a4a'];
+    for (let i = 0; i < 16; i++) {
+      this.spawn(x + (Math.random() - 0.5) * 1.2, y + (Math.random() - 0.5), (Math.random() - 0.5) * 9, 1 + Math.random() * 5, 0.4 + Math.random() * 0.5, i % 2 ? a : b, 0.05 + Math.random() * 0.1);
+    }
+    this.shake(kind === 'wall' ? 1 : 0.5);
+  }
+
+  /** Sparks off a hammer blow. */
+  hammer(x: number, y: number) {
+    for (let i = 0; i < 4; i++) this.spawn(x, y, (Math.random() - 0.5) * 6, 1 + Math.random() * 3, 0.15 + Math.random() * 0.15, '#fde68a', 0.05, 'spark');
+  }
+
   ko(x: number, y: number) {
     this.marker(x, y + 2.2, 'KO!', '#FFFFFF', 1.2, 0.8, (Math.random() - 0.5) * 0.4);
     this.shake(1.3);

@@ -1,5 +1,6 @@
 'use client';
 
+import { STYLES } from '@/game/config/styles';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
 import { formatInputs, listMoveDocs } from '@/game/combat/movelist';
@@ -74,7 +75,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   const rows: [string, string][] = [
     ['Move', L.move], ['Jump (tap) / climb (hold)', L.jumpClimb], ['Crouch / go down', L.down],
     ['Punch', L.punch], ['Kick', L.kick], ['Heavy', L.heavy], ['Weapon / elbow', L.weapon], ['Special (energy)', L.special],
-    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot],
+    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot], ['Repair the building (hold, siege defenders)', L.repair], ['Grab / throw / push over an object (sieges)', L.grab],
   ];
   return (
     <table className="keys">
@@ -117,6 +118,8 @@ export function HowToContent() {
         <li><strong>Territory</strong>: stand alone in a zone for {TUNING.modes.territory.captureSeconds} s to take it. Each zone you hold scores {TUNING.modes.territory.pointsPerSecond} point per second. Two teams in a zone freeze it.</li>
         <li>Each mode&apos;s briefing lists its rules, battlefields, durations and XP rewards. Ranked modes add XP to your career level.</li>
       </ul>
+      <h3>Fighting methods</h3>
+      <ul className="tips">{STYLES.map((s) => <li key={s.id}>{s.icon} <strong>{s.name}</strong>: {s.blurb}</li>)}</ul>
       <h3>Building Siege</h3>
       <p>
         <strong style={{ color: 'var(--attacker)' }}>▲ Attackers</strong> start in the street. Break the front door, then take the building floor by
@@ -125,6 +128,13 @@ export function HowToContent() {
         <strong style={{ color: 'var(--defender)' }}>■ Defenders</strong> guard every floor, their boss on floor 4. They have the keys to every door, and a
         fallen defender returns on the floor above the fight. Stop the capture until the{' '}
         {Math.floor(TUNING.match.timerSeconds / 60)}:00 timer runs out. A defender in the zone pauses the capture. An empty zone slowly loses progress.
+        <br />
+        <strong>Room objects:</strong> press <kbd>{controlLabels(DEFAULT_BINDINGS.solo).grab}</kbd> next to a chair, plant, TV or crate to lift it, and again to throw it. Push bookcases, fridges and other tall furniture over onto enemies. Barrels explode.
+        <br />
+        <strong>Arrivals:</strong> a truck brings the attackers into the street, a helicopter drops the defending boss and called bots on the roof.
+        <br />
+        <strong>Damage and repair:</strong> swings, bullets and rockets wreck walls, windows and furniture. The more a floor is wrecked, the easier its door breaks.
+        Defenders hold <kbd>{controlLabels(DEFAULT_BINDINGS.solo).repair}</kbd> next to the damage to mend it, doors too. A door that is already broken stays broken.
       </p>
       <h3>Solo vs CPU and online (one keyboard per player)</h3>
       <KeyTable scheme="solo" />
@@ -142,7 +152,7 @@ export function HowToContent() {
         <li><strong>ATTACK</strong>: bots play the objective: in siege attackers push to the flag and defenders hunt; in other modes they hunt, raid flags or take zones.</li>
       </ul>
       <h3>Calling bots during a match</h3>
-      <p>In every mode with squads you can add up to {TUNING.reinforcements.perMatch} bots, one every {TUNING.reinforcements.cooldownSeconds} s. The bottom of the screen shows the type that comes next; one key changes the type, one calls it in.</p>
+      <p>In every mode with squads you can add up to {TUNING.reinforcements.perMatch} bots (1 in 3 v 3 and 4 v 4), one every {TUNING.reinforcements.cooldownSeconds} s. The bottom of the screen shows the type that comes next; one key changes the type, one calls it in.</p>
       <h3>Tips</h3>
       <ul className="tips">
         <li>The outside <strong>ladder</strong> to the floor-2 window opens once the floor-2 door is broken: a shortcut back into the fight.</li>

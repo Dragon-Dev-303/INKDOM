@@ -1,3 +1,4 @@
+import { encodeInputPacket, SnapshotDecoder } from './binary';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from './protocol';
 
 export type ConnectionState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
@@ -16,7 +17,8 @@ export class OnlineClient {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private wantOpen = false;
 
-  constructor(private url: string, private getToken: () => Promise<string | null>) {}
+  /** `about` = extra hello fields: guest id, nickname, career level. */
+  constructor(private url: string, private getToken: () => Promise<string | null>, private about: () => { guest?: string; name?: string; level?: number } = () => ({})) {}
 
   on(fn: (m: ServerMsg) => void): () => void {
     this.listeners.add(fn);
@@ -38,12 +40,19 @@ export class OnlineClient {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
     this.setState(this.retries > 0 ? 'reconnecting' : 'connecting');
     const ws = new WebSocket(this.url);
+    ws.binaryType = 'arraybuffer';
+    const snapshots = new SnapshotDecoder();
     this.ws = ws;
     ws.onopen = async () => {
       const token = await this.getToken();
-      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, token } satisfies ClientMsg));
+      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, token, ...this.about() } satisfies ClientMsg));
     };
     ws.onmessage = (e) => {
+      if (e.data instanceof ArrayBuffer) {
+        const snap = snapshots.decode(new Uint8Array(e.data));
+        if (snap) this.listeners.forEach((l) => l({ t: 'snap', ...snap }));
+        return;
+      }
       let m: ServerMsg;
       try {
         m = JSON.parse(String(e.data)) as ServerMsg;
@@ -77,6 +86,11 @@ export class OnlineClient {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
 
+  /** One tick of keys, as a 4 to 6 byte packet. */
+  sendInput(seq: number, bits: number): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(encodeInputPacket(seq, bits) as Uint8Array<ArrayBuffer>);
+  }
+
   private startPing() {
     this.stopPing();
     this.send({ t: 'ping', c: performance.now() });
@@ -97,10 +111,19 @@ export class OnlineClient {
   }
 }
 
-/** Game server URL from the environment (defaults to a local dev server). */
-export function gameServerUrl(): string {
-  const env = process.env.NEXT_PUBLIC_GAME_SERVER_URL;
-  if (env) return env;
-  if (typeof window !== 'undefined') return `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname}:3001/ws`;
-  return 'ws://localhost:3001/ws';
+const isLocalhost = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+
+/** Is this page served from a computer on the same home or office network? */
+export function isLanHost(host: string): boolean {
+  return isLocalhost(host) || !host.includes('.') || host.endsWith('.local')
+    || /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)[\d.]+$/.test(host);
+}
+
+/**
+ * Where the game server is. Pages opened from a home network use the computer that serves them;
+ * the internet site uses NEXT_PUBLIC_GAME_SERVER_URL. Null = internet play is not set up yet.
+ */
+export function gameServerUrl(host: string, env = process.env.NEXT_PUBLIC_GAME_SERVER_URL): string | null {
+  if (env && (isLocalhost(host) || !isLanHost(host))) return env;
+  return isLanHost(host) ? `ws://${host}:3001/ws` : null;
 }

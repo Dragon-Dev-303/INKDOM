@@ -158,6 +158,10 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 | Battlefields: Tower, Ink Pit, Foundry Yard, Market District | `src/game/level/building.ts`, `src/game/level/maps.ts` |
 | Siege buildings: Office Block, Grand Hotel, Warehouse, Stone Castle, Skyscraper (add one with `makeBuilding`; measure it with `npx tsx scripts/siege-balance.ts 20 1 "" 500 office`) | `src/game/level/buildings.ts`, furniture in `src/game/render/decorArt.ts` |
 | Fighter types: 10 types with stats and a passive (`npx tsx scripts/fighter-balance.ts` measures them) | `src/game/config/characters.ts`, headgear in `src/game/render/characterLook.ts` |
+| Fighting methods (judo, karate…) | `src/game/config/styles.ts`, moves with `requires.style` in `src/game/combat/moves.ts` |
+| Room objects as weapons (`TUNING.objects`) | `src/game/sim/objects.ts` |
+| Helicopter and truck (`TUNING.rides`) | `src/game/sim/rides.ts`, drawn in `src/game/render/ridesArt.ts` |
+| Building damage and repair (`TUNING.damage`) | `src/game/sim/damage.ts` |
 | Building fight: doors, locks, garrison (`npx tsx scripts/siege-balance.ts` measures it) | `src/game/sim/siege.ts`, gates in `src/game/level/building.ts` |
 | Bot types: 10 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |
 | UI | `src/components/modes/` (select, setup, fighter and squad select, results), `src/components/online/OnlineScreen.tsx` |
@@ -180,10 +184,11 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 ### New scripts
 | Command | What it does |
 |---|---|
+| `npm run lan` | Home-network game: builds, then serves site and game server to everyone on the network (or double-click `play-lan.bat`) |
 | `npm run dev:all` | Web app (:3000) + game server (:3001, guests allowed) |
 | `npm run server` / `npm run dev:server` | Game server (reads `.env.local`) |
 | `npm run mocap` | Rebuild motion clips from CMU data |
-| `node scripts/online-smoke.mjs ws://host:3001/ws [mode]` | Two-client online smoke test (any online mode) |
+| `npx tsx scripts/online-smoke.ts ws://host:3001/ws [mode]` | Online smoke and load test: `[mode] [players per team] [rooms] [seconds]` |
 
 ### Extending (all modular)
 - **New move:** one entry in `src/game/combat/moves.ts` (plus an optional chain edge and clip). Move list, How to Play and AI pick it up.

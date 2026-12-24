@@ -1,26 +1,39 @@
 import { newSeed } from '../src/game/core/rng';
-import { buildConfig, normalizeChoices, slotTeams, validateChoices } from '../src/game/modes/build';
+import type { Receiver, SnapshotEncoder } from '../src/game/net/binary';
+import type { BotTypeId } from '../src/game/config/botTypes';
+import type { CharacterId } from '../src/game/config/characters';
+import type { StyleId } from '../src/game/config/styles';
+import { buildConfig, cpuSlot, drawFighters, normalizeChoices, slotTeams, validateChoices } from '../src/game/modes/build';
 import { computeRewards } from '../src/game/modes/rewards';
 import type { ModeChoices, ModeDef, Reward } from '../src/game/modes/types';
 import type { ServerErrorCode as ErrorCode, RoomSettings, RoomView, SeatView, ServerMsg } from '../src/game/net/protocol';
 import type { MatchResults } from '../src/game/sim/match';
 import type { Team, WeaponId } from '../src/game/sim/types';
 import type { Identity } from './auth';
-import { MatchRunner } from './MatchRunner';
+import { MatchRunner, type RunnerOptions } from './MatchRunner';
 import type { MatchStore } from './persistence';
 
-export interface Conn { send(m: ServerMsg): void; identity: Identity }
+export interface Conn {
+  send(m: ServerMsg): void;
+  /** Send a binary packet; false when the line is too congested to take it. */
+  raw?(b: Uint8Array): boolean;
+  identity: Identity;
+}
 
 interface Seat {
   identity: Identity;
   conn: Conn | null;
   weapon: WeaponId;
+  character: CharacterId | null;
+  style: StyleId;
+  squad?: BotTypeId[];
   ready: boolean;
   wantsRematch: boolean;
   disconnectedAt: number;
+  rx: Receiver;
 }
 
-export interface RoomOptions { timerSeconds?: number; speed?: number; forfeitAfterMs?: number }
+export interface RoomOptions extends RunnerOptions { forfeitAfterMs?: number }
 
 export type RoomError = { code: ErrorCode; message: string };
 
@@ -43,6 +56,10 @@ export class Room {
   lastActive = Date.now();
   readonly createdAt = Date.now();
   private disconnects = 0;
+  /** Players the host removed: they cannot come back. */
+  private barred = new Set<string>();
+  readonly name: string;
+  readonly open: boolean;
 
   constructor(
     readonly code: string,
@@ -52,7 +69,10 @@ export class Room {
     private opts: RoomOptions = {},
     readonly mode: ModeDef,
     settings: Partial<RoomSettings> = {},
+    listing: { open?: boolean; name?: string } = {},
   ) {
+    this.open = !quick && listing.open === true;
+    this.name = listing.name || `${host.name}'s room`;
     this.hostId = host.userId;
     this.settings = settingsOf(normalizeChoices(mode, settings, 0));
     this.seats = Array.from({ length: this.seatTeams().length }, () => null);
@@ -99,12 +119,13 @@ export class Room {
       const seat = this.seats[i]!;
       seat.conn = conn;
       seat.disconnectedAt = 0;
+      seat.rx = { own: null };
       if (this.runner) this.runner.setControlled(i, true);
     } else {
-      if (this.phase !== 'LOBBY') return false;
+      if (this.phase !== 'LOBBY' || this.barred.has(id)) return false;
       i = seatIndex !== undefined && seatIndex < this.seats.length && !this.seats[seatIndex] ? seatIndex : this.freeSeat();
       if (i < 0) return false;
-      this.seats[i] = { identity: conn.identity, conn, weapon: 'PISTOL', ready: false, wantsRematch: false, disconnectedAt: 0 };
+      this.seats[i] = { identity: conn.identity, conn, weapon: 'PISTOL', character: null, style: 'street', ready: false, wantsRematch: false, disconnectedAt: 0, rx: { own: null } };
     }
     this.lastActive = Date.now();
     this.broadcastRoom();
@@ -122,7 +143,7 @@ export class Room {
       return;
     }
     this.seats[i] = null;
-    if (this.hostId === userId) this.hostId = this.seats.find((s) => s)?.identity.userId ?? this.hostId;
+    this.keepHost();
     for (const s of this.seats) if (s) { s.ready = false; s.wantsRematch = false; }
     if (this.phase === 'ENDED') this.phase = 'LOBBY';
     this.broadcastRoom();
@@ -140,12 +161,38 @@ export class Room {
       this.runner.setControlled(i, false);
     } else if (this.phase === 'LOBBY') {
       this.seats[i] = null; // a lobby seat is not held
-      if (this.hostId === userId) this.hostId = this.seats.find((s) => s)?.identity.userId ?? this.hostId;
+      this.keepHost();
     }
     this.broadcastRoom();
   }
 
-  update(userId: string, u: { weapon?: WeaponId; ready?: boolean; seat?: number }): RoomError | null {
+  /** The host left: the next seated player takes over. */
+  private keepHost(): void {
+    if (this.seatOf(this.hostId) < 0) this.hostId = this.seats.find((s) => s?.conn)?.identity.userId ?? this.hostId;
+  }
+
+  isBarred(userId: string): boolean {
+    return this.barred.has(userId);
+  }
+
+  /** Host only: remove a player from the lobby. Returns their user id. */
+  kick(userId: string, seat: number): string | RoomError {
+    if (userId !== this.hostId) return { code: 'not_host', message: 'Only the host can remove players.' };
+    const target = this.seats[seat];
+    if (this.phase !== 'LOBBY' || !target || target.identity.userId === userId) return { code: 'bad_message', message: 'That player cannot be removed now.' };
+    const id = target.identity.userId;
+    this.barred.add(id);
+    target.conn?.send({ t: 'room.closed', reason: 'kicked' });
+    this.leave(id);
+    return id;
+  }
+
+  /** Can someone from the room list still take a seat? */
+  joinable(): boolean {
+    return this.open && this.phase === 'LOBBY' && !this.isFull() && !this.isEmpty();
+  }
+
+  update(userId: string, u: { weapon?: WeaponId; character?: CharacterId | null; style?: StyleId; squad?: BotTypeId[]; ready?: boolean; seat?: number }): RoomError | null {
     const i = this.seatOf(userId);
     if (i < 0 || this.phase !== 'LOBBY') return null;
     const seat = this.seats[i]!;
@@ -159,6 +206,9 @@ export class Room {
       for (const s of this.seats) if (s) s.ready = false;
     }
     if (u.weapon) seat.weapon = u.weapon;
+    if (u.character !== undefined) seat.character = u.character;
+    if (u.style) seat.style = u.style;
+    if (u.squad) seat.squad = u.squad;
     if (u.ready !== undefined) seat.ready = u.ready;
     this.lastActive = Date.now();
     this.broadcastRoom();
@@ -218,16 +268,16 @@ export class Room {
     const seated = this.seats.filter((s): s is Seat => !!s);
     if (seated.length >= 2 && seated.every((s) => s.wantsRematch && s.conn)) {
       // Siege swaps sides for fairness; symmetric modes keep the seats.
-      if (this.settings.objective === 'SIEGE' && this.seats.length === 2) this.seats.reverse();
+      if (this.settings.objective === 'SIEGE') this.seats = [...this.seats.slice(this.seats.length / 2), ...this.seats.slice(0, this.seats.length / 2)];
       for (const s of seated) s.wantsRematch = false;
       this.startMatch();
     }
   }
 
-  input(userId: string, bits: number): void {
+  input(userId: string, bits: number, seq: number): void {
     const i = this.seatOf(userId);
     if (i < 0 || !this.runner || this.phase !== 'PLAYING') return;
-    this.runner.pushInput(i, bits);
+    this.runner.pushInput(i, bits, seq);
   }
 
   names(): string[] {
@@ -235,7 +285,9 @@ export class Room {
   }
 
   choices(): ModeChoices {
-    return { ...this.settings, slots: this.seats.map((s) => (s ? { controller: 'HUMAN', weapon: s.weapon } : { controller: 'CPU', weapon: 'SHOTGUN' })) };
+    return { ...this.settings, slots: this.seats.map((s, i) => (s
+      ? { controller: 'HUMAN', weapon: s.weapon, style: s.style, ...(s.character ? { character: s.character } : {}), ...(s.squad ? { squad: s.squad } : {}) }
+      : cpuSlot(i))) };
   }
 
   private startMatch(): void {
@@ -245,16 +297,24 @@ export class Room {
       this.broadcast({ t: 'error', code: 'bad_settings', message: `Cannot start: ${errors.join(', ')}` });
       return;
     }
-    const config = buildConfig(this.mode, choices);
+    const config = drawFighters(buildConfig(this.mode, choices));
     this.runner?.stop();
     this.phase = 'PLAYING';
     this.disconnects = 0;
-    this.runner = new MatchRunner(config, newSeed(), (m) => this.broadcast(m), (r) => this.finish(r), this.opts);
-    for (const s of this.seats) if (s) s.ready = false;
+    this.runner = new MatchRunner(config, newSeed(), (enc) => this.sendSnapshot(enc), (r) => this.finish(r), this.opts);
+    for (const s of this.seats) if (s) { s.ready = false; s.rx = { own: null }; }
     this.seats.forEach((s, i) => { if (s && !s.conn) this.runner!.setControlled(i, false); });
     this.broadcastRoom();
     this.seats.forEach((s, i) => { if (s?.conn) this.sendStart(s.conn, i); });
     this.runner.start();
+  }
+
+  /** A line that is already backed up skips this one: late positions only add delay. */
+  private sendSnapshot(enc: SnapshotEncoder): void {
+    this.seats.forEach((s, i) => {
+      if (!s?.conn?.raw || !this.runner) return;
+      if (!s.conn.raw(enc.packet(s.rx, this.runner.own(i)))) s.rx.own = null;
+    });
   }
 
   private sendStart(conn: Conn, you: number) {
@@ -277,6 +337,7 @@ export class Room {
     });
     // Seats whose players never came back are released.
     this.seats = this.seats.map((s) => (s && !s.conn ? null : s));
+    this.keepHost();
     this.runner = null;
     this.lastActive = Date.now();
     this.broadcastRoom();
@@ -288,18 +349,24 @@ export class Room {
     this.seats.forEach((s, i) => {
       if (s && !s.conn && s.disconnectedAt && now - s.disconnectedAt > limit && this.phase !== 'PLAYING') {
         this.seats[i] = null;
+        this.keepHost();
         this.broadcastRoom();
       }
     });
   }
 
+  /** Everybody has been gone for a minute: no point in simulating the rest. */
+  abandoned(now: number): boolean {
+    return this.phase === 'PLAYING' && this.seats.every((s) => !s || (!s.conn && now - s.disconnectedAt > 60_000));
+  }
+
   view(): RoomView {
     const teams = this.seatTeams();
     const seat = (s: Seat | null, i: number): SeatView | null => s && {
-      userId: s.identity.userId, name: s.identity.name, side: teams[i], weapon: s.weapon, ready: s.ready, connected: !!s.conn, wantsRematch: s.wantsRematch,
+      userId: s.identity.userId, name: s.identity.name, side: teams[i], weapon: s.weapon, character: s.character, style: s.style, level: s.identity.level ?? 1, ready: s.ready, connected: !!s.conn, wantsRematch: s.wantsRematch,
     };
     return {
-      code: this.code, phase: this.phase, hostId: this.hostId, quick: this.quick,
+      code: this.code, name: this.name, open: this.open, phase: this.phase, hostId: this.hostId, quick: this.quick,
       mode: this.mode.id, settings: { ...this.settings }, seats: this.seats.map(seat), seatTeams: teams,
     };
   }
