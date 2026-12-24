@@ -74,7 +74,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   const rows: [string, string][] = [
     ['Move', L.move], ['Jump (tap) / climb (hold)', L.jumpClimb], ['Crouch / go down', L.down],
     ['Punch', L.punch], ['Kick', L.kick], ['Heavy', L.heavy], ['Weapon / elbow', L.weapon], ['Special (energy)', L.special],
-    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command],
+    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot],
   ];
   return (
     <table className="keys">
@@ -119,10 +119,11 @@ export function HowToContent() {
       </ul>
       <h3>Building Siege</h3>
       <p>
-        <strong style={{ color: 'var(--attacker)' }}>▲ Attackers</strong> start in the street. Fight up through four floors and stand in the
-        rooftop flag zone. Hold it with <strong>no defender inside</strong> for {TUNING.match.captureSeconds} seconds to win.
+        <strong style={{ color: 'var(--attacker)' }}>▲ Attackers</strong> start in the street. Break the front door, then take the building floor by
+        floor: the door to the next floor stays locked until every defender on this one is dead, and then it can be smashed. Stand in the rooftop flag zone. Hold it with <strong>no defender inside</strong> for {TUNING.match.captureSeconds} seconds to win.
         <br />
-        <strong style={{ color: 'var(--defender)' }}>■ Defenders</strong> start on the top floors. Stop the capture until the{' '}
+        <strong style={{ color: 'var(--defender)' }}>■ Defenders</strong> guard every floor, their boss on floor 4. They have the keys to every door, and a
+        fallen defender returns on the floor above the fight. Stop the capture until the{' '}
         {Math.floor(TUNING.match.timerSeconds / 60)}:00 timer runs out. A defender in the zone pauses the capture. An empty zone slowly loses progress.
       </p>
       <h3>Solo vs CPU and online (one keyboard per player)</h3>
@@ -140,9 +141,11 @@ export function HowToContent() {
         <li><strong>HOLD</strong>: bots guard the spot where you gave the order.</li>
         <li><strong>ATTACK</strong>: bots play the objective: in siege attackers push to the flag and defenders hunt; in other modes they hunt, raid flags or take zones.</li>
       </ul>
+      <h3>Calling bots during a match</h3>
+      <p>In every mode with squads you can add up to {TUNING.reinforcements.perMatch} bots, one every {TUNING.reinforcements.cooldownSeconds} s. The bottom of the screen shows the type that comes next; one key changes the type, one calls it in.</p>
       <h3>Tips</h3>
       <ul className="tips">
-        <li>The outside <strong>ladder</strong> to the floor-2 window is a shortcut for attackers.</li>
+        <li>The outside <strong>ladder</strong> to the floor-2 window opens once the floor-2 door is broken: a shortcut back into the fight.</li>
         <li>Walk off the edge of a <strong>stairwell opening</strong> (yellow marks) to drop one floor fast.</li>
         <li>Standing block stops high and mid attacks; hold <strong>down while blocking</strong> to stop lows. Overheads (air attacks, axe kick, bar smash) beat a crouching block.</li>
         <li>Hitting someone while they start an attack is a <strong>COUNTER</strong> (+20% damage). Long combos deal less per hit.</li>
@@ -181,6 +184,7 @@ export function SettingsScreen({ settings, onChange, onBack }: { settings: Setti
       </div>
       <Toggle id="mute" label="Mute (M)" checked={settings.muted} onChange={(v) => set('muted', v)} />
       <Toggle id="hints" label="Show control hints in game" checked={settings.showHints} onChange={(v) => set('showHints', v)} />
+      <Toggle id="closeCamera" label="Close camera (follows you)" checked={settings.closeCamera} onChange={(v) => set('closeCamera', v)} />
       <Toggle id="shake" label="Screen shake" checked={settings.screenShake} onChange={(v) => set('screenShake', v)} />
       <Toggle id="hc" label="High-contrast team colours" checked={settings.colorScheme === 'highContrast'} onChange={(v) => set('colorScheme', v ? 'highContrast' : 'standard')} />
       <Toggle id="fps" label="Show FPS" checked={settings.showFps} onChange={(v) => set('showFps', v)} />

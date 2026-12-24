@@ -1,3 +1,5 @@
+import type { BotTypeId } from '../config/botTypes';
+import type { CharacterId } from '../config/characters';
 import type { AiLevel, Controller, DummyBehavior, MapId, ObjectiveKind, Team, WeaponId } from '../sim/types';
 
 /**
@@ -69,6 +71,10 @@ export interface ModeDef {
 export interface SlotChoice {
   controller: Controller;
   weapon: WeaponId;
+  /** Fighter type; omitted = random (drawn by `drawFighters` when the battle starts). */
+  character?: CharacterId;
+  /** Bot types: up to three starters, then the first reinforcement; omitted = drawn with the fighters. */
+  squad?: BotTypeId[];
 }
 
 /** Everything a player can choose for a mode. `slots` is laid out team by team (slotTeams order). */

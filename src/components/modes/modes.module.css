@@ -426,3 +426,89 @@
   animation: pop 0.6s ease;
 }
 @keyframes pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+
+/* ---------- fighter select ---------- */
+.pickTitle { margin: 14px 0 12px; font-size: clamp(24px, 3.4vw, 40px); font-weight: 900; line-height: 1; text-transform: uppercase; }
+.pickTitle span { color: var(--team); }
+.slotStrip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.slotBtn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid #2b3242;
+  border-bottom: 3px solid var(--team);
+  border-radius: 10px;
+  background: #121722;
+  color: #d1d5db;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.slotBtn:hover, .slotBtn:focus-visible { border-color: var(--team); outline: none; }
+.slotBtn[aria-pressed='true'] { border-color: var(--team); background: color-mix(in srgb, var(--team) 24%, #121722); color: #fff; }
+.slotWho { font-weight: 900; color: #fff; }
+
+.pick { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.pickInfo { min-height: 560px; }
+.pickStage {
+  position: relative;
+  height: 230px;
+  margin: -20px -20px 14px;
+  padding: 12px;
+  border-bottom: 1px solid #222838;
+  border-radius: 16px 16px 0 0;
+  background: radial-gradient(80% 90% at 45% 100%, color-mix(in srgb, var(--team) 32%, transparent), transparent 75%);
+}
+.pickFigure { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pickHead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pickHead h2 { margin: 0; font-size: 28px; font-weight: 900; text-transform: uppercase; }
+.pickTag { margin: 6px 0 14px; color: #c7cbd4; }
+.stats { margin: 0 0 14px; display: grid; gap: 8px; font-size: 13px; }
+.stats > div { display: grid; grid-template-columns: 64px 1fr 56px; align-items: center; gap: 10px; }
+.stats dt { color: var(--muted); font-weight: 700; }
+.stats dd { margin: 0; text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
+.stats .statBar { height: 8px; border-radius: 999px; background: #1f2533; overflow: hidden; }
+.statBar span { display: block; height: 100%; border-radius: inherit; background: var(--team); transition: width 0.25s ease; }
+
+.fighters { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.fighter {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 172px;
+  padding: 10px 8px 12px;
+  border: 1px solid #232a3a;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #121722, #0b0e15);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.fighter:hover, .fighter:focus-visible { border-color: #fff; outline: none; }
+.fighter:focus-visible { box-shadow: 0 0 0 2px #fff; }
+.fighter[aria-pressed='true'] { border-color: var(--team); background: linear-gradient(180deg, color-mix(in srgb, var(--team) 30%, #121722), #0b0e15); }
+.fighterFigure { width: 100%; height: 104px; }
+.fighterName { font-size: 15px; font-weight: 900; }
+.fighterRole { font-size: 12px; color: var(--muted); }
+.fighterRandom { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 10px; min-height: 48px; padding: 6px; border-style: dashed; }
+.fighterGlyph { font-size: 24px; font-weight: 900; line-height: 1; color: var(--muted); }
+@media (max-width: 860px) {
+  .pick { grid-template-columns: 1fr; }
+  .pickInfo { min-height: 0; }
+}
+
+/* Squad selection */
+.budget { margin-left: auto; align-self: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fighter[aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
+.randomSquad { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block: 12px; }
+
+/* Weapon row on the fighter page. */
+.weapons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.weapons .hint { flex-basis: 100%; margin: 0; }

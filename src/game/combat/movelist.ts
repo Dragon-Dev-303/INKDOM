@@ -4,6 +4,7 @@
  * CONTRACT for UI code: only `MoveDoc`, `listMoveDocs` and `formatInputs` are public.
  */
 import { keyName, type Action, type Bindings } from '../config/controls';
+import { getWeapon } from '../config/weapons';
 import { MOVE_BY_ID, MOVES } from './moves';
 import type { MoveDef } from './types';
 
@@ -96,7 +97,7 @@ function properties(m: MoveDef): string[] {
 function requiresText(m: MoveDef): string | null {
   const parts: string[] = [];
   const w = m.requires?.weapons;
-  if (w) parts.push(w.map((x) => (x === 'FISTS' ? 'Unarmed' : x === 'SHORT_SWORD' ? 'Sword' : 'Iron bar')).join(' / '));
+  if (w) parts.push(w.length > 3 ? 'Any gun' : w.map((x) => (x === 'FISTS' ? 'Unarmed' : getWeapon(x).name)).join(' / '));
   if (m.cost?.energy) parts.push(m.cost.energy + ' energy');
   if (m.cost?.stamina) parts.push(m.cost.stamina + ' stamina');
   return parts.length ? parts.join(' · ') : null;

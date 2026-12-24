@@ -52,7 +52,7 @@ export const FEATURES: readonly FeatureDef[] = [
   { id: 'events', title: 'Events', route: '/events', group: 'world', status: 'preview', icon: '📅', description: 'World events, seasons and the calendar.', gdd: '§12 Events & seasons' },
   // Army
   { id: 'boss', title: 'Boss editor', route: '/boss', group: 'army', status: 'preview', icon: '👑', description: 'Class, attributes, equipment and abilities.', gdd: '§4, §6 Boss editor' },
-  { id: 'hangar', title: 'Bot hangar', route: '/hangar', group: 'army', status: 'preview', icon: '🤖', description: 'Bot types, personalities, weapons, skins and your squad.', gdd: '§5 Bots' },
+  { id: 'hangar', title: 'Bot hangar', route: '/hangar', group: 'army', status: 'live', icon: '🤖', description: 'Ten bot types: compare them and choose the squad that fights beside you.', gdd: '§5 Bots' },
   { id: 'commander', title: 'Commander', route: '/commander', group: 'army', status: 'preview', icon: '🎯', description: 'Tactical overlay: floor plan, orders and support calls.', gdd: '§3 Commander, §8 Support' },
   // Store
   { id: 'shop', title: 'Shop', route: '/shop', group: 'store', status: 'live', icon: '🛒', description: 'Points, cosmetics and purchase history.', gdd: '§10, Payments plan' },

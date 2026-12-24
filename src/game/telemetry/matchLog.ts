@@ -38,6 +38,7 @@ export class MatchLogger {
     this.push(0, 'match_start', {
       seed: state.seed, mode: c.mode, map: c.map, objective: c.rules.objective,
       p1Team: c.players[0]?.team, weapons: c.players.map((p) => p.weapon), controllers: c.players.map((p) => p.controller),
+      characters: c.players.map((p) => p.character ?? null),
     });
   }
 

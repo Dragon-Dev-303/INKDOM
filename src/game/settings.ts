@@ -5,6 +5,8 @@ export interface Settings {
   muted: boolean;
   showHints: boolean;
   screenShake: boolean;
+  /** Camera follows the player instead of showing the whole level. */
+  closeCamera: boolean;
   colorScheme: 'standard' | 'highContrast';
   showFps: boolean;
   shareStats: boolean;
@@ -16,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   muted: false,
   showHints: true,
   screenShake: true,
+  closeCamera: true,
   colorScheme: 'standard',
   showFps: false,
   shareStats: true,

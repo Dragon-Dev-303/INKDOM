@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WEAPONS } from '@/game/config/weapons';
 import { Sfx } from '@/game/audio/sfx';
 import { resolveLoadout, type ResolvedCosmetics } from '@/game/config/shop';
 import { OnlineGameController } from '@/game/OnlineGameController';
@@ -29,9 +30,6 @@ type StartMsg = Extract<ServerMsg, { t: 'start' }>;
 type QueueMsg = Extract<ServerMsg, { t: 'queue' }>;
 const ONLINE_MODES: ModeDef[] = MODES.filter((m) => m.online);
 const DEFAULT_MODE: ModeId = 'duel';
-const WEAPONS: { id: WeaponId; label: string }[] = [
-  { id: 'FISTS', label: 'Fists' }, { id: 'SHORT_SWORD', label: 'Sword' }, { id: 'IRON_BAR', label: 'Iron bar' },
-];
 
 /**
  * Online play (INKDOM_v2_Plan.md §4, INKDOM_Game_Modes_Plan.md §5/§8): pick a mode, then quick
@@ -307,16 +305,14 @@ function RoomCard({ room, me, mySeat, invite, send, onLeave }: {
                     </h4>
                     {i === mySeat ? (
                       <>
-                        <div className="segmented">
-                          {WEAPONS.map((w) => (
-                            <button key={w.id} className={`btn small${s.weapon === w.id ? ' active' : ''}`} onClick={() => send({ t: 'room.update', weapon: w.id })}>{w.label}</button>
-                          ))}
-                        </div>
+                        <select className="btn small" aria-label="Your weapon" value={s.weapon} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
+                          {WEAPONS.map((w) => <option key={w.id} value={w.id}>{w.icon} {w.name}</option>)}
+                        </select>
                         <button className={`btn${s.ready ? '' : ' primary'}`} onClick={() => send({ t: 'room.update', ready: !s.ready })}>{s.ready ? 'Not ready' : 'Ready'}</button>
                       </>
                     ) : (
                       <div className="muted small">
-                        {WEAPONS.find((w) => w.id === s.weapon)?.label}{s.connected ? '' : ' · disconnected'}
+                        {WEAPONS.find((w) => w.id === s.weapon)?.name}{s.connected ? '' : ' · disconnected'}
                         {room.seats.length === 2 && mySeat >= 0 && <> · <button className="link" onClick={() => send({ t: 'room.update', seat: i })}>swap sides</button></>}
                       </div>
                     )}

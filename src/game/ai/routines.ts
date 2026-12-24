@@ -3,12 +3,16 @@
  * sequence fed one press per chain window, so bots use exactly the same combo engine as
  * humans. Add personalities by adding weighted routine tables.
  */
-import { neutralStarter, canUse } from '../combat/resolver';
+import { GUN_IDS, gunOf, MELEE_IDS } from '../config/weapons';
+import { neutralStarter, canUse, starterMove } from '../combat/resolver';
 import { getMove } from '../combat/moves';
 import type { Button } from '../combat/types';
 import type { Fighter, WeaponId } from '../sim/types';
 
-export interface Routine { buttons: readonly Button[]; weight: number; weapons?: readonly WeaponId[]; energy?: number }
+/** `open` = how the first button is pressed: with a direction (F forward, D crouching) or in the air. */
+export interface Routine { buttons: readonly Button[]; weight: number; weapons?: readonly WeaponId[]; energy?: number; open?: 'F' | 'D' | 'AIR' }
+
+const COMBO2: readonly WeaponId[] = MELEE_IDS;
 
 export const ROUTINES: readonly Routine[] = [
   { buttons: ['P'], weight: 2.5 },
@@ -21,8 +25,14 @@ export const ROUTINES: readonly Routine[] = [
   { buttons: ['K', 'K'], weight: 1.4 },
   { buttons: ['K', 'K', 'K'], weight: 0.9 },
   { buttons: ['H'], weight: 0.6 },
-  { buttons: ['W'], weight: 2, weapons: ['SHORT_SWORD', 'IRON_BAR'] },
-  { buttons: ['W', 'W'], weight: 1.6, weapons: ['SHORT_SWORD', 'IRON_BAR'] },
+  { buttons: ['W'], weight: 3, weapons: COMBO2 },
+  { buttons: ['W', 'W'], weight: 4, weapons: COMBO2 },
+  { buttons: ['W'], weight: 4, weapons: GUN_IDS },
+  // Openers with a direction.
+  { buttons: ['P', 'K'], weight: 1.4, open: 'F' },
+  { buttons: ['K'], weight: 1, open: 'F' },
+  { buttons: ['K'], weight: 1.1, open: 'D' },
+  { buttons: ['P'], weight: 0.9, open: 'D' },
   { buttons: ['W', 'W', 'W'], weight: 1, weapons: ['SHORT_SWORD'] },
   { buttons: ['P', 'W'], weight: 0.8 },
   { buttons: ['P', 'S'], weight: 0.8, energy: 25 },
@@ -31,8 +41,9 @@ export const ROUTINES: readonly Routine[] = [
 
 /** Distance (centre to centre) at which the routine's first move connects. */
 export function routineRange(f: Fighter, r: Routine): number {
-  const m = neutralStarter(f, r.buttons[0]);
+  const m = starterMove(f, r.buttons[0], r.open);
   if (!m) return 0;
+  if (m.shot) return m.hit.reach;
   return 0.3 + m.hit.reach * f.scale + 0.3 + (m.dash ?? 0) * 0.8;
 }
 
@@ -40,7 +51,7 @@ export function usableRoutines(f: Fighter, dist: number): Routine[] {
   return ROUTINES.filter((r) => {
     if (r.weapons && !r.weapons.includes(f.weapon)) return false;
     if (r.energy && f.energy < r.energy) return false;
-    const first = neutralStarter(f, r.buttons[0]);
+    const first = starterMove(f, r.buttons[0], r.open);
     if (!first || !canUse(f, first)) return false;
     return routineRange(f, r) - 0.1 >= dist;
   });
@@ -48,6 +59,8 @@ export function usableRoutines(f: Fighter, dist: number): Routine[] {
 
 /** Typical engage distance for positioning: the fighter's main starter. */
 export function preferredRange(f: Fighter): number {
-  const main = neutralStarter(f, f.weapon === 'FISTS' ? 'P' : 'W') ?? getMove('jab');
+  const gun = gunOf(f.weapon);
+  if (gun && f.ammo > 0) return gun.idealRange;
+  const main = neutralStarter(f, f.weapon === 'FISTS' || gun ? 'P' : 'W') ?? getMove('jab');
   return 0.3 + 0.7 * (main?.hit.reach ?? 0.75) * f.scale;
 }

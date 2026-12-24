@@ -56,7 +56,7 @@ describe('squad behaviour', () => {
     // Remove the defenders.
     for (const f of s.fighters) if (f.team === 'DEFENDER') { f.action = 'DEAD'; f.respawnAt = Number.MAX_SAFE_INTEGER; f.deathTick = -1e6; }
     s.squads[0].command = 'ATTACK';
-    run(s, 60 * 60);
+    run(s, 80 * 60); // five doors to break on the way
     const bots = s.fighters.filter((f) => f.team === 'ATTACKER' && !f.isBoss);
     expect(bots.filter((b) => b.floor === 4).length).toBeGreaterThanOrEqual(2);
   });

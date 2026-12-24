@@ -1,5 +1,5 @@
 /**
- * Online protocol v2 (INKDOM_v2_Plan.md §4.2, INKDOM_Game_Modes_Plan.md §8). JSON messages over
+ * Online protocol v3: v2 plus floor doors, bot reserves and the two add-bot inputs (INKDOM_v2_Plan.md §4.2, INKDOM_Game_Modes_Plan.md §8). JSON messages over
  * one WebSocket, shared by the browser client and the Node game server. Pure types + validators:
  * no browser or Node APIs. Clients send intentions only (inputs, lobby choices); the server owns
  * the simulation, validates every setting against the mode registry and computes rewards.
@@ -10,7 +10,7 @@ import type { MatchResults } from '../sim/match';
 import type { GameEvent, MatchConfig, Team, WeaponId } from '../sim/types';
 import { AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, OBJECTIVES, WEAPON_IDS } from '../sim/types';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 4;
 /** Server simulation rate and snapshot rate. */
 export const SIM_HZ = 60;
 export const SNAPSHOT_EVERY_TICKS = 2; // 30 Hz
@@ -90,8 +90,8 @@ export interface EncodedState {
   m: number[];
   /** One numeric array per fighter, see FIGHTER_FIELDS in codec.ts. */
   f: number[][];
-  /** Objective state: team scores, squad orders per slot, CTF flags, territory zones. */
-  o?: { sc: number[]; sq: number[]; fl?: number[][]; zn?: number[][] };
+  /** Objective state: team scores, squad orders per slot, CTF flags, territory zones, siege doors, reserves, added bots [owner, type]. */
+  o?: { sc: number[]; sq: number[]; fl?: number[][]; zn?: number[][]; dr?: number[][]; sh?: number[][]; rs?: number[][]; ad?: number[][] };
 }
 
 // ---------------- validation (server side) ----------------
@@ -135,7 +135,7 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       return out;
     }
     case 'input':
-      return Number.isInteger(m.seq) && Number.isInteger(m.bits) && (m.bits as number) >= 0 && (m.bits as number) < 1 << 14
+      return Number.isInteger(m.seq) && Number.isInteger(m.bits) && (m.bits as number) >= 0 && (m.bits as number) < 1 << 15
         ? { t: 'input', seq: m.seq as number, bits: m.bits as number } : null;
     case 'ping':
       return typeof m.c === 'number' && Number.isFinite(m.c) ? { t: 'ping', c: m.c } : null;

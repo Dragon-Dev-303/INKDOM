@@ -1,3 +1,4 @@
+import { botKit } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
 import { inChainWindow } from '../combat/resolver';
 import type { Button } from '../combat/types';
@@ -5,8 +6,10 @@ import { nextRandom, randomInt } from '../core/rng';
 import type { LevelDef } from '../level/building';
 import { attackPhase, currentMove, isAlive, releaseTokensFor } from '../sim/combat';
 import { bodyBox, overlaps } from '../sim/physics';
+import { defendersInRoom, doorBetween, frontFloor, hasDoors, ladderOpen, nextDoor, siegeEntry } from '../sim/siege';
 import { spawnPoint } from '../sim/spawn';
-import { preferredRange, usableRoutines } from './routines';
+import { gunOf } from '../config/weapons';
+import { preferredRange, usableRoutines, type Routine } from './routines';
 import {
   EMPTY_INPUT, type AiLevel, type BotMemory, type DummyBehavior, type Fighter, type FloorId, type GameEvent, type InputFrame,
   type MatchState,
@@ -14,6 +17,8 @@ import {
 import { navigate, type NavGoal, type NavStep } from './nav';
 
 const AI = TUNING.ai;
+/** Distance gunners keep from a door they are shooting. */
+const BREACH_SHOT = 2.2;
 
 /** Skill of this AI fighter: the match's AI level for teams without a human, NORMAL otherwise. */
 function skill(state: MatchState, f: Fighter): (typeof TUNING.aiLevels)[AiLevel] {
@@ -27,7 +32,7 @@ export function createBotMemory(): BotMemory {
   return {
     fsm: 'IDLE', targetId: -1, reactionReadyTick: 0, nextDecisionTick: 0, blockUntil: 0, blockLow: false, routine: [], routineStep: 0,
     retreatUntil: 0, retreatCooldownUntil: 0, bestCost: Infinity, lastProgressTick: 0, stuckLevel: 0, goalKey: '',
-    prevUp: false,
+    prevUp: false, duckUntil: 0, footwork: 0, footworkUntil: 0,
   };
 }
 
@@ -74,23 +79,35 @@ function press(input: InputFrame, b: Button) {
 }
 
 /** Pick a weighted combo routine that reaches the target from here. */
-function chooseRoutine(state: MatchState, f: Fighter, dist: number): readonly Button[] | null {
+function chooseRoutine(state: MatchState, f: Fighter, dist: number): Routine | null {
   const options = usableRoutines(f, dist);
   if (!options.length) return null;
   const total = options.reduce((s, o) => s + o.weight, 0);
   let r = nextRandom(state) * total;
-  for (const o of options) { r -= o.weight; if (r <= 0) return o.buttons; }
-  return options[options.length - 1].buttons;
+  for (const o of options) { r -= o.weight; if (r <= 0) return o; }
+  return options[options.length - 1];
 }
 
-function visibleEnemies(state: MatchState, f: Fighter): Fighter[] {
+/** Press the first button of a routine, with its opening direction. */
+function startRoutine(mem: BotMemory, f: Fighter, r: Routine, input: InputFrame): void {
+  mem.routine = [...r.buttons];
+  mem.routineStep = 1;
+  press(input, r.buttons[0]);
+  if (r.open === 'D') input.down = true;
+  if (r.open === 'F') pressFacing(f.facing, input);
+}
+
+const jumpy = (f: Fighter) => (f.isBoss ? 1 : botKit(f.botType).jumpy);
+
+function visibleEnemies(state: MatchState, f: Fighter, level: LevelDef): Fighter[] {
   return state.fighters.filter(
-    (o) => o.team !== f.team && isAlive(o) && sameSurface(f, o) && Math.abs(o.pos.x - f.pos.x) <= AI.visionRange,
+    (o) => o.team !== f.team && isAlive(o) && sameSurface(f, o) && Math.abs(o.pos.x - f.pos.x) <= AI.visionRange
+      && !doorBetween(state, level, f.pos, o.pos),
   );
 }
 
-function pickTarget(state: MatchState, f: Fighter, mem: BotMemory): Fighter | null {
-  const enemies = visibleEnemies(state, f);
+function pickTarget(state: MatchState, f: Fighter, mem: BotMemory, level: LevelDef): Fighter | null {
+  const enemies = visibleEnemies(state, f, level);
   if (!enemies.length) return null;
   enemies.sort((a, b) => Math.abs(a.pos.x - f.pos.x) - Math.abs(b.pos.x - f.pos.x) || a.hp - b.hp);
   const best = enemies[0];
@@ -102,6 +119,9 @@ function pickTarget(state: MatchState, f: Fighter, mem: BotMemory): Fighter | nu
 /** Decide whether the bot may engage `target` under its current orders (plan §4.7.5). */
 function mayEngage(state: MatchState, f: Fighter, target: Fighter): boolean {
   const dx = Math.abs(target.pos.x - f.pos.x);
+  // Anyone in gun range is worth a bullet, whatever the orders (except while carrying a flag).
+  const gun = gunOf(f.weapon);
+  if (gun && f.ammo > 0 && dx <= gun.idealRange + 2 && !carriesFlag(state, f)) return true;
   // CTF: a flag carrier runs home (unless cornered); raiders push for the flag and only
   // fight what blocks their way; everyone hunts an enemy carrying their flag.
   if (state.config.rules.objective === 'CTF') {
@@ -221,6 +241,8 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
     if (!siege) return objectiveGoal(state, f, level);
     // CPU boss behaviour (practice mode and soak tests).
     if (f.team === 'ATTACKER') return { floor: 4, x: flagX + (state.tick % 600 < 300 ? -1 : 1) };
+    // Behind siege doors the defending boss commands from F4 and falls back to the flag.
+    if (hasDoors(state)) return frontFloor(state, level) < 4 ? { floor: 3, x: level.garrison?.[3] ?? flagX } : { floor: 4, x: flagX };
     const threat = state.capture.progress > 0
       || state.fighters.some((o) => o.team === 'ATTACKER' && isAlive(o) && o.floor >= 3);
     if (threat) return { floor: 4, x: flagX };
@@ -246,6 +268,33 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
       return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: 4, x: flagX + slot * 1.2 };
     }
   }
+}
+
+/** What an attacker does about the closed door ahead: clear its floor, or smash it. */
+function doorTask(state: MatchState, f: Fighter, level: LevelDef): { goal: NavGoal; breach: 1 | -1 | 0 } | null {
+  if (f.team !== 'ATTACKER' || !hasDoors(state)) return null;
+  const i = nextDoor(state);
+  if (i < 0) return null;
+  const g = level.gates![i];
+  const floor = Math.max(0, g.from) as FloorId;
+  const unlocked = state.doors[i].state === 'UNLOCKED';
+  const order = f.isBoss ? 'ATTACK' : state.squads[f.owner].command;
+  if (order === 'HOLD') return null;
+  if (order === 'FOLLOW') {
+    // Followers help with a door their boss stands at, or has started shooting from a distance.
+    const range = state.doors[i].hp < state.doors[i].maxHp ? 7 : 4;
+    const b = boss(state, f);
+    if (!unlocked || !isAlive(b) || b.floor !== floor || Math.abs(b.pos.x - g.rect.x0) > range) return null;
+  }
+  if (unlocked) {
+    const edge = g.dir > 0 ? g.rect.x0 : g.rect.x1;
+    // Gunners shoot the door from behind the ones with hammers.
+    const ranged = !!gunOf(f.weapon) && f.ammo > 0;
+    const back = ranged ? BREACH_SHOT : 0.45;
+    return { goal: { floor, x: edge - g.dir * (back + (ranged ? 0.55 : 0.16) * (f.id % 4)) }, breach: g.dir };
+  }
+  const guards = defendersInRoom(state, g).sort((a, b) => Math.abs(a.pos.x - f.pos.x) - Math.abs(b.pos.x - f.pos.x));
+  return { goal: { floor, x: guards[0]?.pos.x ?? level.garrison?.[floor] ?? 12 }, breach: 0 };
 }
 
 /** Training dummy input: stand still, or hold a guard facing the nearest enemy. */
@@ -289,7 +338,7 @@ function dropTokens(state: MatchState, f: Fighter, exceptTarget: number): void {
 }
 
 function forceRespawnBot(state: MatchState, f: Fighter, level: LevelDef): void {
-  const sp = spawnPoint(level, f.team, f.spawnSlot);
+  const sp = siegeEntry(state, level, f) ?? spawnPoint(level, f.team, f.spawnSlot);
   f.pos = { x: sp.x, y: sp.y };
   f.prevPos = { x: sp.x, y: sp.y };
   f.vel = { x: 0, y: 0 };
@@ -319,6 +368,8 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   // Mid-combo: feed the next button of the routine when the chain window opens.
   if (f.action === 'ATTACK' && mem.routineStep < mem.routine.length && inChainWindow(f)) {
     press(input, mem.routine[mem.routineStep++]);
+    // After a full string, sometimes step back out.
+    if (mem.routineStep === mem.routine.length && nextRandom(state) < 0.35) { mem.footwork = 1; mem.footworkUntil = tick + 40; }
     resetStuck(mem, tick);
     return input;
   }
@@ -326,14 +377,19 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   if (f.action !== 'NONE' && f.action !== 'BLOCK') { resetStuck(mem, tick); return input; }
   mem.routine = [];
   mem.routineStep = 0;
+  if (tick < mem.duckUntil && f.mode === 'GROUND') { input.down = true; return input; }
   if (tick < mem.blockUntil) { input.block = true; input.down = mem.blockLow; return input; }
 
   const decide = tick >= mem.nextDecisionTick;
   if (decide) mem.nextDecisionTick = tick + AI.decisionInterval;
 
+  // --- Gunfire: duck, jump, block or roll out of the way ---
+  if (decide && f.mode === 'GROUND' && dodgeFire(state, f, mem, input)) return input;
+
   // --- Retreat check ---
-  if (decide && tick >= mem.retreatCooldownUntil && f.hp < f.maxHp * AI.retreatHpFraction) {
-    const close = visibleEnemies(state, f).filter((e) => Math.abs(e.pos.x - f.pos.x) <= 3).length;
+  if (decide && tick >= mem.retreatCooldownUntil && f.hp < f.maxHp * AI.retreatHpFraction
+    && (f.isBoss || !botKit(f.botType).fearless)) {
+    const close = visibleEnemies(state, f, level).filter((e) => Math.abs(e.pos.x - f.pos.x) <= 3).length;
     if (close >= 2) {
       mem.retreatUntil = tick + AI.retreatTicks;
       mem.retreatCooldownUntil = tick + AI.retreatCooldownTicks;
@@ -341,7 +397,7 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   }
   if (tick < mem.retreatUntil) {
     mem.fsm = 'RETREAT';
-    const enemies = visibleEnemies(state, f);
+    const enemies = visibleEnemies(state, f, level);
     const nearest = enemies.sort((a, b) => Math.abs(a.pos.x - f.pos.x) - Math.abs(b.pos.x - f.pos.x))[0];
     const away = nearest ? (f.pos.x >= nearest.pos.x ? 1 : -1) : f.facing;
     const r = navigate(level, f, { floor: f.floor, x: f.pos.x + away * 4 }, false, AI.nodeReach);
@@ -353,7 +409,7 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   // --- Target selection ---
   let target: Fighter | null = mem.targetId >= 0 ? state.fighters[mem.targetId] : null;
   if (decide) {
-    const t = pickTarget(state, f, mem);
+    const t = pickTarget(state, f, mem, level);
     if (t && t.id !== mem.targetId) {
       const sk = skill(state, f);
       mem.reactionReadyTick = tick + randomInt(state, sk.reactionMin, sk.reactionMax);
@@ -371,12 +427,23 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   }
 
   // --- Move to command goal ---
-  const goal = commandGoal(state, f, level);
+  const task = doorTask(state, f, level);
+  const goal = task?.goal ?? commandGoal(state, f, level);
   if (!goal) { mem.fsm = 'IDLE'; resetStuck(mem, tick); return input; }
   mem.fsm = f.isBoss || state.squads[f.owner]?.command !== 'FOLLOW' ? 'MOVE' : 'FOLLOW';
   const allowDrops = !isSiege(state) || f.team === 'DEFENDER';
-  const r = navigate(level, f, goal, allowDrops, AI.nodeReach);
-  if (r.step.kind === 'arrived' || r.cost < 1) {
+  const r = navigate(level, f, goal, allowDrops, AI.nodeReach, !ladderOpen(state, level, f));
+  if (task?.breach && f.mode === 'GROUND' && f.floor === goal.floor && Math.abs(goal.x - f.pos.x) <= 0.4) {
+    mem.fsm = 'ATTACK';
+    resetStuck(mem, tick);
+    if (f.facing !== task.breach) pressFacing(task.breach, input);
+    else if (decide && nextRandom(state) < AI.attackChancePerDecision) {
+      const routine = chooseRoutine(state, f, gunOf(f.weapon) ? BREACH_SHOT : 0.9);
+      if (routine) startRoutine(mem, f, routine, input);
+    }
+    return input;
+  }
+  if (r.step.kind === 'arrived' || (r.cost < 1 && !task?.breach)) {
     mem.fsm = 'IDLE';
     resetStuck(mem, tick);
     return input;
@@ -414,7 +481,7 @@ function fightInput(
         input.dodgePressed = true;
         return input;
       }
-      if (roll < AI.dodgeChance * sk.dodge + AI.blockChance * sk.block) {
+      if (roll < AI.dodgeChance * sk.dodge + AI.blockChance * sk.block * (f.isBoss ? 1 : botKit(f.botType).blockBias)) {
         mem.blockUntil = tick + (def.frames.startup - target.actionTick) + def.frames.active + 2;
         input.block = true;
         mem.blockLow = def.hit.height === 'low';
@@ -424,15 +491,37 @@ function fightInput(
     }
   }
 
+  if (gunOf(f.weapon) && f.ammo > 0) return gunInput(state, f, dist, towards, mem, decide, input, level);
+
   if (!hasToken) {
-    // Wait outside the brawl.
-    const want = AI.circleDistance;
+    // Wait outside the brawl, never quite standing still.
+    if (tick >= mem.footworkUntil) {
+      mem.footwork = (randomInt(state, 0, 2) - 1) as -1 | 0 | 1;
+      mem.footworkUntil = tick + randomInt(state, 15, 40);
+    }
+    const want = AI.circleDistance + mem.footwork * 0.7;
     if (dist < want - 0.3) moveAlong(f, away, input, level);
     else if (dist > want + 0.6) moveAlong(f, towards, input, level);
     else if (f.facing !== towards && f.mode !== 'STAIR') pressFacing(towards, input);
     return input;
   }
 
+  // Now and then a melee fighter leaps in with a flying attack.
+  if (f.mode === 'AIR' && !f.grounded) {
+    if (dist > 0.6) pressFacing(towards, input);
+    if (dist < 1.5 && f.vel.y < 4 && f.facing === towards) press(input, f.id % 2 ? 'K' : 'P');
+    return input;
+  }
+  if (decide && f.mode === 'GROUND' && dist > 1.8 && dist < 3.4 && nextRandom(state) < AI.leapChance * jumpy(f)) {
+    pressFacing(towards, input);
+    input.jumpPressed = true;
+    return input;
+  }
+  // Hit-and-run: hop back out after a string instead of standing in front of the target.
+  if (tick < mem.footworkUntil && mem.footwork !== 0 && dist < 2.6) { moveAlong(f, away, input, level); return input; }
+
+  // Fighters pass through each other: step back out when standing inside the target.
+  if (dist < 0.35 && f.mode === 'GROUND') { moveAlong(f, (f.id % 2 ? towards : away), input, level); return input; }
   const desired = preferredRange(f);
   if (dist > desired + 0.25) {
     moveAlong(f, towards, input, level);
@@ -442,12 +531,68 @@ function fightInput(
 
   if (decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
     const routine = chooseRoutine(state, f, dist);
-    if (routine) {
-      mem.routine = [...routine];
-      mem.routineStep = 1;
-      press(input, routine[0]);
-    }
+    if (routine) startRoutine(mem, f, routine, input);
   }
+  return input;
+}
+
+/** React to a bullet or rocket about to arrive. One decision per approach, so nobody dodges everything. */
+function dodgeFire(state: MatchState, f: Fighter, mem: BotMemory, input: InputFrame): boolean {
+  if (!state.shots.length) return false;
+  const shot = state.shots.find((s) => {
+    if (state.fighters[s.owner]?.team === f.team || Math.abs(s.y - f.pos.y - 1) > 1.4) return false;
+    const eta = (f.pos.x - s.x) / s.vx;
+    return eta > 0 && eta < 0.35;
+  });
+  if (!shot) return false;
+  const roll = nextRandom(state);
+  const p = AI.dodgeFireChance * skill(state, f).dodge;
+  if (roll < p * 0.5) { mem.duckUntil = state.tick + 22; input.down = true; return true; }
+  if (roll < p * (0.5 + 0.3 * jumpy(f))) { input.jumpPressed = true; return true; }
+  if (roll < p * 1.4) {
+    if (f.facing === Math.sign(shot.vx)) { pressFacing(-f.facing as 1 | -1, input); return true; }
+    mem.blockUntil = state.tick + 16;
+    mem.blockLow = false;
+    input.block = true;
+    return true;
+  }
+  return false;
+}
+
+/** Gunners keep their distance: back off when crowded, close in when far, side-step between shots. */
+function gunInput(
+  state: MatchState, f: Fighter, dist: number, towards: 1 | -1, mem: BotMemory, decide: boolean, input: InputFrame, level: LevelDef,
+): InputFrame {
+  const tick = state.tick;
+  const away: 1 | -1 = towards === 1 ? -1 : 1;
+  const ideal = gunOf(f.weapon)!.idealRange;
+  const sk = skill(state, f);
+  if (f.mode === 'STAIR') {
+    if (f.facing !== towards) { pressFacing(towards, input); return input; }
+  } else if (dist < 1.1 && decide && nextRandom(state) < 0.55) {
+    // Someone in your face: kick them away, or roll back.
+    if (f.facing !== towards) { pressFacing(towards, input); return input; }
+    if (nextRandom(state) < 0.35 && f.stamina > 40) input.dodgePressed = true;
+    else press(input, 'K');
+    return input;
+  } else if (dist > ideal + 2.5) {
+    moveAlong(f, towards, input, level);
+    return input;
+  }
+  if (decide && tick >= mem.footworkUntil) {
+    const r = nextRandom(state);
+    mem.footwork = r < 0.4 ? 0 : dist < ideal - 0.5 ? away : dist > ideal + 0.5 ? towards : r < 0.7 ? 1 : -1;
+    mem.footworkUntil = tick + randomInt(state, 10, 26);
+    if (mem.footwork !== 0 && nextRandom(state) < 0.12 * jumpy(f)) input.jumpPressed = true;
+  }
+  const ready = decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.shootChancePerDecision * sk.attack;
+  if (ready) {
+    if (f.facing !== towards) { pressFacing(towards, input); mem.footworkUntil = tick; mem.footwork = 0; return input; }
+    press(input, 'W');
+    return input;
+  }
+  if (mem.footwork !== 0 && f.mode !== 'STAIR') moveAlong(f, mem.footwork, input, level);
+  else if (f.facing !== towards) pressFacing(towards, input);
   return input;
 }
 

@@ -1,5 +1,5 @@
+import { getServerSupabase } from '@/lib/server/auth';
 import { json } from '@/lib/server/http';
-import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 import { clientKey, rateLimited } from '@/lib/server/validate';
 import { normalizeUsername, usernameProblem } from '@/lib/usernames';
 
@@ -9,10 +9,10 @@ export async function GET(req: Request) {
   const raw = new URL(req.url).searchParams.get('u') ?? '';
   const problem = usernameProblem(raw);
   if (problem) return json({ available: false, problem });
-  const db = getSupabaseAdmin();
-  // Without the wallet database the check can't run; sign-up still works (the trigger de-duplicates).
-  if (!db) return json({ available: true, problem: null, unchecked: true });
-  const { data, error } = await db.from('profiles').select('user_id').eq('username', normalizeUsername(raw)).limit(1);
-  if (error) return json({ available: true, problem: null, unchecked: true });
-  return json({ available: (data ?? []).length === 0, problem: (data ?? []).length ? 'Already taken' : null });
+  // A yes/no database function open to visitors, so the check needs no service key.
+  const db = await getServerSupabase();
+  const { data, error } = db ? await db.rpc('username_available', { p_username: normalizeUsername(raw) }) : { data: null, error: null };
+  // If the check can't run, sign-up still works (the database keeps names unique).
+  if (error || typeof data !== 'boolean') return json({ available: true, problem: null, unchecked: true });
+  return json({ available: data, problem: data ? null : 'Already taken' });
 }

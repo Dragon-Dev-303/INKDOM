@@ -16,6 +16,10 @@ export const GUARD: Pose = {
 export const ARMED_IDLE: Pose = {
   torso: 0.05, neck: 0, aF: 0.35, eF: 0.9, aB: -0.15, eB: 0.5, hF: 0.12, kF: 0.12, hB: -0.12, kB: 0.12, wpn: -1.1, lie: 0, drop: 0, shift: 0,
 };
+/** Gun held ready in front of the chest, barrel level. */
+export const GUN_IDLE: Pose = {
+  torso: 0.1, neck: -0.05, aF: 0.75, eF: 0.95, aB: 0.9, eB: 0.6, hF: 0.26, kF: 0.24, hB: -0.24, kB: 0.18, wpn: -0.13, lie: 0, drop: 0.03, shift: 0,
+};
 export const CROUCH: Partial<Pose> = { drop: 0.42, torso: 0.3, hF: 0.85, kF: 1.75, hB: -0.25, kB: 1.4, aF: 0.6, eF: 2.1, aB: 0.95, eB: 1.8 };
 export const BLOCK_HIGH: Partial<Pose> = { aF: 1.3, eF: 1.9, aB: 1.1, eB: 2.0, torso: -0.05, drop: 0.08, hF: 0.25, kF: 0.5, hB: -0.25, kB: 0.5, wpn: -1.6 };
 export const BLOCK_LOW: Partial<Pose> = { ...CROUCH, aF: 1.0, eF: 1.1, aB: 0.8, eB: 1.2, torso: 0.15 };
@@ -58,6 +62,11 @@ export const AUTHORED_CLIPS: Record<string, Clip> = {
   sword_thrust: strike('sword_thrust', { aF: 0.6, eF: 2.0, wpn: -0.9, torso: -0.1 }, { aF: 1.6, eF: 0.0, wpn: 0, torso: 0.42, hF: 0.62, kF: 0.6, hB: -0.5, kB: 0.1, drop: 0.16 }, { source: A, snap: 'aF' }),
   bar_smash: strike('bar_smash', { aF: 3.5, eF: 0.3, aB: 3.3, eB: 0.5, torso: -0.15, wpn: 0 }, { aF: 1.0, eF: 0.1, aB: 0.9, eB: 0.2, torso: 0.35, hF: 0.45, kF: 0.5, wpn: 0 }, { windT: 0.3, source: A }),
   bar_sweep: strike('bar_sweep', { aF: 0.2, eF: 0.2, aB: 0.1, eB: 0.3, torso: 0.1, wpn: 0.2, drop: 0.2 }, { aF: 1.0, eF: 0.3, aB: 0.9, eB: 0.3, torso: 0.62, wpn: 0.9, drop: 0.36, hF: 0.8, kF: 1.4 }, { source: A }),
+  bat_swing: strike('bat_swing', { aF: 2.7, eF: 0.9, wpn: 0.7, torso: -0.28, hF: 0.4, kF: 0.6, hB: -0.35, kB: 0.4 }, { aF: 1.5, eF: 0.05, wpn: 0.05, torso: 0.34, hF: 0.55, kF: 0.5, hB: -0.45, kB: 0.1, drop: 0.08 }, { source: A }),
+  bat_homer: strike('bat_homer', { aF: -0.95, eF: 0.4, wpn: -0.5, torso: -0.38, neck: 0.2, drop: 0.2, hF: 0.3, kF: 0.9, hB: -0.5, kB: 0.9 }, { aF: 2.15, eF: 0.1, wpn: 0.1, torso: 0.02, neck: -0.2, hF: 0.6, kF: 0.35, hB: -0.6, kB: 0.1 }, { windT: 0.3, source: A }),
+  gun_shot: strike('gun_shot', { aF: 1.3, eF: 0.3, aB: 1.3, eB: 0.4, wpn: -0.03, torso: 0.06 }, { aF: 1.57, eF: 0, aB: 1.5, eB: 0.15, wpn: 0, torso: 0.02, hF: 0.4, kF: 0.4, hB: -0.4, kB: 0.1, shift: 0 }, { source: A, extra: [
+    { t: 0.66, pose: { aF: 1.95, eF: 0.45, aB: 1.8, eB: 0.6, wpn: 0.1, torso: -0.22, neck: 0.1, hF: 0.4, kF: 0.3, hB: -0.45, kB: 0.3, shift: -0.12 }, ease: 'out' },
+  ] }),
   // Stances (loops)
   guard_idle: { id: 'guard_idle', source: A, contact: 0, release: 0, loop: true, keys: [
     { t: 0, pose: {} }, { t: 0.5, pose: { drop: 0.09, torso: 0.15, aB: 0.9, aF: 0.58 } }, { t: 1, pose: {} },

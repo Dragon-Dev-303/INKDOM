@@ -35,6 +35,8 @@ export class GameController {
   private renderer: Renderer;
   private input = new KeyboardInput();
   private fx = new Fx();
+  /** Player slots on this keyboard: the camera keeps them in view. */
+  private humans: number[] = [];
   private state!: MatchState;
   private logger!: MatchLogger;
   private raf = 0;
@@ -110,6 +112,7 @@ export class GameController {
   private loadControls(config: MatchConfig): void {
     const humans = config.players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0);
     const schemes: SchemeId[] = humans.length <= 1 ? ['solo'] : ['localP1', 'localP2'];
+    this.humans = humans.slice(0, 2);
     this.bindings = config.players.map(() => null);
     humans.slice(0, 2).forEach((slot, n) => { this.bindings[slot] = loadBindings(schemes[n]); });
     this.hints = this.bindings.map((b) => (b ? controlLabels(b) : null));
@@ -215,6 +218,7 @@ export class GameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: this.hints,
+      follow: this.settings.closeCamera ? this.humans : undefined,
     });
     this.presenter.prune(nowMs);
 

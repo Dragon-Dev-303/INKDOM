@@ -1,3 +1,4 @@
+import { fighterKit } from '../config/botTypes';
 import { DT, TUNING } from '../config/tuning';
 import { floorFromY, type LevelDef } from '../level/building';
 import type { AABB, Fighter, GameEvent, InputFrame } from './types';
@@ -90,7 +91,7 @@ export function groundProbe(level: LevelDef, f: Fighter): boolean {
 }
 
 export function runSpeed(f: Fighter): number {
-  return f.isBoss ? M.bossRunSpeed : M.botRunSpeed;
+  return (f.isBoss ? M.bossRunSpeed : M.botRunSpeed) * fighterKit(f).speed;
 }
 
 function enterStair(level: LevelDef, f: Fighter, idx: number, atTop: boolean) {
@@ -262,7 +263,7 @@ export function updateLocomotion(
 
   // Jump (with coyote time and input buffer).
   if (actionable && f.buffer.jump > 0 && (f.grounded || tick - f.lastGroundedTick <= M.coyoteTicks)) {
-    f.vel.y = M.jumpVelocity;
+    f.vel.y = M.jumpVelocity * fighterKit(f).jump;
     f.grounded = false;
     f.buffer.jump = 0;
     f.lastGroundedTick = -1000;
@@ -285,26 +286,6 @@ export function updateLocomotion(
     f.stride += Math.abs(f.pos.x - x0);
   } else {
     f.mode = 'AIR';
-  }
-}
-
-/** Gentle push between overlapping enemies so bodies never fully block stairs (plan §5.6.3). */
-export function separateEnemies(level: LevelDef, fighters: Fighter[]): void {
-  for (let i = 0; i < fighters.length; i++) {
-    const a = fighters[i];
-    if (a.action === 'DEAD' || a.mode === 'LADDER' || a.mode === 'STAIR') continue;
-    for (let j = i + 1; j < fighters.length; j++) {
-      const b = fighters[j];
-      if (b.team === a.team || b.action === 'DEAD' || b.mode === 'LADDER' || b.mode === 'STAIR') continue;
-      if (Math.abs(a.pos.y - b.pos.y) > 1.2) continue;
-      const dx = b.pos.x - a.pos.x;
-      const overlap = 2 * HW - Math.abs(dx);
-      if (overlap <= 0) continue;
-      const sign = dx !== 0 ? Math.sign(dx) : a.id < b.id ? 1 : -1;
-      const push = Math.min(overlap / 2, M.separationMaxPerTick);
-      moveX(level, a, -push * sign);
-      moveX(level, b, push * sign);
-    }
   }
 }
 

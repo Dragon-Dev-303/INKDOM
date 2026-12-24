@@ -1,32 +1,131 @@
 import { TUNING } from '../config/tuning';
+import type { AABB, WeaponId } from '../sim/types';
 
-interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; active: boolean }
-interface Marker { x: number; y: number; text: string; color: string; life: number; max: number }
+/** dot = square speck, spark = streak along its path, smoke = growing puff. */
+type Kind = 'dot' | 'spark' | 'smoke';
+interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; kind: Kind; active: boolean }
+interface Marker { x: number; y: number; text: string; color: string; life: number; max: number; size: number; tilt: number }
+/** Expanding ring or muzzle flash. */
+interface Burst { x: number; y: number; r: number; dir: number; kind: 'ring' | 'flash' | 'star'; color: string; life: number; max: number }
+/** A dropped weapon tumbling away. */
+interface Prop { weapon: WeaponId; x: number; y: number; vx: number; vy: number; dir: number; spin: number; life: number }
+
+const HIT_WORDS = ['POW!', 'WHAM!', 'BAM!', 'SMACK!', 'KAPOW!', 'OOF!'];
+const pick = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 
 /** Pooled particles, floating markers and screen shake (plan §4.9, §5.8). Render-side only. */
 export class Fx {
   private pool: Particle[] = Array.from({ length: TUNING.fx.maxParticles }, () => ({
-    x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 0.05, active: false,
+    x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 0.05, kind: 'dot', active: false,
   }));
   markers: Marker[] = [];
+  bursts: Burst[] = [];
+  props: Prop[] = [];
+  private shakePower = 1;
   shakeTime = 0;
   shakeEnabled = true;
 
-  private spawn(x: number, y: number, vx: number, vy: number, life: number, color: string, size: number) {
+  private spawn(x: number, y: number, vx: number, vy: number, life: number, color: string, size: number, kind: Kind = 'dot') {
     const p = this.pool.find((q) => !q.active);
     if (!p) return;
-    Object.assign(p, { x, y, vx, vy, life, max: life, color, size, active: true });
+    Object.assign(p, { x, y, vx, vy, life, max: life, color, size, kind, active: true });
   }
 
   hit(x: number, y: number, heavy: boolean, blocked: boolean) {
     const n = heavy ? 14 : 8;
+    this.bursts.push({ x, y, r: heavy ? 0.75 : 0.42, dir: Math.random() * 6, kind: 'star', color: blocked ? '#7dd3fc' : heavy ? '#fb923c' : '#fde047', life: 0.13, max: 0.13 });
     const color = blocked ? '#BFD7FF' : '#FFE08A';
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 2 + Math.random() * (heavy ? 6 : 4);
-      this.spawn(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 0.25 + Math.random() * 0.2, color, heavy ? 0.07 : 0.05);
+      const sp = 4 + Math.random() * (heavy ? 9 : 5);
+      this.spawn(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 0.16 + Math.random() * 0.18, color, heavy ? 0.07 : 0.05, 'spark');
     }
-    if (heavy && this.shakeEnabled) this.shakeTime = TUNING.fx.shakeTicks / 60;
+    if (heavy) this.shake(1);
+  }
+
+  private shake(power: number) {
+    if (!this.shakeEnabled) return;
+    this.shakePower = this.shakeTime > 0 ? Math.max(this.shakePower, power) : power;
+    this.shakeTime = (TUNING.fx.shakeTicks * (0.7 + 0.5 * power)) / 60;
+  }
+
+  /** Rising damage number, thrown the way the victim flies. */
+  damage(x: number, y: number, amount: number, blocked: boolean) {
+    const n = Math.round(amount);
+    if (n < 1 && !blocked) return;
+    this.marker(x + (Math.random() - 0.5) * 0.5, y, blocked ? 'BLOCK' : `-${n}`, blocked ? '#7dd3fc' : n >= 12 ? '#ff5533' : '#ffd166', 0.7, blocked ? 0.3 : 0.34 + Math.min(0.3, n / 60));
+  }
+
+  /** Comic-book word on a big hit. */
+  word(x: number, y: number, text?: string, color = '#fde047') {
+    this.marker(x, y, text ?? pick(HIT_WORDS), color, 0.65, 0.62, (Math.random() - 0.5) * 0.5);
+  }
+
+  private marker(x: number, y: number, text: string, color: string, life: number, size: number, tilt = 0) {
+    this.markers.push({ x, y, text, color, life, max: life, size, tilt });
+    if (this.markers.length > 28) this.markers.shift();
+  }
+
+  /** Muzzle flash, smoke and a spent case. */
+  muzzle(x: number, y: number, dir: 1 | -1, aim: number, big: boolean) {
+    this.bursts.push({ x, y, r: big ? 0.6 : 0.36, dir: dir > 0 ? -aim : Math.PI + aim, kind: 'flash', color: '#ffe08a', life: 0.07, max: 0.07 });
+    for (let i = 0; i < (big ? 5 : 2); i++) this.spawn(x, y, dir * (0.5 + Math.random() * 2), 0.4 + Math.random(), 0.35 + Math.random() * 0.25, '#cbd5e1', 0.09, 'smoke');
+    this.spawn(x - dir * 0.4, y, -dir * (1.5 + Math.random() * 1.5), 3 + Math.random() * 2, 0.6, '#e0a93b', 0.07);
+    if (big) this.shake(0.7);
+  }
+
+  impact(x: number, y: number) {
+    for (let i = 0; i < 4; i++) this.spawn(x, y, (Math.random() - 0.5) * 6, (Math.random() - 0.3) * 6, 0.18, '#fde68a', 0.05, 'spark');
+    this.spawn(x, y, 0, 0.5, 0.4, '#9ca3af', 0.1, 'smoke');
+  }
+
+  explosion(x: number, y: number, r: number) {
+    this.bursts.push({ x, y, r, dir: 0, kind: 'ring', color: '#fb923c', life: 0.3, max: 0.3 }, { x, y, r: r * 0.95, dir: Math.random() * 6, kind: 'star', color: '#fde047', life: 0.16, max: 0.16 });
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 3 + Math.random() * 10;
+      this.spawn(x, y, Math.cos(a) * sp, Math.abs(Math.sin(a)) * sp, 0.3 + Math.random() * 0.3, i % 2 ? '#fb923c' : '#fde047', 0.08, 'spark');
+    }
+    for (let i = 0; i < 10; i++) this.spawn(x + (Math.random() - 0.5) * r, y + (Math.random() - 0.5) * r, (Math.random() - 0.5) * 2, 1 + Math.random() * 2, 0.6 + Math.random() * 0.5, i % 3 ? '#6b7280' : '#374151', 0.28, 'smoke');
+    this.word(x, y + r + 0.3, 'KABOOM!', '#fb923c');
+    this.shake(2.4);
+  }
+
+  rocketSmoke(x: number, y: number) {
+    this.spawn(x, y, (Math.random() - 0.5) * 0.6, 0.3, 0.45, '#9ca3af', 0.12, 'smoke');
+  }
+
+  dust(x: number, y: number) {
+    for (let i = 0; i < 5; i++) this.spawn(x + (Math.random() - 0.5) * 0.6, y + 0.08, (Math.random() - 0.5) * 3, 0.5 + Math.random(), 0.3 + Math.random() * 0.15, '#9ca3af', 0.09, 'smoke');
+  }
+
+  /** A weapon leaves its owner's hand. */
+  drop(weapon: WeaponId, x: number, y: number, vx: number) {
+    if (weapon === 'FISTS') return;
+    this.props.push({ weapon, x, y, vx: vx * 0.7 + (Math.random() - 0.5) * 3, vy: 6 + Math.random() * 4, dir: Math.random() * 6, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 10), life: 3 });
+    if (this.props.length > 10) this.props.shift();
+  }
+
+  /** Dropped weapons fall, bounce and come to rest on the level's floors. */
+  settleProps(solids: readonly AABB[], dt: number) {
+    for (const p of this.props) {
+      p.life -= dt;
+      p.vy -= 26 * dt;
+      const y0 = p.y;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.dir += p.spin * dt;
+      const s = solids.find((b) => p.x > b.x0 && p.x < b.x1 && p.y - 0.06 < b.y1 && p.y > b.y0);
+      if (!s) continue;
+      if (y0 >= s.y1 && p.vy < 0) {
+        p.y = s.y1 + 0.06;
+        p.vy = p.vy < -3 ? -p.vy * 0.4 : 0;
+        p.vx *= 0.6;
+        p.spin *= 0.5;
+        if (p.vy === 0) { p.spin = 0; p.dir = Math.round(p.dir / Math.PI) * Math.PI; }
+      } else { p.x -= p.vx * dt * 1.5; p.vx *= -0.4; }
+    }
+    this.props = this.props.filter((p) => p.life > 0);
   }
 
   /** Cosmetic attack trail: a couple of short-lived particles at the weapon tip. */
@@ -44,13 +143,21 @@ export class Fx {
     }
   }
 
+  /** A door bursting: planks fly the way the attackers push. */
+  splinters(x: number, y: number, dir: number, n: number) {
+    for (let i = 0; i < n; i++) {
+      this.spawn(x, y + (Math.random() - 0.4) * 2, dir * (1 + Math.random() * 6), 1 + Math.random() * 5, 0.4 + Math.random() * 0.5, i % 3 ? '#8a6234' : '#c9a227', 0.06 + Math.random() * 0.1);
+    }
+    if (n > 10) this.shake(1.6);
+  }
+
   ko(x: number, y: number) {
-    this.markers.push({ x, y: y + 2.2, text: 'KO', color: '#FFFFFF', life: 1.4, max: 1.4 });
-    if (this.shakeEnabled) this.shakeTime = TUNING.fx.shakeTicks / 60;
+    this.marker(x, y + 2.2, 'KO!', '#FFFFFF', 1.2, 0.8, (Math.random() - 0.5) * 0.4);
+    this.shake(1.3);
   }
 
   text(x: number, y: number, text: string, color: string) {
-    this.markers.push({ x, y, text, color, life: 1, max: 1 });
+    this.marker(x, y, text, color, 1, 0.42);
   }
 
   update(dt: number) {
@@ -58,18 +165,20 @@ export class Fx {
       if (!p.active) continue;
       p.life -= dt;
       if (p.life <= 0) { p.active = false; continue; }
-      p.vy -= 12 * dt;
+      if (p.kind !== 'smoke') p.vy -= 12 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
     }
     for (const m of this.markers) { m.life -= dt; m.y += 0.6 * dt; }
     this.markers = this.markers.filter((m) => m.life > 0);
+    for (const b of this.bursts) b.life -= dt;
+    this.bursts = this.bursts.filter((b) => b.life > 0);
     this.shakeTime = Math.max(0, this.shakeTime - dt);
   }
 
   shakeOffset(): { x: number; y: number } {
     if (this.shakeTime <= 0) return { x: 0, y: 0 };
-    const a = TUNING.fx.shakeAmount;
+    const a = TUNING.fx.shakeAmount * this.shakePower;
     return { x: (Math.random() * 2 - 1) * a, y: (Math.random() * 2 - 1) * a };
   }
 
@@ -84,6 +193,8 @@ export class Fx {
   clear() {
     for (const p of this.pool) p.active = false;
     this.markers = [];
+    this.bursts = [];
+    this.props = [];
     this.shakeTime = 0;
   }
 }

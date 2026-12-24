@@ -1,19 +1,21 @@
 /**
  * Binary-friendly encodings for the online protocol (INKDOM_v2_Plan.md §4.2, T-N01):
- * InputFrame ⇄ 14-bit mask, MatchState → compact numeric snapshot → applied onto a client
+ * InputFrame ⇄ 15-bit mask, MatchState → compact numeric snapshot → applied onto a client
  * MatchState. Only render-relevant fields travel; AI memory, RNG and input logs stay on the server.
  */
 import { MOVES } from '../combat/moves';
+import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
-  ActionState, CaptureState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
+  ActionState, CaptureState, DoorState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
 } from '../sim/types';
 import { EMPTY_INPUT, TEAMS } from '../sim/types';
+import { addBot, startingBots } from '../sim/match';
 import type { EncodedState } from './protocol';
 
 // ---------------- input bitmask ----------------
 const INPUT_KEYS: readonly (keyof InputFrame)[] = [
   'left', 'right', 'up', 'down', 'jumpPressed', 'punchPressed', 'kickPressed', 'heavyPressed',
-  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed',
+  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed',
 ];
 /** Edge-triggered fields (must never be dropped; merged when frames are coalesced). */
 export const PRESS_KEYS: readonly (keyof InputFrame)[] = INPUT_KEYS.filter((k) => k.endsWith('Pressed'));
@@ -47,6 +49,8 @@ const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
 const MOVE_IDS: readonly string[] = MOVES.map((m) => m.id);
 const REASONS: readonly EndReason[] = ['CAPTURE', 'TIMEOUT', 'SCORE'];
 
+const DOORS: readonly DoorState['state'][] = ['LOCKED', 'UNLOCKED', 'BROKEN'];
+
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -54,7 +58,7 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 const FIGHTER_FIELDS = [
   'x', 'y', 'vx', 'vy', 'facing', 'grounded', 'floor', 'mode', 'action', 'actionTick', 'actionDuration', 'move',
   'hp', 'invulnUntil', 'spawnProtected', 'flashUntil', 'deathTick', 'respawnAt', 'crouching', 'stamina', 'energy',
-  'comboHits', 'reaction', 'stride', 'kos', 'deaths', 'stagger',
+  'comboHits', 'reaction', 'stride', 'kos', 'deaths', 'stagger', 'ammo', 'reloadAt', 'aim',
 ] as const;
 
 export function encodeState(s: MatchState): EncodedState {
@@ -70,12 +74,17 @@ export function encodeState(s: MatchState): EncodedState {
   };
   if (s.ctf.length) o.fl = s.ctf.map((f) => [r3(f.x), r3(f.y), f.carrier, f.atHome ? 1 : 0, f.droppedAt]);
   if (s.zones.length) o.zn = s.zones.map((z) => [z.owner ? TEAMS.indexOf(z.owner) : -1, z.capturer ? TEAMS.indexOf(z.capturer) : -1, r3(z.progress), z.contested ? 1 : 0]);
+  if (s.doors.length) o.dr = s.doors.map((d) => [DOORS.indexOf(d.state), r1(d.hp), d.hitTick]);
+  if (s.shots.length) o.sh = s.shots.map((b) => [b.id, b.owner, MOVE_IDS.indexOf(b.move), r3(b.x), r3(b.y), r1(b.vx), r1(b.vy)]);
+  o.rs = s.reserves.map((r) => [r.left, r.readyTick, BOT_TYPE_IDS.indexOf(r.pick)]);
+  const started = s.config.players.reduce((n, p) => n + 1 + startingBots(p), 0);
+  if (s.fighters.length > started) o.ad = s.fighters.slice(started).map((x) => [x.owner, BOT_TYPE_IDS.indexOf(x.botType ?? 'basic')]);
   const f = s.fighters.map((x) => [
     r3(x.pos.x), r3(x.pos.y), r1(x.vel.x), r1(x.vel.y), x.facing, x.grounded ? 1 : 0, x.floor, MODES.indexOf(x.mode),
     ACTIONS.indexOf(x.action), x.actionTick, x.actionDuration, x.moveId ? MOVE_IDS.indexOf(x.moveId) : -1,
     r1(x.hp), x.invulnUntil, x.spawnProtected ? 1 : 0, x.flashUntil, x.deathTick, x.respawnAt, x.crouching ? 1 : 0,
     Math.round(x.stamina), Math.round(x.energy), x.comboHits, REACTIONS.indexOf(x.reaction), r3(x.stride),
-    x.stats.kos, x.stats.deaths, r1(x.stagger),
+    x.stats.kos, x.stats.deaths, r1(x.stagger), x.ammo, x.reloadAt, r3(x.aim),
   ]);
   return { m, f, o };
 }
@@ -115,6 +124,29 @@ export function applySnapshot(s: MatchState, e: EncodedState): void {
       z.contested = v[3] === 1;
     });
   }
+  const flying = new Map(s.shots.map((b) => [b.id, b]));
+  s.shots = (o?.sh ?? []).map(([id, owner, move, x, y, vx, vy]) => {
+    const was = flying.get(id);
+    return { id, owner, move: MOVE_IDS[move] ?? '', x, y, px: was?.x ?? x, py: was?.y ?? y, vx, vy, left: 0 };
+  });
+  if (o) {
+    o.dr?.forEach((v, i) => {
+      const d = s.doors[i];
+      if (!d) return;
+      d.state = DOORS[v[0]] ?? 'LOCKED'; d.hp = v[1]; d.hitTick = v[2];
+    });
+    o.rs?.forEach((v, i) => {
+      const r = s.reserves[i];
+      if (r) { r.left = v[0]; r.readyTick = v[1]; r.pick = BOT_TYPE_IDS[v[2]] ?? 'basic'; }
+    });
+    // Reinforcements called since the last snapshot (also after a reconnect).
+    const started = s.config.players.reduce((n, p) => n + 1 + startingBots(p), 0);
+    for (const [owner, type] of o.ad?.slice(s.fighters.length - started) ?? []) {
+      const x = addBot(s, owner, BOT_TYPE_IDS[type] ?? 'basic');
+      const v = e.f[x.id];
+      if (v) x.pos = { x: v[0], y: v[1] };
+    }
+  }
   e.f.forEach((v, i) => {
     const x: Fighter | undefined = s.fighters[i];
     if (!x || v.length !== FIGHTER_FIELDS.length) return;
@@ -144,6 +176,9 @@ export function applySnapshot(s: MatchState, e: EncodedState): void {
     x.stats.kos = v[24];
     x.stats.deaths = v[25];
     x.stagger = v[26];
+    x.ammo = v[27];
+    x.reloadAt = v[28];
+    x.aim = v[29];
   });
 }
 

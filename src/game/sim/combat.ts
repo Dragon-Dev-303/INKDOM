@@ -1,7 +1,13 @@
 import { getMove, moveTotal } from '../combat/moves';
 import type { MoveDef } from '../combat/types';
+import { botKit, fighterKit } from '../config/botTypes';
+import { kitOf, type CharacterKit } from '../config/characters';
 import { TUNING } from '../config/tuning';
 import { overlaps } from './physics';
+import type { LevelDef } from '../level/building';
+import { getLevel } from '../level/maps';
+import { beginShot } from './shots';
+import { doorBetween, hitDoor } from './siege';
 import type { AABB, Fighter, GameEvent, HitReaction, MatchState } from './types';
 
 /**
@@ -11,6 +17,17 @@ import type { AABB, Fighter, GameEvent, HitReaction, MatchState } from './types'
 const C = TUNING.combat;
 const HW = TUNING.movement.bodyHalfWidth;
 const H = TUNING.movement.bodyHeight;
+
+/** Kit of the boss who leads this fighter's squad. */
+const leaderKit = (state: MatchState, f: Fighter): Readonly<CharacterKit> => kitOf(state.config.players[f.owner]?.character);
+
+/** Damage multiplier of everything this fighter hits. */
+const baseDamage = (state: MatchState, f: Fighter): number =>
+  fighterKit(f).damage * (f.isBoss ? 1 : C.botDamageMultiplier * leaderKit(state, f).squadDamage);
+
+/** Best supplier alive in the squad (respawn-time multiplier). */
+const supply = (state: MatchState, v: Fighter): number =>
+  state.fighters.reduce((m, f) => (f.owner === v.owner && !f.isBoss && f.id !== v.id && f.action !== 'DEAD' ? Math.min(m, botKit(f.botType).supply) : m), 1);
 
 export function attackPhase(f: Fighter): 'startup' | 'active' | 'recovery' | null {
   const m = f.action === 'ATTACK' ? getMove(f.moveId) : null;
@@ -40,15 +57,38 @@ export function hurtbox(f: Fighter): AABB {
 
 export function hitbox(f: Fighter): AABB | null {
   const m = currentMove(f);
-  if (!m || attackPhase(f) !== 'active') return null;
+  if (!m || m.shot || attackPhase(f) !== 'active') return null;
   const front = f.pos.x + f.facing * HW;
-  const far = front + f.facing * m.hit.reach * f.scale;
+  const far = front + f.facing * m.hit.reach * f.scale * fighterKit(f).reach;
   return {
     x0: Math.min(front, far),
     x1: Math.max(front, far),
     y0: f.pos.y + m.hit.yBand[0] * f.scale,
     y1: f.pos.y + m.hit.yBand[1] * f.scale,
   };
+}
+
+/**
+ * Fighters walk through each other, but a strike stops at the enemy it is aimed at: without this,
+ * lunges and running attacks would carry the attacker past the target and miss.
+ */
+export function holdStrikes(state: MatchState): void {
+  for (const a of state.fighters) {
+    const phase = attackPhase(a);
+    if ((phase !== 'startup' && phase !== 'active') || currentMove(a)?.shot || a.mode === 'STAIR' || a.mode === 'LADDER') continue;
+    const moved = (a.pos.x - a.prevPos.x) * a.facing;
+    if (moved <= 0) continue;
+    let room = moved;
+    for (const v of state.fighters) {
+      if (v.team === a.team || v.action === 'DEAD' || Math.abs(v.pos.y - a.pos.y) > 1.2) continue;
+      const ahead = (v.pos.x - a.prevPos.x) * a.facing;
+      if (ahead > 0) room = Math.min(room, Math.max(0, ahead - 2 * HW));
+    }
+    if (room < moved) {
+      a.pos.x = a.prevPos.x + a.facing * room;
+      a.vel.x = 0;
+    }
+  }
 }
 
 /** Spend stamina and pause regeneration. */
@@ -65,6 +105,7 @@ export function startMove(state: MatchState, f: Fighter, m: MoveDef, events: Gam
   f.actionTick = 0;
   f.actionDuration = moveTotal(m);
   f.attackHitIds = [];
+  beginShot(state, f, m);
   f.dashTicks = m.dash ? m.frames.startup + 1 : 0;
   if (m.dash) f.vel.x = (f.facing * m.dash * 60) / Math.max(1, m.frames.startup);
   if (m.cost?.energy) f.energy = Math.max(0, f.energy - m.cost.energy);
@@ -86,7 +127,7 @@ function setAction(f: Fighter, action: Fighter['action'], duration: number) {
 }
 
 export function killFighter(state: MatchState, v: Fighter, killerId: number, events: GameEvent[]): void {
-  const respawnSeconds = v.isBoss ? TUNING.fighters.bossRespawnSeconds : TUNING.fighters.botRespawnSeconds;
+  const respawnSeconds = v.isBoss ? TUNING.fighters.bossRespawnSeconds : TUNING.fighters.botRespawnSeconds * leaderKit(state, v).squadRespawn * supply(state, v);
   setAction(v, 'DEAD', 0);
   v.hp = 0;
   v.crouching = false;
@@ -110,7 +151,8 @@ export function releaseTokensFor(state: MatchState, fighterId: number): void {
   }
 }
 
-function facesAttacker(v: Fighter, a: Fighter): boolean {
+function facesAttacker(v: Fighter, a: Fighter, dir?: 1 | -1): boolean {
+  if (dir) return v.facing === -dir;
   const dx = a.pos.x - v.pos.x;
   const towards = dx === 0 ? (-a.facing as 1 | -1) : (Math.sign(dx) as 1 | -1);
   return v.facing === towards;
@@ -125,24 +167,38 @@ export function blocksHeight(v: Fighter, height: MoveDef['hit']['height']): bool
 /** Is the victim still inside a combo (has not recovered since the last hit)? */
 const inCombo = (v: Fighter) => v.action === 'HITSTUN' || v.action === 'KNOCKDOWN' || (!v.grounded && v.comboHits > 0);
 
-interface PendingHit { a: Fighter; v: Fighter; m: MoveDef }
+/** `dir` = flight direction of a bullet or blast (melee hits push away from the attacker); `power` scales damage. */
+interface PendingHit { a: Fighter; v: Fighter; m: MoveDef; dir?: 1 | -1; power?: number }
 
-function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[]): void {
+/** A bullet or blast reaching a fighter. */
+export function applyShotHit(state: MatchState, a: Fighter, v: Fighter, m: MoveDef, dir: 1 | -1, power: number, events: GameEvent[]): void {
+  applyHit(state, { a, v, m, dir, power }, events);
+}
+
+/** A strike or bullet landing on a siege door. */
+export function resolveDoorHit(state: MatchState, level: LevelDef, door: number, a: Fighter, m: MoveDef, events: GameEvent[]): void {
+  hitDoor(state, level, door, a, m.hit.damage * baseDamage(state, a) * (fighterKit(a).category[m.category] ?? 1), events);
+}
+
+function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, events: GameEvent[]): void {
   const tick = state.tick;
   const hit = m.hit;
-  const mult = a.isBoss ? 1 : C.botDamageMultiplier;
-  const blocking = v.action === 'BLOCK' && v.actionTick >= C.block.activationTicks && facesAttacker(v, a);
+  const ak = fighterKit(a);
+  const vk = fighterKit(v);
+  const mult = baseDamage(state, a)
+    * (ak.category[m.category] ?? 1) * (facesAttacker(v, a, dir) ? 1 : ak.backstab) * power;
+  const blocking = v.action === 'BLOCK' && v.actionTick >= C.block.activationTicks && facesAttacker(v, a, dir);
   const blocked = blocking && blocksHeight(v, hit.height);
   const counter = !blocked && v.action === 'ATTACK' && attackPhase(v) === 'startup';
-  let damage = hit.damage * mult;
-  let kb = hit.knockback;
+  let damage = hit.damage * mult * (v.team === 'DEFENDER' && !v.isBoss && state.doors.length ? TUNING.doors.guardDamageTaken : 1);
+  let kb = hit.knockback * vk.knockbackTaken;
   let guardBreak = false;
   let combo = 0;
 
   if (blocked) {
-    damage *= C.block.chip;
+    damage *= C.block.chip * vk.chipTaken;
     kb *= C.block.knockbackFactor;
-    spendStamina(v, hit.damage * C.stamina.blockCostFactor + (hit.guardCrush ?? 0), tick);
+    spendStamina(v, (hit.damage * C.stamina.blockCostFactor + (hit.guardCrush ?? 0)) * vk.blockCost, tick);
     if (hit.guardBreak || v.stamina <= 0) {
       guardBreak = true;
       setAction(v, 'GUARDBREAK', C.block.guardBreakTicks);
@@ -153,7 +209,7 @@ function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[
     combo = inCombo(v) ? v.comboHits + 1 : 1;
     v.comboHits = combo;
     const scale = Math.max(C.scalingMin, 1 - C.scalingStep * (combo - 1));
-    damage *= scale * (counter ? C.counterDamage : 1);
+    damage *= scale * (counter ? C.counterDamage * ak.counter : 1);
     v.comboDamage = (combo === 1 ? 0 : v.comboDamage) + damage;
     const hitstun = Math.max(6, hit.hitstun + (counter ? C.counterHitstun : 0) - Math.max(0, combo - C.hitstunDecayAfter));
 
@@ -162,7 +218,7 @@ function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[
     const airborne = !v.grounded && v.mode === 'AIR';
     if (airborne) v.juggleHits++;
     const knockdown = hit.knockdown === true || (hit.knockdown === 'counter' && counter) ||
-      v.stagger >= C.stagger.threshold || v.juggleHits > C.juggleLimit;
+      v.stagger >= C.stagger.threshold + vk.staggerBonus || v.juggleHits > C.juggleLimit;
     if (knockdown) {
       v.stagger = 0;
       setAction(v, 'KNOCKDOWN', C.stagger.knockdownTicks);
@@ -173,8 +229,8 @@ function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[
     const reaction: HitReaction = hit.launch ? 'launch' : hit.height === 'low' ? 'low' : hit.height === 'mid' ? 'mid' : 'high';
     v.reaction = reaction;
     v.crouching = false;
-    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt);
-    a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit);
+    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt * vk.energyGain);
+    a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit * ak.energyGain);
   }
 
   a.stats.damage += Math.min(v.hp, damage);
@@ -182,7 +238,7 @@ function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[
   v.lastHitTick = tick;
   v.lastHitterId = a.id;
   v.flashUntil = tick + TUNING.fx.hitFlashTicks;
-  const away = (Math.sign(v.pos.x - a.pos.x) || a.facing) as 1 | -1;
+  const away: 1 | -1 = dir ?? ((Math.sign(v.pos.x - a.pos.x) || a.facing) as 1 | -1);
   v.vel.x = kb * away;
   if (v.mode === 'LADDER') {
     v.mode = 'AIR';
@@ -197,19 +253,19 @@ function applyHit(state: MatchState, { a, v, m }: PendingHit, events: GameEvent[
       v.grounded = false;
     }
   }
-  a.hitstop = hit.hitstop;
+  if (!dir) a.hitstop = hit.hitstop;
   v.hitstop = hit.hitstop;
 
   events.push({
     type: 'HIT', attacker: a.id, victim: v.id, attack: m.id, blocked, guardBreak, counter, combo,
-    damage, x: v.pos.x + (a.pos.x - v.pos.x) * 0.3, y: v.pos.y + 1.2 * v.scale, heavy: hit.damage >= 11 || counter,
+    damage, x: dir ? v.pos.x - dir * 0.2 : v.pos.x + (a.pos.x - v.pos.x) * 0.3, y: v.pos.y + 1.2 * v.scale, heavy: hit.damage >= 11 || counter,
   });
 
   if (v.hp <= 0) killFighter(state, v, a.id, events);
 }
 
 /** Collect every active hitbox overlap this tick, then apply them together so trades work. */
-export function resolveHits(state: MatchState, events: GameEvent[]): void {
+export function resolveHits(state: MatchState, events: GameEvent[], level: LevelDef = getLevel(state.config.map)): void {
   const pending: PendingHit[] = [];
   for (const a of state.fighters) {
     if (!isAlive(a)) continue;
@@ -221,10 +277,23 @@ export function resolveHits(state: MatchState, events: GameEvent[]): void {
       if (a.attackHitIds.includes(v.id)) continue;
       if (m.hit.height === 'high' && v.crouching) continue; // ducked
       if (!overlaps(hb, hurtbox(v))) continue;
+      if (doorBetween(state, level, a.pos, v.pos)) continue;
       a.attackHitIds.push(v.id);
       pending.push({ a, v, m });
     }
   }
+  // Attackers strike the closed door in front of them (once per swing; ids below -1 mark doors).
+  state.doors.forEach((d, i) => {
+    if (d.state === 'BROKEN') return;
+    for (const a of state.fighters) {
+      if (a.team !== 'ATTACKER' || !isAlive(a) || a.attackHitIds.includes(-2 - i)) continue;
+      const hb = hitbox(a);
+      const m = currentMove(a);
+      if (!hb || !m || !overlaps(hb, level.gates![i].rect)) continue;
+      a.attackHitIds.push(-2 - i);
+      resolveDoorHit(state, level, i, a, m, events);
+    }
+  });
   for (const p of pending) {
     if (!isAlive(p.v)) continue;
     applyHit(state, p, events);
@@ -243,6 +312,29 @@ export function updateComboState(f: Fighter): void {
 /** Stamina regeneration after the delay. */
 export function regenStamina(f: Fighter, tick: number): void {
   if (tick >= f.staminaRegenAt && f.stamina < C.stamina.max && f.action !== 'BLOCK') {
-    f.stamina = Math.min(C.stamina.max, f.stamina + C.stamina.regenPerSecond / 60);
+    f.stamina = Math.min(C.stamina.max, f.stamina + (C.stamina.regenPerSecond * fighterKit(f).staminaRegen) / 60);
+  }
+}
+
+/** Passive healing (medic): only after a while without being hit. */
+export function regenHealth(f: Fighter, tick: number): void {
+  const k = fighterKit(f);
+  if (k.regenPerSecond <= 0 || !isAlive(f) || f.hp >= f.maxHp) return;
+  if (tick - f.lastHitTick < k.regenDelaySeconds * 60) return;
+  f.hp = Math.min(f.maxHp, f.hp + k.regenPerSecond / 60);
+}
+
+/** Medic bots mend the most wounded ally within reach. */
+export function healAllies(state: MatchState): void {
+  for (const f of state.fighters) {
+    const rate = f.isBoss ? 0 : botKit(f.botType).healAlly;
+    if (!rate || !isAlive(f)) continue;
+    let best: Fighter | null = null;
+    for (const o of state.fighters) {
+      if (o.id === f.id || o.team !== f.team || !isAlive(o) || o.hp >= o.maxHp) continue;
+      if (o.floor !== f.floor || Math.abs(o.pos.x - f.pos.x) > TUNING.reinforcements.healRange) continue;
+      if (!best || o.hp / o.maxHp < best.hp / best.maxHp) best = o;
+    }
+    if (best) best.hp = Math.min(best.maxHp, best.hp + rate / 60);
   }
 }

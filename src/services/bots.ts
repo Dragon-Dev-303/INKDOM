@@ -1,11 +1,12 @@
 /** AI soldiers (GDD §5, §6): 10 bot types, personalities, weapons, skins, 4-slot squads. */
+import { BOT_TYPE_DEFS, SQUAD_BUDGET, SQUAD_SLOTS, type BotTypeId } from '@/game/config/botTypes';
+import { MOVES } from '@/game/combat/moves';
+import { WEAPONS as GAME_WEAPONS } from '@/game/config/weapons';
 import type { Rarity } from './boss';
 import { resolve } from './mock';
 
-export const SQUAD_SLOTS = 4;
-
-export type BotTypeId =
-  | 'basic' | 'heavy' | 'sniper' | 'medic' | 'engineer' | 'scout' | 'guardian' | 'berserker' | 'special' | 'transport';
+export { SQUAD_SLOTS };
+export type { BotTypeId };
 
 export interface BotType {
   id: BotTypeId;
@@ -80,20 +81,16 @@ export interface BotService {
   getSquad(): Promise<Squad>;
 }
 
-const S = (health: number, damage: number, speed: number, range: number) => ({ health, damage, speed, range });
+/** 1–5 bars from the real kit values. */
+const bars = (v: number, lo: number, hi: number) => Math.max(1, Math.min(5, Math.round(1 + (4 * (v - lo)) / (hi - lo))));
 
-export const BOT_TYPES: readonly BotType[] = [
-  { id: 'basic', name: 'Basic soldier', icon: '🪖', role: 'Balanced frontline', description: 'Affordable all-rounder. Swings an iron bar.', stats: S(3, 3, 3, 1), defaultWeaponId: 'iron-bar', defaultPersonalityId: 'balanced', unlocked: true, unlockCost: 0, unlockRequirement: null, squadCost: 1, isSample: true },
-  { id: 'heavy', name: 'Heavy / tank', icon: '🦏', role: 'Holds chokepoints', description: 'Absorbs damage on stairs and doorways.', stats: S(5, 3, 1, 1), defaultWeaponId: 'shield', defaultPersonalityId: 'guardian', unlocked: true, unlockCost: 0, unlockRequirement: null, squadCost: 2, isSample: true },
-  { id: 'sniper', name: 'Sniper / archer', icon: '🏹', role: 'Long-range cover', description: 'Picks targets from windows and stairwells.', stats: S(2, 4, 2, 5), defaultWeaponId: 'bow', defaultPersonalityId: 'sentinel', unlocked: true, unlockCost: 0, unlockRequirement: null, squadCost: 2, isSample: true },
-  { id: 'medic', name: 'Medic', icon: '⛑', role: 'Heals and revives', description: 'Follows the most wounded ally.', stats: S(2, 1, 3, 2), defaultWeaponId: 'medkit', defaultPersonalityId: 'medic', unlocked: false, unlockCost: 800, unlockRequirement: null, squadCost: 2, isSample: true },
-  { id: 'engineer', name: 'Engineer', icon: '🔧', role: 'Repairs and breaches', description: 'Builds barriers and fixes doors.', stats: S(3, 2, 2, 2), defaultWeaponId: 'repair-kit', defaultPersonalityId: 'balanced', unlocked: false, unlockCost: 900, unlockRequirement: null, squadCost: 2, isSample: true },
-  { id: 'scout', name: 'Scout', icon: '🦊', role: 'Finds routes', description: 'Fast; reports enemies on other floors.', stats: S(2, 2, 5, 3), defaultWeaponId: 'knife', defaultPersonalityId: 'scout', unlocked: false, unlockCost: 600, unlockRequirement: null, squadCost: 1, isSample: true },
-  { id: 'guardian', name: 'Guardian', icon: '🗿', role: 'Protects boss & flag', description: 'Never strays far from the boss or the flag.', stats: S(4, 2, 2, 1), defaultWeaponId: 'shield', defaultPersonalityId: 'guardian', unlocked: false, unlockCost: 1000, unlockRequirement: null, squadCost: 2, isSample: true },
-  { id: 'berserker', name: 'Berserker', icon: '🐗', role: 'High-risk melee', description: 'Charges the nearest enemy and ignores pain.', stats: S(3, 5, 4, 1), defaultWeaponId: 'club', defaultPersonalityId: 'berserker', unlocked: false, unlockCost: 1100, unlockRequirement: null, squadCost: 2, isSample: true },
-  { id: 'special', name: 'Special / magic', icon: '🧙', role: 'Area utility powers', description: 'Casts slows, decoys and small shields.', stats: S(2, 4, 2, 4), defaultWeaponId: 'wand', defaultPersonalityId: 'sentinel', unlocked: false, unlockCost: 0, unlockRequirement: 'Hold a laboratory or a city with a research lab', squadCost: 3, isSample: true },
-  { id: 'transport', name: 'Transport / support', icon: '📦', role: 'Supplies & troop drops', description: 'Carries ammo and repair parts in approved zones.', stats: S(3, 1, 3, 1), defaultWeaponId: 'fists', defaultPersonalityId: 'balanced', unlocked: false, unlockCost: 0, unlockRequirement: 'City control with a transport hub', squadCost: 2, isSample: true },
-];
+/** The playable types (game/config/botTypes.ts) in the hub's shape. */
+export const BOT_TYPES: readonly BotType[] = BOT_TYPE_DEFS.map((b) => ({
+  id: b.id, name: b.name, icon: b.icon, role: b.role, description: b.description,
+  stats: { health: bars(b.kit.hp, 0.7, 1.6), damage: bars(b.kit.damage, 0.6, 1.35), speed: bars(b.kit.speed, 0.7, 1.35), range: bars(b.kit.reach, 0.9, 1.4) },
+  defaultWeaponId: b.weapon ?? 'PISTOL', defaultPersonalityId: 'balanced',
+  unlocked: true, unlockCost: 0, unlockRequirement: null, squadCost: b.cost, isSample: false,
+}));
 
 const PERSONALITIES: readonly Omit<Personality, 'isSample'>[] = [
   { id: 'balanced', name: 'Balanced', icon: '⚖', description: 'Follows orders, engages in range, retreats when low.', behaviours: ['Follow', 'Engage', 'Retreat at 25% HP'] },
@@ -104,20 +101,15 @@ const PERSONALITIES: readonly Omit<Personality, 'isSample'>[] = [
   { id: 'sentinel', name: 'Sentinel', icon: '🗼', description: 'Holds a position with line of sight.', behaviours: ['Hold', 'Ranged first', 'Reposition on hit'] },
 ];
 
-const WEAPONS: readonly Omit<BotWeapon, 'isSample'>[] = [
-  { id: 'fists', name: 'Fists', kind: 'melee', damage: 6, range: 'short', unlocked: true, unlockCost: 0 },
-  { id: 'iron-bar', name: 'Iron bar', kind: 'melee', damage: 12, range: 'short', unlocked: true, unlockCost: 0 },
-  { id: 'club', name: 'Club', kind: 'melee', damage: 14, range: 'short', unlocked: true, unlockCost: 0 },
-  { id: 'knife', name: 'Knife', kind: 'melee', damage: 9, range: 'short', unlocked: true, unlockCost: 0 },
-  { id: 'shield', name: 'Riot shield', kind: 'melee', damage: 5, range: 'short', unlocked: true, unlockCost: 0 },
-  { id: 'spear', name: 'Spear', kind: 'melee', damage: 13, range: 'medium', unlocked: false, unlockCost: 400 },
-  { id: 'sword', name: 'Sword', kind: 'melee', damage: 16, range: 'medium', unlocked: false, unlockCost: 650 },
-  { id: 'bow', name: 'Bow', kind: 'ranged', damage: 15, range: 'long', unlocked: true, unlockCost: 0 },
-  { id: 'rifle', name: 'Precision rifle', kind: 'ranged', damage: 28, range: 'long', unlocked: false, unlockCost: 1500 },
-  { id: 'wand', name: 'Spark wand', kind: 'ranged', damage: 12, range: 'medium', unlocked: false, unlockCost: 900 },
-  { id: 'medkit', name: 'Medkit', kind: 'utility', damage: 0, range: 'short', unlocked: true, unlockCost: 0 },
-  { id: 'repair-kit', name: 'Repair kit', kind: 'utility', damage: 0, range: 'short', unlocked: true, unlockCost: 0 },
-];
+/** The weapons in the game (config/weapons.ts) in the hub's shape; damage = the opening strike or bullet. */
+const WEAPONS: readonly Omit<BotWeapon, 'isSample'>[] = GAME_WEAPONS.map((w) => {
+  const m = MOVES.find((x) => x.trigger?.button === 'W' && x.requires?.weapons?.includes(w.id));
+  const reach = m?.hit.reach ?? 0;
+  return {
+    id: w.id, name: w.name, kind: w.kind === 'gun' ? 'ranged' as const : 'melee' as const, damage: (m?.hit.damage ?? 0) * (m?.shot?.pellets ?? 1),
+    range: reach > 5 ? 'long' as const : reach > 1.8 ? 'medium' as const : 'short' as const, unlocked: true, unlockCost: 0,
+  };
+});
 
 const SKINS: readonly Omit<BotSkin, 'isSample'>[] = [
   { id: 'ink-black', name: 'Ink black', rarity: 'common', cost: 0, owned: true, botTypeId: null, color: '#e5e7eb' },
@@ -130,7 +122,7 @@ const SKINS: readonly Omit<BotSkin, 'isSample'>[] = [
 
 const SQUAD: Squad = {
   name: 'Alpha squad',
-  budget: 7,
+  budget: SQUAD_BUDGET,
   slots: [
     { botTypeId: 'basic', personalityId: 'balanced', weaponId: 'iron-bar', skinId: 'crimson' },
     { botTypeId: 'heavy', personalityId: 'guardian', weaponId: 'shield', skinId: null },
@@ -143,7 +135,7 @@ const SQUAD: Squad = {
 export const mockBotService: BotService = {
   listBotTypes: () => resolve([...BOT_TYPES]),
   listPersonalities: () => resolve(PERSONALITIES.map((p) => ({ ...p, isSample: true }))),
-  listWeapons: () => resolve(WEAPONS.map((w) => ({ ...w, isSample: true }))),
+  listWeapons: () => resolve(WEAPONS.map((w) => ({ ...w, isSample: false }))),
   listSkins: () => resolve(SKINS.map((s) => ({ ...s, isSample: true }))),
   getSquad: () => resolve(SQUAD),
 };

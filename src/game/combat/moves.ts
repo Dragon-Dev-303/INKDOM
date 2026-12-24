@@ -4,10 +4,11 @@
  * Motion sources point at the CMU Motion Capture Database clips (see docs/MOCAP.md) or
  * hand-authored clips. Add a move by adding an entry here (and optional chain edges).
  */
+import { GUN_IDS } from '../config/weapons';
 import type { WeaponId } from '../sim/types';
 import type { MoveDef } from './types';
 
-const ARMED: readonly WeaponId[] = ['SHORT_SWORD', 'IRON_BAR'];
+const GUNS: readonly WeaponId[] = GUN_IDS;
 const SWORD: readonly WeaponId[] = ['SHORT_SWORD'];
 const BAR: readonly WeaponId[] = ['IRON_BAR'];
 const FISTS: readonly WeaponId[] = ['FISTS'];
@@ -17,11 +18,15 @@ const MID: [number, number] = [0.65, 1.3];
 const LOW: [number, number] = [0.0, 0.55];
 const OVER: [number, number] = [0.9, 1.9];
 
-const CMU = (s: string) => `CMU mocap ${s}`;
+/** Authored for a clean 2D stick line; the CMU take named is the timing and form reference. */
+const CMU = (s: string) => `Authored (reference: CMU ${s})`;
 const AUTHORED = 'Authored (martial-arts reference)';
 
 /** Weapon follow-ups shared by every move that chains into the weapon button. */
-const WEAPON_OR_ELBOW = ['sword_slash', 'bar_smash', 'elbow'] as const;
+const WEAPON_OR_ELBOW = [
+  'sword_slash', 'bar_smash', 'bat_swing', 'hammer_slam', 'spear_thrust', 'pan_slap',
+  'pistol_shot', 'smg_burst', 'shotgun_blast', 'sniper_shot', 'rocket_shot', 'gun_butt', 'elbow',
+] as const;
 
 export const MOVES: readonly MoveDef[] = [
   // ---------------- Punch strings (boxing) ----------------
@@ -243,6 +248,128 @@ export const MOVES: readonly MoveDef[] = [
     frames: { startup: 12, active: 5, recovery: 20 },
     hit: { damage: 12, height: 'low', reach: 1.5, yBand: LOW, knockback: 3, hitstun: 20, hitstop: 5, stagger: 1.5, knockdown: true },
   },
+  {
+    id: 'bat_swing', name: 'Bat swing', category: 'weapon', clip: 'bat_swing', source: AUTHORED,
+    description: 'Full swing at chest height (I).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['BASEBALL_BAT'] },
+    frames: { startup: 9, active: 4, recovery: 14 },
+    hit: { damage: 11, height: 'mid', reach: 1.5, yBand: [0.7, 1.6], knockback: 6, hitstun: 19, hitstop: 5, stagger: 1.25 },
+    chains: { W: ['bat_homer'] },
+  },
+  {
+    id: 'bat_homer', name: 'Home run', category: 'weapon', clip: 'bat_homer', source: AUTHORED,
+    description: 'Big wind-up, bigger flight (I → I). Launches.',
+    trigger: null,
+    requires: { weapons: ['BASEBALL_BAT'] },
+    frames: { startup: 13, active: 4, recovery: 20 },
+    hit: { damage: 14, height: 'mid', reach: 1.5, yBand: [0.6, 1.9], knockback: 11, launch: 8, hitstun: 26, hitstop: 8, stagger: 2, knockdown: true },
+  },
+  {
+    id: 'hammer_slam', name: 'Hammer slam', category: 'weapon', clip: 'bar_smash', source: AUTHORED,
+    description: 'Slow overhead slam that breaks any block (I). Launches.',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['HAMMER'] },
+    frames: { startup: 18, active: 5, recovery: 22 },
+    hit: { damage: 20, height: 'overhead', reach: 1.6, yBand: [0.0, 1.9], knockback: 5, launch: 10, hitstun: 28, hitstop: 9, stagger: 3, guardBreak: true, knockdown: true },
+    chains: { W: ['hammer_spin'] },
+  },
+  {
+    id: 'hammer_spin', name: 'Hammer spin', category: 'weapon', clip: 'bat_swing', source: AUTHORED,
+    description: 'Let the weight carry it round (I → I).',
+    trigger: null,
+    requires: { weapons: ['HAMMER'] },
+    frames: { startup: 14, active: 7, recovery: 24 },
+    hit: { damage: 14, height: 'mid', reach: 1.6, yBand: [0.6, 1.7], knockback: 10, hitstun: 22, hitstop: 7, stagger: 2, knockdown: true },
+  },
+  {
+    id: 'spear_thrust', name: 'Spear thrust', category: 'weapon', clip: 'sword_thrust', source: AUTHORED,
+    description: 'Long straight thrust (I).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['SPEAR'] },
+    frames: { startup: 10, active: 3, recovery: 15 },
+    hit: { damage: 10, height: 'mid', reach: 2.3, yBand: [0.9, 1.5], knockback: 4.5, hitstun: 17, hitstop: 4, stagger: 1 },
+    chains: { W: ['spear_sweep'] },
+  },
+  {
+    id: 'spear_sweep', name: 'Spear sweep', category: 'weapon', clip: 'bar_sweep', source: AUTHORED,
+    description: 'Shaft through the ankles (I → I). Knocks down.',
+    trigger: null,
+    requires: { weapons: ['SPEAR'] },
+    frames: { startup: 11, active: 5, recovery: 19 },
+    hit: { damage: 9, height: 'low', reach: 2.0, yBand: LOW, knockback: 3, hitstun: 20, hitstop: 5, stagger: 1.5, knockdown: true },
+  },
+  {
+    id: 'pan_slap', name: 'Pan slap', category: 'weapon', clip: 'bat_swing', source: AUTHORED,
+    description: 'Quick slap across the face (I).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['FRYING_PAN'] },
+    frames: { startup: 6, active: 3, recovery: 11 },
+    hit: { damage: 8, height: 'high', reach: 1.15, yBand: HIGH, knockback: 3, hitstun: 16, hitstop: 5, stagger: 1 },
+    chains: { W: ['pan_bonk'] },
+  },
+  {
+    id: 'pan_bonk', name: 'Bonk', category: 'weapon', clip: 'bar_smash', source: AUTHORED,
+    description: 'Straight down on the head (I → I). Breaks guard.',
+    trigger: null,
+    requires: { weapons: ['FRYING_PAN'] },
+    frames: { startup: 11, active: 4, recovery: 18 },
+    hit: { damage: 12, height: 'overhead', reach: 1.15, yBand: OVER, knockback: 2, hitstun: 30, hitstop: 9, stagger: 2, guardBreak: true },
+  },
+  // ---------------- Guns (hit = one bullet; reach = distance the AI opens fire from) ----------------
+  {
+    id: 'pistol_shot', name: 'Pistol shot', category: 'weapon', clip: 'gun_shot', source: AUTHORED,
+    description: 'One aimed bullet (I). Duck under it.',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['PISTOL'] },
+    frames: { startup: 5, active: 2, recovery: 13 },
+    hit: { damage: 7, height: 'high', reach: 9, yBand: HIGH, knockback: 1.5, hitstun: 9, hitstop: 1, stagger: 0.5 },
+    shot: { pellets: 1, speed: 26, range: 13, spread: 0.02, recoil: 0.8 },
+  },
+  {
+    id: 'smg_burst', name: 'SMG burst', category: 'weapon', clip: 'gun_shot', source: AUTHORED,
+    description: 'Four quick bullets (I).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['SMG'] },
+    frames: { startup: 5, active: 12, recovery: 13 },
+    hit: { damage: 3, height: 'high', reach: 7, yBand: HIGH, knockback: 1, hitstun: 6, hitstop: 1, stagger: 0.25 },
+    shot: { pellets: 1, every: 3, speed: 26, range: 10, spread: 0.07, recoil: 0.4 },
+  },
+  {
+    id: 'shotgun_blast', name: 'Shotgun blast', category: 'weapon', clip: 'gun_shot', source: AUTHORED,
+    description: 'A cone of six pellets (I). Knocks down up close.',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['SHOTGUN'] },
+    frames: { startup: 8, active: 2, recovery: 30 },
+    hit: { damage: 5, height: 'high', reach: 3.5, yBand: HIGH, knockback: 8, hitstun: 16, hitstop: 2, stagger: 1 },
+    shot: { pellets: 6, speed: 24, range: 5.5, spread: 0.16, recoil: 4 },
+  },
+  {
+    id: 'sniper_shot', name: 'Sniper shot', category: 'weapon', clip: 'gun_shot', source: AUTHORED,
+    description: 'Slow to aim, crosses the building (I).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['SNIPER'] },
+    frames: { startup: 24, active: 2, recovery: 34 },
+    hit: { damage: 24, height: 'high', reach: 14, yBand: HIGH, knockback: 9, hitstun: 24, hitstop: 5, stagger: 2, knockdown: 'counter' },
+    shot: { pellets: 1, speed: 48, range: 24, spread: 0, recoil: 3 },
+  },
+  {
+    id: 'rocket_shot', name: 'Rocket', category: 'weapon', clip: 'gun_shot', source: AUTHORED,
+    description: 'Explodes on contact and throws everyone nearby (I).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: ['ROCKET'] },
+    frames: { startup: 16, active: 2, recovery: 34 },
+    hit: { damage: 22, height: 'mid', reach: 8, yBand: MID, knockback: 9, launch: 10, hitstun: 28, hitstop: 5, stagger: 4, knockdown: true },
+    shot: { pellets: 1, speed: 13, range: 18, spread: 0, recoil: 5, blast: 1.9 },
+  },
+  {
+    id: 'gun_butt', name: 'Gun butt', category: 'weapon', clip: 'elbow', source: AUTHORED,
+    description: 'Out of ammo? Hit them with it (I while reloading).',
+    trigger: { button: 'W', air: 'any' },
+    requires: { weapons: GUNS },
+    frames: { startup: 6, active: 3, recovery: 12 },
+    hit: { damage: 7, height: 'high', reach: 0.85, yBand: HIGH, knockback: 5, hitstun: 17, hitstop: 4, stagger: 1 },
+  },
 ];
 
 export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries(MOVES.map((m) => [m.id, m]));
@@ -252,4 +379,3 @@ export function getMove(id: string | null | undefined): MoveDef | null {
 }
 
 export const moveTotal = (m: MoveDef) => m.frames.startup + m.frames.active + m.frames.recovery;
-export { ARMED };

@@ -1,6 +1,6 @@
 import { sanitizeLoadout } from '@/game/config/shop';
 import { isAdminUser } from '@/lib/server/admin/access';
-import { authConfigured, getSessionUser } from '@/lib/server/auth';
+import { authConfigured, getServerSupabase, getSessionUser } from '@/lib/server/auth';
 import { errorResponse, json } from '@/lib/server/http';
 import { bankDetails } from '@/lib/server/payments/bank';
 import { configuredProviders } from '@/lib/server/payments/checkout';
@@ -21,7 +21,19 @@ export async function GET() {
   const user = await getSessionUser();
   if (!user) return json({ ...base, signedIn: false });
   const isAdmin = isAdminUser(user);
-  if (!db) return json({ ...base, signedIn: true, isAdmin, email: user.email, balance: 0, owned: [], loadout: {}, payments: [], ledger: [] });
+  if (!db) {
+    // No service key: the wallet is off, but players may read their own profile (row-level security).
+    const own = await getServerSupabase();
+    const { data } = own
+      ? await own.from('profiles').select('username,display_name,balance,banned_at').eq('user_id', user.id).maybeSingle()
+      : { data: null };
+    return json({
+      ...base, signedIn: true, isAdmin, email: user.email, banned: Boolean(data?.banned_at),
+      username: (data?.username as string | null | undefined) ?? user.username ?? null,
+      displayName: (data?.display_name as string | null | undefined) ?? null,
+      balance: (data?.balance as number | undefined) ?? 0, owned: [], loadout: {}, payments: [], ledger: [],
+    });
+  }
 
   try {
     const [profile, owned, payments, ledger] = await Promise.all([

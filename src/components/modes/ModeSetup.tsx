@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import type { Career } from '@/game/career';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
+import { WEAPONS } from '@/game/config/weapons';
 import { getLevel, MAPS } from '@/game/level/maps';
 import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, slotTeams, validateChoices } from '@/game/modes/build';
 import { AI_FACTOR, ONLINE_BONUS } from '@/game/modes/rewards';
@@ -14,9 +15,6 @@ import MapPreview from '../MapPreview';
 import { BAND_COLOR, CareerStrip } from './ModeSelect';
 import css from './modes.module.css';
 
-const WEAPONS: { id: WeaponId; label: string }[] = [
-  { id: 'FISTS', label: 'Fists' }, { id: 'SHORT_SWORD', label: 'Sword' }, { id: 'IRON_BAR', label: 'Bar' },
-];
 /** Default keys of a scheme in one short line. */
 function keyLine(scheme: SchemeId): string {
   const L = controlLabels(DEFAULT_BINDINGS[scheme]);
@@ -176,9 +174,9 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
               </td>
               <td>
                 <div className={css.mini}>
-                  {WEAPONS.map((w) => (
-                    <button key={w.id} type="button" className={css.miniBtn} aria-pressed={s.weapon === w.id} onClick={() => setSlot(i, null, w.id)}>{w.label}</button>
-                  ))}
+                  <select className={css.miniBtn} aria-label={`Weapon of slot ${i + 1}`} value={s.weapon} onChange={(e) => setSlot(i, null, e.target.value as WeaponId)}>
+                    {WEAPONS.map((w) => <option key={w.id} value={w.id}>{w.icon} {w.name}</option>)}
+                  </select>
                 </div>
               </td>
               <td className={css.hint}>{bots ? `${bots} bot${bots === 1 ? '' : 's'}` : '—'}</td>
@@ -191,9 +189,9 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
 }
 
 /** Briefing + setup for one mode (INKDOM_Game_Modes_Plan.md §6). */
-export default function ModeSetup({ mode, choices, career, onChange, onStart, onBack }: {
+export default function ModeSetup({ mode, choices, career, onChange, onNext, onBack }: {
   mode: ModeDef; choices: ModeChoices; career: Career;
-  onChange: (c: ModeChoices) => void; onStart: () => void; onBack: () => void;
+  onChange: (c: ModeChoices) => void; onNext: () => void; onBack: () => void;
 }) {
   const errors = validateChoices(mode, choices);
   const band = BAND_COLOR[mode.category];
@@ -245,7 +243,7 @@ export default function ModeSetup({ mode, choices, career, onChange, onStart, on
               {mode.online && (
                 <Link className="btn" href={`/online?mode=${mode.id}`}>Play online →</Link>
               )}
-              <button className={css.start} onClick={onStart} disabled={errors.length > 0} autoFocus>START BATTLE</button>
+              <button className={css.start} onClick={onNext} disabled={errors.length > 0} autoFocus>CHOOSE FIGHTERS</button>
             </div>
           </section>
         </div>

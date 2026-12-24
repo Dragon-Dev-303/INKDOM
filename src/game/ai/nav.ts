@@ -78,9 +78,10 @@ export function clampToFloor(level: LevelDef, goal: NavGoal): NavGoal {
 
 /**
  * Compute the path cost to `goal` and the immediate step the fighter should take.
- * `allowDrops` controls use of one-way drop edges (attackers never drop).
+ * `allowDrops` controls use of one-way drop edges (attackers never drop); `noLadders` skips
+ * ladders whose shutter is closed.
  */
-export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDrops: boolean, reach: number): NavResult {
+export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDrops: boolean, reach: number, noLadders = false): NavResult {
   const g = getGraph(level);
   const goal = clampToFloor(level, rawGoal);
   const N = g.nodes.length;
@@ -122,6 +123,7 @@ export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDro
     }
     for (const a of g.adj[u]) {
       if (a.edge.type === 'drop' && !allowDrops) continue;
+      if (a.edge.type === 'ladder' && noLadders) continue;
       // While on a stair/ladder, START already links to both ends: re-using the same
       // edge would let "step off, then climb back" tie with continuing, causing dithering.
       if (f.mode === 'STAIR' && a.edge.type === 'stair' && a.edge.ref === f.stairId) continue;

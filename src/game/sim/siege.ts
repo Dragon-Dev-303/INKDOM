@@ -1,0 +1,150 @@
+import { botKit } from '../config/botTypes';
+import { TUNING } from '../config/tuning';
+import type { GateDef, LevelDef } from '../level/building';
+import type { Fighter, FloorId, GameEvent, MatchState, Vec2 } from './types';
+
+/**
+ * Building fight. Every floor is closed by a door the attackers must break:
+ * - the front door can be attacked from the start;
+ * - an inner door stays LOCKED while a defender is alive on its floor. Once attackers are inside
+ *   and every defender there is down, it is UNLOCKED for good and can be smashed;
+ * - a fallen defender returns on the floor above the fight, never on the contested floor;
+ * - defenders hold the keys: doors never stop them.
+ */
+const HW = TUNING.movement.bodyHalfWidth;
+/** Doors close the whole passage, not just the leaf: nobody jumps over one. */
+const PASSAGE_H = 3.6;
+
+const alive = (f: Fighter) => f.action !== 'DEAD';
+const midX = (g: GateDef) => (g.rect.x0 + g.rect.x1) / 2;
+
+export const hasDoors = (state: MatchState): boolean => state.doors.length > 0;
+
+export function initDoors(state: MatchState, level: LevelDef): void {
+  const gates = state.config.rules.objective === 'SIEGE' ? level.gates ?? [] : [];
+  state.doors = gates.map((g, i) => ({ state: i === 0 ? 'UNLOCKED' : 'LOCKED', hp: g.hp, maxHp: g.hp, hitTick: -1000 }));
+}
+
+/** Floor being fought over: the lowest one whose exit is still locked; the roof once none is. */
+export function frontFloor(state: MatchState, level: LevelDef): FloorId {
+  const i = state.doors.findIndex((d) => d.state === 'LOCKED');
+  return i < 0 ? 4 : Math.max(0, level.gates![i].from) as FloorId;
+}
+
+/** Index of the next door in the attackers' way, or -1. */
+export const nextDoor = (state: MatchState): number => state.doors.findIndex((d) => d.state !== 'BROKEN');
+
+/** Is (x, y) on the attackers' side of the gate, on its floor? */
+function inRoom(g: GateDef, f: Fighter): boolean {
+  return f.floor === Math.max(0, g.from) && (midX(g) - f.pos.x) * g.dir > 0;
+}
+
+export function defendersInRoom(state: MatchState, g: GateDef): Fighter[] {
+  return state.fighters.filter((f) => f.team === 'DEFENDER' && alive(f) && inRoom(g, f));
+}
+
+const atGateHeight = (g: GateDef, y: number, h: number) => y >= g.rect.y0 - 0.1 && y < g.rect.y0 + h;
+
+/** A closed door stands between two points on the same floor (no sight, no hits). */
+export function doorBetween(state: MatchState, level: LevelDef, a: Vec2, b: Vec2): boolean {
+  return state.doors.some((d, i) => {
+    if (d.state === 'BROKEN') return false;
+    const g = level.gates![i];
+    const h = g.rect.y1 - g.rect.y0;
+    return atGateHeight(g, a.y, h) && atGateHeight(g, b.y, h) && (a.x - midX(g)) * (b.x - midX(g)) < 0;
+  });
+}
+
+/** Index of the closed door between two x positions at height y (bullets, blasts), or -1. */
+export function closedDoorAt(state: MatchState, level: LevelDef, x0: number, x1: number, y: number): number {
+  return state.doors.findIndex((d, i) => d.state !== 'BROKEN' && atGateHeight(level.gates![i], y, PASSAGE_H)
+    && (x0 - midX(level.gates![i])) * (x1 - midX(level.gates![i])) <= 0 && x0 !== x1);
+}
+
+/** Stop attackers at closed doors, whatever moved them this tick (running, knockback, lunges). */
+export function holdAtDoors(state: MatchState, level: LevelDef): void {
+  state.doors.forEach((d, i) => {
+    if (d.state === 'BROKEN') return;
+    const g = level.gates![i];
+    for (const f of state.fighters) {
+      if (f.team !== 'ATTACKER' || f.mode === 'STAIR' || f.mode === 'LADDER' || !atGateHeight(g, f.pos.y, PASSAGE_H)) continue;
+      const left = f.prevPos.x < midX(g);
+      const limit = left ? g.rect.x0 - HW : g.rect.x1 + HW;
+      if (left ? f.pos.x <= limit : f.pos.x >= limit) continue;
+      f.pos.x = limit;
+      f.vel.x = 0;
+    }
+  });
+}
+
+/** The outside ladder: its shutter opens for attackers once the floor it leads to has fallen. */
+export function ladderOpen(state: MatchState, level: LevelDef, f: Fighter): boolean {
+  if (!hasDoors(state) || f.team !== 'ATTACKER') return true;
+  const i = level.gates!.findIndex((g) => g.from === level.ladders[0]?.topFloor);
+  return i < 0 || state.doors[i].state === 'BROKEN';
+}
+
+/** One attack landing on a door. */
+export function hitDoor(state: MatchState, level: LevelDef, i: number, a: Fighter, damage: number, events: GameEvent[]): void {
+  const d = state.doors[i];
+  const g = level.gates![i];
+  const x = midX(g) - g.dir * 0.25;
+  const y = a.pos.y + 1.1;
+  if (d.state !== 'UNLOCKED') {
+    events.push({ type: 'DOOR', door: i, action: 'BLOCKED', by: a.id, x, y });
+    return;
+  }
+  const fortify = state.fighters.reduce((m, f) => (f.team === 'DEFENDER' && !f.isBoss && alive(f) ? Math.min(m, botKit(f.botType).fortify) : m), 1);
+  d.hp = Math.max(0, d.hp - damage * (a.isBoss ? 1 : botKit(a.botType).doorDamage) * fortify);
+  d.hitTick = state.tick;
+  if (d.hp > 0) { events.push({ type: 'DOOR', door: i, action: 'HIT', by: a.id, x, y }); return; }
+  d.state = 'BROKEN';
+  events.push({ type: 'DOOR', door: i, action: 'BROKEN', by: a.id, x, y });
+}
+
+/** Unlock the door of a cleared floor and pull surviving garrison orders up to the new front. */
+export function tickDoors(state: MatchState, level: LevelDef, events: GameEvent[]): void {
+  if (!hasDoors(state)) return;
+  const i = nextDoor(state);
+  const d = state.doors[i];
+  if (d?.state === 'LOCKED') {
+    const g = level.gates![i];
+    const inside = state.fighters.some((f) => f.team === 'ATTACKER' && alive(f) && f.mode !== 'LADDER' && inRoom(g, f) && f.pos.x > level.building.x0);
+    if (inside && defendersInRoom(state, g).length === 0) {
+      d.state = 'UNLOCKED';
+      events.push({ type: 'DOOR', door: i, action: 'UNLOCKED', by: -1, x: midX(g), y: g.rect.y0 + 1.2 });
+    }
+  }
+  const front = frontFloor(state, level);
+  state.config.players.forEach((slot, p) => {
+    const squad = state.squads[p];
+    if (slot.team !== 'DEFENDER' || squad.command !== 'HOLD') return;
+    for (const key of Object.keys(squad.anchors)) {
+      if (squad.anchors[+key].floor < front) squad.anchors[+key] = post(level, state.fighters[+key], front);
+    }
+  });
+}
+
+/** Where a defender stands guard on a floor. */
+export function post(level: LevelDef, f: Fighter, floor: FloorId): { floor: FloorId; x: number } {
+  const spread = f.isBoss ? 0 : ((f.botIndex % 3) - 1) * 1.3;
+  return { floor, x: (level.garrison?.[floor] ?? 12) + spread };
+}
+
+/** Floor a defender guards at the start: bots from the bottom up, the boss on F4. */
+const homeFloor = (f: Fighter): FloorId => (f.isBoss ? 3 : Math.min(3, f.botIndex - 1)) as FloorId;
+
+/** Where a fighter enters: null = the level's normal spawn point. */
+export function siegeEntry(state: MatchState, level: LevelDef, f: Fighter, start = false): (Vec2 & { facing: 1 | -1 }) | null {
+  if (!hasDoors(state)) return null;
+  if (f.team === 'ATTACKER') return null;
+  const front = frontFloor(state, level);
+  // Roof fight: come up from F4. Otherwise wait on the floor above the fight.
+  const floor = start ? homeFloor(f) : (front === 4 ? 3 : Math.min(4, Math.max(homeFloor(f), front + 1))) as FloorId;
+  const squad = state.squads[f.owner];
+  const at = post(level, f, floor);
+  if (!f.isBoss && squad?.command === 'HOLD') squad.anchors[f.id] = front === 4 ? post(level, f, 4) : at;
+  // Face the way the attackers come in.
+  const exit = level.gates!.find((g) => g.from === floor);
+  return { x: at.x, y: level.floors[floor].y, facing: exit?.dir === -1 ? 1 : -1 };
+}

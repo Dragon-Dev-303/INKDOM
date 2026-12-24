@@ -1,5 +1,6 @@
 'use client';
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CosmeticSlot, Loadout } from '@/game/config/shop';
 import { getBrowserSupabase } from '../supabase/browser';
 import { DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, type AuthResult } from './flow';
@@ -63,6 +64,8 @@ export interface BankInstructions {
 
 export interface AccountState {
   authEnabled: boolean;
+  /** The server could not be asked (offline, or it failed): nothing is known about the player. */
+  unreachable?: boolean;
   walletEnabled: boolean;
   providers: Record<PayMethod, boolean>;
   /** Bank details for transfers (signed in and bank transfer configured). */
@@ -104,7 +107,7 @@ const postJson = <T>(path: string, body: unknown) =>
 
 export async function fetchAccount(): Promise<AccountState> {
   const r = await call<AccountState>('/api/account');
-  if (!r.ok) return OFFLINE_ACCOUNT;
+  if (!r.ok) return { ...OFFLINE_ACCOUNT, unreachable: true };
   const { ok: _ok, ...state } = r;
   void _ok;
   return state;
@@ -129,39 +132,61 @@ export const equipItem = (slot: CosmeticSlot, itemId: string | null) => postJson
 /** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
 const callbackUrl = (next = DEFAULT_AFTER_AUTH) => `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
 
-export async function signInWithEmail(email: string, next?: string): Promise<{ ok: boolean; error?: string }> {
+const NOT_CONFIGURED = 'Accounts are not configured on this server.';
+
+/** Runs one Supabase Auth call. Every failure, including a dropped connection, becomes a readable message. */
+async function withAuth(run: (auth: SupabaseClient['auth']) => Promise<{ error: { message: string } | null }>): Promise<AuthResult> {
   const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Sign-in is not configured' };
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: callbackUrl(next), shouldCreateUser: true } });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
+  if (!sb) return { ok: false, error: NOT_CONFIGURED };
+  try {
+    const { error } = await run(sb.auth);
+    return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
+  } catch (e) {
+    return { ok: false, error: friendlyAuthError(e instanceof Error ? e.message : 'Network error') };
+  }
 }
 
-export async function signInWithGoogle(next?: string): Promise<{ ok: boolean; error?: string }> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Sign-in is not configured' };
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callbackUrl(next) } });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
+export const signInWithEmail = (email: string, next?: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.signInWithOtp({ email, options: { emailRedirectTo: callbackUrl(next), shouldCreateUser: true } }));
+
+export const signInWithGoogle = (next?: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callbackUrl(next) } }));
+
+/** Whether Google sign-in is switched on in Supabase. The button is only shown when it can work. */
+export async function googleEnabled(): Promise<boolean> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return false;
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, '')}/auth/v1/settings`, { headers: { apikey: key } });
+    const data = (await res.json()) as { external?: { google?: boolean } };
+    return res.ok && data.external?.google === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function signOut(): Promise<void> {
-  await getBrowserSupabase()?.auth.signOut();
+  await withAuth((auth) => auth.signOut());
 }
 
 // ---------------- Email + password accounts (INKDOM_v2_Plan.md §5) ----------------
 
-export async function checkUsername(u: string): Promise<{ available: boolean; problem: string | null }> {
+/** `available: null` = the check could not run; sign-up still works and the database keeps names unique. */
+export async function checkUsername(u: string): Promise<{ available: boolean | null; problem: string | null }> {
   try {
     const res = await fetch(`/api/account/username?u=${encodeURIComponent(u)}`, { cache: 'no-store' });
-    const data = (await res.json()) as { available?: boolean; problem?: string | null };
-    return { available: Boolean(data.available), problem: data.problem ?? null };
+    if (!res.ok) return { available: null, problem: null };
+    const data = (await res.json()) as { available?: boolean; problem?: string | null; unchecked?: boolean };
+    return { available: data.unchecked ? null : Boolean(data.available), problem: data.problem ?? null };
   } catch {
-    return { available: true, problem: null };
+    return { available: null, problem: null };
   }
 }
 
 export async function signUp(p: { email: string; password: string; username: string; next?: string }): Promise<AuthResult> {
   const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
+  if (!sb) return { ok: false, error: NOT_CONFIGURED };
   try {
     const r = await sb.auth.signUp({
       email: p.email,
@@ -176,25 +201,24 @@ export async function signUp(p: { email: string; password: string; username: str
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { error } = await sb.auth.signInWithPassword({ email, password });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
+  let unconfirmed = false;
+  const r = await withAuth(async (auth) => {
+    const res = await auth.signInWithPassword({ email, password });
+    unconfirmed = /email not confirmed/i.test(res.error?.message ?? '');
+    return res;
+  });
+  return !r.ok && unconfirmed ? { ...r, unconfirmed: true } : r;
 }
 
-export async function sendPasswordReset(email: string): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: callbackUrl('/account/reset') });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
-}
+/** Sends the sign-up confirmation email again. */
+export const resendConfirmation = (email: string, next?: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.resend({ type: 'signup', email, options: { emailRedirectTo: callbackUrl(next) } }));
 
-export async function updatePassword(password: string): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { error } = await sb.auth.updateUser({ password });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
-}
+export const sendPasswordReset = (email: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.resetPasswordForEmail(email, { redirectTo: callbackUrl('/account/reset') }));
+
+export const updatePassword = (password: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.updateUser({ password }));
 
 /** Current access token (sent to the game server to identify the player). */
 export async function getAccessToken(): Promise<string | null> {
