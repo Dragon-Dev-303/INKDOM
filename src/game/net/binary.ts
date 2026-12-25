@@ -7,7 +7,7 @@
  * Pure functions and classes: no browser or Node APIs beyond typed arrays.
  */
 import type { GameEvent } from '../sim/types';
-import { FIGHTER_SCALE, OWN_SCALE } from './codec';
+import { FIGHTER_SCALE, INPUT_LIMIT, OWN_SCALE } from './codec';
 import type { EncodedState, OwnState } from './protocol';
 
 export const PACKET = { DELTA: 1, KEY: 2, INPUT: 3 } as const;
@@ -72,7 +72,7 @@ export function decodeInputPacket(b: Uint8Array): { seq: number; bits: number } 
     if (r.byte() !== PACKET.INPUT) return null;
     const seq = r.uint();
     const bits = r.uint();
-    return bits < 1 << 17 ? { seq, bits } : null;
+    return bits < INPUT_LIMIT ? { seq, bits } : null;
   } catch {
     return null;
   }
@@ -100,6 +100,10 @@ const BODY: readonly GroupSpec[] = [
   { scale: 1 }, // reserves
   { scale: 1 }, // added bots
   { scale: 1 }, // building damage
+  { scale: [1, 1, 10] }, // wallets
+  { scale: 1, rate: { 0: -1 } }, // trap time
+  { scale: [1, 1, 1000, 1000, 10, 1, 1, 1] }, // traps
+  { scale: [1000, 1000, 1] }, // drones
   { scale: FIGHTER_SCALE, rate: { 9: 1 }, first: [0, 23, 2, 9, 19, 1, 3] }, // fighters
 ];
 const OWN: readonly GroupSpec[] = [
@@ -179,14 +183,14 @@ function readGroups(r: Reader, specs: readonly GroupSpec[], was: readonly number
 const bodyRows = (s: EncodedState): number[][][] => {
   const o = s.o ?? { sc: [], sq: [] };
   const one = (r: number[] | undefined) => (r?.length ? [r] : []);
-  return [[s.m], one(o.sc), one(o.sq), o.fl ?? [], o.zn ?? [], o.dr ?? [], o.sh ?? [], o.rs ?? [], o.ad ?? [], o.pt ?? [], s.f]
+  return [[s.m], one(o.sc), one(o.sq), o.fl ?? [], o.zn ?? [], o.dr ?? [], o.sh ?? [], o.rs ?? [], o.ad ?? [], o.pt ?? [], o.wl ?? [], one(o.pp), o.tr ?? [], o.dn ?? [], s.f]
     .map((rows, i) => quantize(BODY[i], rows));
 };
 const real = (g: GroupSpec, rows: number[][]) => rows.map((r) => r.map((v, i) => v / scaleOf(g, i)));
 
 function toState(rows: number[][][]): EncodedState {
-  const [m, sc, sq, fl, zn, dr, sh, rs, ad, pt, f] = rows.map((r, i) => real(BODY[i], r));
-  return { m: m[0] ?? [], f, o: { sc: sc[0] ?? [], sq: sq[0] ?? [], fl, zn, dr, sh, rs, ad, pt } };
+  const [m, sc, sq, fl, zn, dr, sh, rs, ad, pt, wl, pp, tr, dn, f] = rows.map((r, i) => real(BODY[i], r));
+  return { m: m[0] ?? [], f, o: { sc: sc[0] ?? [], sq: sq[0] ?? [], fl, zn, dr, sh, rs, ad, pt, wl, pp: pp[0], tr, dn } };
 }
 
 const short = (_: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);

@@ -3,7 +3,8 @@ import { getMove } from '@/game/combat/moves';
 import { GUN_IDS, magOf, WEAPONS } from '@/game/config/weapons';
 import { applySnapshot, encodeState } from '@/game/net/codec';
 import { Ragdoll } from '@/game/render/ragdoll';
-import { poseFor, solveRig } from '@/game/render/rig';
+import { BONES, poseFor, solveRig, WEAPON_LENGTH } from '@/game/render/rig';
+import { shoulderGun } from '@/game/render/weaponArt';
 import { createMatch, stepMatch } from '@/game/sim/match';
 import { WEAPON_IDS, type GameEvent, type WeaponId } from '@/game/sim/types';
 import { duelState, input, level, P1, P2, place, run } from './helpers';
@@ -17,6 +18,35 @@ function range(weapon: WeaponId, gap: number) {
 }
 const fireOnce = (t: number) => input({ weaponPressed: t === 0 });
 const hits = (ev: GameEvent[]) => ev.filter((e) => e.type === 'HIT');
+
+describe('holding a gun', () => {
+  it('butt just below the shoulder, one hand on the grip, the other under the middle, at every aim', () => {
+    const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+    for (const id of GUN_IDS) for (const aim of [-0.6, -0.2, 0, 0.3, 0.6]) for (const kick of [0, 1]) for (const scale of [1, 1.15]) {
+      const s = range(id, 9);
+      const j = solveRig(poseFor(P1(s), 0), scale, true, WEAPON_LENGTH[id]);
+      shoulderGun(j, id, scale, { aim, kick });
+      const tag = `${id} aim ${aim} kick ${kick}`;
+      // Arms keep their length.
+      for (const [e, h] of [[j.elbowF, j.handF], [j.elbowB, j.handB]]) {
+        expect(gap(j.shoulder, e), tag).toBeCloseTo(BONES.upperArm * scale, 5);
+        expect(gap(e, h), tag).toBeCloseTo(BONES.forearm * scale, 5);
+      }
+      // The barrel points where the fighter aims.
+      expect(Math.atan2(j.weaponTip.y - j.handF.y, j.weaponTip.x - j.handF.x), tag).toBeCloseTo(aim, 5);
+      if (id === 'PISTOL') { expect(gap(j.handF, j.handB), tag).toBeLessThan(0.12 * scale); continue; }
+      const u = { x: Math.cos(aim), y: Math.sin(aim) };
+      const along = (p: { x: number; y: number }) => ((p.x - j.handF.x) * u.x + (p.y - j.handF.y) * u.y) / scale;
+      expect(along(j.handB), tag).toBeGreaterThan(0.18);
+      expect(along(j.handB) / WEAPON_LENGTH[id], tag).toBeLessThan(0.6);
+      // The end of the stock touches the chest, below the shoulder joint.
+      const stock = { SMG: 0.24, SHOTGUN: 0.27, SNIPER: 0.28, ROCKET: 0.26 }[id as 'SMG'] - 0.08 * kick;
+      const butt = { x: j.handF.x - u.x * stock * scale, y: j.handF.y - u.y * stock * scale };
+      expect(gap(butt, j.shoulder), tag).toBeLessThan(0.2 * scale);
+      expect(butt.y, tag).toBeLessThan(j.shoulder.y);
+    }
+  });
+});
 
 describe('weapons', () => {
   it('the table covers every weapon id and each has its own weapon-button move', () => {

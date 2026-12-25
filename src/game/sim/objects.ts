@@ -18,6 +18,8 @@ const LIGHT: Partial<Record<DecorKind, number>> = {
   chair: 11, plant: 10, lamp: 9, nightstand: 12, boxes: 11, crate: 15, armchair: 16, coffeeTable: 13, tv: 16, chest: 15,
   waterCooler: 14, toilet: 15, washbasin: 13, barrel: 14,
 };
+/** Anything bigger only ever comes down through a hole in the floor: a bed, a piano… */
+const BIG = 28;
 const HEAVY: readonly DecorKind[] = ['bookcase', 'fridge', 'wardrobe', 'dresser', 'vending', 'server', 'shelf', 'armor'];
 
 export interface GrabSpot { part: number; kind: DecorKind; heavy: boolean; x: number }
@@ -66,7 +68,7 @@ export function handleObject(state: MatchState, level: LevelDef, f: Fighter, gra
 }
 
 /** Share of the throw's damage this piece does. */
-export const weightOf = (level: LevelDef, part: number): number => (LIGHT[kindOf(level, part) ?? 'chair'] ?? 11) / getMove('object_throw')!.hit.damage;
+export const weightOf = (level: LevelDef, part: number): number => (LIGHT[kindOf(level, part) ?? 'chair'] ?? BIG) / getMove('object_throw')!.hit.damage;
 
 /** Server side of a tick: heavy pieces fall over, and whoever is hit drops what they carry. */
 export function tickObjects(state: MatchState, level: LevelDef, events: GameEvent[]): void {

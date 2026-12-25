@@ -1,6 +1,7 @@
 import type { BotTypeId } from '../config/botTypes';
 import type { CharacterId } from '../config/characters';
 import type { StyleId } from '../config/styles';
+import type { ToolId } from '../config/tools';
 import type { AiLevel, Controller, DummyBehavior, MapId, ObjectiveKind, Team, WeaponId } from '../sim/types';
 
 /**
@@ -11,7 +12,7 @@ import type { AiLevel, Controller, DummyBehavior, MapId, ObjectiveKind, Team, We
 export type ModeId =
   | 'duel' | 'duo' | 'tdm' | 'ffa'
   | 'siege' | 'ctf' | 'territory' | 'alliance'
-  | 'vs-ai' | 'training' | 'custom';
+  | 'vs-ai' | 'training' | 'custom' | 'flagrun';
 
 export type ModeCategory = 'QUICK' | 'STRATEGIC' | 'PRACTICE';
 
@@ -59,6 +60,8 @@ export interface ModeDef {
   dummies?: DummyBehavior[];
   /** Human players allowed on one keyboard. */
   humans: { min: number; max: number };
+  /** Players only: no bots, no CPU bosses. Local: one player a side; online: empty seats stay empty. */
+  playersOnly?: boolean;
   /** Online matchmaking (null = local only). */
   online: { quick: boolean; private: boolean } | null;
   /** Rules and victory text shown in the briefing. */
@@ -78,6 +81,8 @@ export interface SlotChoice {
   style?: StyleId;
   /** Bot types: up to three starters, then the first reinforcement; omitted = drawn with the fighters. */
   squad?: BotTypeId[];
+  /** Tools bought with the starting coins; omitted = none (CPU: drawn at random). */
+  tools?: ToolId[];
 }
 
 /** Everything a player can choose for a mode. `slots` is laid out team by team (slotTeams order). */

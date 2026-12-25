@@ -3,6 +3,7 @@ import type { MoveDef } from '../combat/types';
 import { botKit, fighterKit } from '../config/botTypes';
 import { kitOf, type CharacterKit } from '../config/characters';
 import { getStyle } from '../config/styles';
+import { SHOP } from '../config/tools';
 import { TUNING } from '../config/tuning';
 import { overlaps } from './physics';
 import type { LevelDef } from '../level/building';
@@ -25,7 +26,17 @@ const leaderKit = (state: MatchState, f: Fighter): Readonly<CharacterKit> => kit
 
 /** Damage multiplier of everything this fighter hits. */
 const baseDamage = (state: MatchState, f: Fighter): number =>
-  fighterKit(f).damage * (f.isBoss ? 1 : C.botDamageMultiplier * leaderKit(state, f).squadDamage);
+  fighterKit(f).damage * (f.isBoss
+    ? (state.tick < (state.wallets[f.playerIndex]?.glovesUntil ?? 0) ? SHOP.gloves : 1)
+    : C.botDamageMultiplier * leaderKit(state, f).squadDamage * loyalty(state, f));
+
+/** Soldiers fight harder next to their boss. */
+function loyalty(state: MatchState, f: Fighter): number {
+  const bonus = botKit(f.botType).loyal;
+  if (bonus === 1) return 1;
+  const b = state.fighters.find((o) => o.isBoss && o.playerIndex === f.owner);
+  return b && isAlive(b) && b.floor === f.floor && Math.abs(b.pos.x - f.pos.x) <= 5 ? bonus : 1;
+}
 
 /** Best supplier alive in the squad (respawn-time multiplier). */
 const supply = (state: MatchState, v: Fighter): number =>
@@ -136,6 +147,8 @@ export function killFighter(state: MatchState, v: Fighter, killerId: number, eve
   v.deathTick = state.tick;
   v.respawnAt = state.tick + Math.round(respawnSeconds * 60);
   v.stats.deaths++;
+  const lost = v.isBoss ? state.wallets[v.playerIndex] : undefined;
+  if (lost) lost.armor = 0;
   if (v.mode === 'STAIR' || v.mode === 'LADDER') v.mode = 'AIR';
   v.grounded = false;
   const killer = state.fighters[killerId];
@@ -188,7 +201,7 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
   const ak = fighterKit(a);
   const vk = fighterKit(v);
   const mult = baseDamage(state, a)
-    * (ak.category[m.category] ?? 1) * (getStyle(a.style).category[m.category] ?? 1) * (facesAttacker(v, a, dir) ? 1 : ak.backstab) * power;
+    * (ak.category[m.category] ?? 1) * (getStyle(a.style).category[m.category] ?? 1) * (facesAttacker(v, a, dir) ? (m.shot && !v.isBoss ? botKit(v.botType).shotTaken : 1) : ak.backstab) * power;
   const blocking = !hit.grab && v.action === 'BLOCK' && v.actionTick >= C.block.activationTicks && facesAttacker(v, a, dir);
   const blocked = blocking && blocksHeight(v, hit.height);
   const counter = !blocked && v.action === 'ATTACK' && attackPhase(v) === 'startup';
@@ -236,8 +249,12 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
     a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit * ak.energyGain);
   }
 
-  a.stats.damage += Math.min(v.hp, damage);
-  v.hp = Math.max(0, v.hp - damage);
+  // A vest from the shop takes the damage first.
+  const vest = v.isBoss ? state.wallets[v.playerIndex] : undefined;
+  const soaked = Math.min(vest?.armor ?? 0, damage);
+  if (vest) vest.armor -= soaked;
+  a.stats.damage += Math.min(v.hp, damage - soaked);
+  v.hp = Math.max(0, v.hp - (damage - soaked));
   v.lastHitTick = tick;
   v.lastHitterId = a.id;
   v.flashUntil = tick + TUNING.fx.hitFlashTicks;

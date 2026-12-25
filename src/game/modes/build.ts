@@ -1,6 +1,8 @@
 import { DEFAULT_SQUAD, drawSquad, isSquad } from '../config/botTypes';
 import { CHARACTER_IDS, isCharacterId } from '../config/characters';
 import { isStyleId, STYLE_IDS } from '../config/styles';
+import { drawLoadout, isLoadout } from '../config/tools';
+import { PREP } from '../config/traps';
 import { getLevel } from '../level/maps';
 import {
   AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
@@ -112,6 +114,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
   const n = teamCount * slotsPerTeam;
   const info = OBJECTIVE_INFO[objective];
   const suggested = suggestedTimer(mode, opts.maps[0], objective);
+  const human = (i: number) => i === 0 || (mode.playersOnly && i % slotsPerTeam === 0);
   const scoreDefault = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
   return {
     map: opts.maps[0],
@@ -123,7 +126,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
     scoreLimit: opts.scoreLimits.length ? (opts.scoreLimits.includes(scoreDefault) ? scoreDefault : opts.scoreLimits[0]) : 0,
     ai: 'NORMAL',
     dummy: mode.dummies?.[0] ?? 'IDLE',
-    slots: Array.from({ length: n }, (_, i) => (i === 0 ? { controller: 'HUMAN', weapon: 'PISTOL' } : cpuSlot(i))),
+    slots: Array.from({ length: n }, (_, i) => (human(i) ? { controller: 'HUMAN', weapon: 'PISTOL' } : cpuSlot(i))),
   };
 }
 
@@ -132,6 +135,11 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
  * replace values the current objective does not offer, cap human players.
  */
 export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, maxHumans = mode.humans.max): ModeChoices {
+  // Players only on one keyboard: one player a side, both human.
+  if (mode.playersOnly && maxHumans === mode.humans.max) {
+    const slots = [0, 1].map((i) => ({ ...(input.slots?.[i] ?? { weapon: 'PISTOL' as WeaponId }), controller: 'HUMAN' as const }));
+    input = { ...input, slotsPerTeam: 1, slots };
+  }
   const d = defaultChoices(mode);
   const objective = input.objective && mode.objectives.includes(input.objective) ? input.objective : d.objective;
   const o0 = optionsFor(mode, { objective, teamCount: input.teamCount ?? d.teamCount });
@@ -145,8 +153,8 @@ export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, max
   const slots: SlotChoice[] = Array.from({ length: n }, (_, i) => {
     const s = prev[i];
     if (!s || (s.controller !== 'HUMAN' && s.controller !== 'CPU') || !WEAPON_IDS.includes(s.weapon)) return cpuSlot(i);
-    const { character, style, squad, ...rest } = s;
-    return { ...rest, ...(isCharacterId(character) ? { character } : {}), ...(isStyleId(style) ? { style } : {}), ...(isSquad(squad) ? { squad: [...squad] } : {}) };
+    const { character, style, squad, tools, ...rest } = s;
+    return { ...rest, ...(isCharacterId(character) ? { character } : {}), ...(isStyleId(style) ? { style } : {}), ...(isSquad(squad) ? { squad: [...squad] } : {}), ...(isLoadout(tools) ? { tools: [...tools] } : {}) };
   });
   let humans = 0;
   for (const s of slots) if (s.controller === 'HUMAN' && ++humans > maxHumans) s.controller = 'CPU';
@@ -182,11 +190,14 @@ export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: 
   if (!AI_LEVELS.includes(c.ai) || (mode.aiLevels.length ? !mode.aiLevels.includes(c.ai) : c.ai !== 'NORMAL')) errors.push(`AI level ${c.ai} not offered`);
   if (!DUMMY_BEHAVIORS.includes(c.dummy)) errors.push(`dummy ${c.dummy} not offered`);
   if (c.slots.length !== c.teamCount * c.slotsPerTeam) errors.push('slot count does not match teams');
-  if (c.slots.some((s) => !WEAPON_IDS.includes(s.weapon) || (s.controller !== 'HUMAN' && s.controller !== 'CPU') || (s.character !== undefined && !isCharacterId(s.character)) || (s.style !== undefined && !isStyleId(s.style)) || (s.squad !== undefined && !isSquad(s.squad)))) errors.push('bad slot');
+  if (c.slots.some((s) => !WEAPON_IDS.includes(s.weapon) || (s.controller !== 'HUMAN' && s.controller !== 'CPU') || (s.character !== undefined && !isCharacterId(s.character)) || (s.style !== undefined && !isStyleId(s.style)) || (s.squad !== undefined && !isSquad(s.squad)) || (s.tools !== undefined && !isLoadout(s.tools)))) errors.push('bad slot');
   const humans = c.slots.filter((s) => s.controller === 'HUMAN').length;
   if (!opts.online) {
     if (humans < mode.humans.min) errors.push(`needs at least ${mode.humans.min} human player(s)`);
     if (humans > mode.humans.max) errors.push(`at most ${mode.humans.max} human player(s) on one keyboard`);
+  } else if (mode.playersOnly && c.slots.length) {
+    const teams = slotTeams(c.teamCount, c.slotsPerTeam);
+    if (new Set(teams.filter((_, i) => c.slots[i]?.controller === 'HUMAN')).size < c.teamCount) errors.push('every side needs at least one player');
   } else if (!mode.online) {
     errors.push('mode is local only');
   }
@@ -195,6 +206,12 @@ export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: 
 
 /** The MatchConfig the simulation runs. */
 export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
+  const config = configOf(mode, c);
+  // Players only: seats nobody took are not in the match at all (order of the others kept).
+  return mode.playersOnly ? { ...config, players: config.players.filter((p) => p.controller === 'HUMAN') } : config;
+}
+
+function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
   const teams = slotTeams(c.teamCount, c.slotsPerTeam);
   const training = c.objective === 'TRAINING';
   const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING';
@@ -205,7 +222,7 @@ export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
       const s = c.slots[i] ?? CPU_SLOT;
       // Training: the trainee fights alone; the bots are the dummies' squad.
       const bots = c.objective === 'SIEGE' ? siegeBots(c.slotsPerTeam) : training && s.controller === 'HUMAN' ? 0 : c.bots;
-      return { team, weapon: s.weapon, controller: s.controller, bots, ...(s.character ? { character: s.character } : {}), ...(s.style ? { style: s.style } : {}), ...(s.squad && bots ? { squad: s.squad } : {}) };
+      return { team, weapon: s.weapon, controller: s.controller, bots, ...(s.character ? { character: s.character } : {}), ...(s.style ? { style: s.style } : {}), ...(s.squad && bots ? { squad: s.squad } : {}), ...(s.tools && !training ? { tools: s.tools } : {}) };
     }),
     rules: {
       objective: c.objective,
@@ -215,6 +232,7 @@ export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
       botKoPoints: mode.koPoints.bot,
       ai: c.ai,
       dummy: c.dummy,
+      ...(c.objective === 'SIEGE' ? { prepSeconds: PREP.seconds } : {}),
     },
   };
 }
@@ -240,8 +258,12 @@ export function drawFighters(config: MatchConfig, random: () => number = Math.ra
       return { ...p, character };
     }),
   };
-  // CPU bosses also bring a fighting method.
-  return { ...drawn, players: drawn.players.map((p) => (p.style || training || p.controller !== 'CPU' ? p : { ...p, style: STYLE_IDS[Math.min(STYLE_IDS.length - 1, Math.floor(random() * STYLE_IDS.length))] })) };
+  // CPU bosses also bring a fighting method and tools from the shop.
+  return { ...drawn, players: drawn.players.map((p) => (training || p.controller !== 'CPU' ? p : {
+    ...p,
+    style: p.style ?? STYLE_IDS[Math.min(STYLE_IDS.length - 1, Math.floor(random() * STYLE_IDS.length))],
+    tools: p.tools ?? drawLoadout(random, config.rules.objective, p.team),
+  })) };
 }
 
 /** Convenience for tests, soak runs and the server: build a mode's default config. */

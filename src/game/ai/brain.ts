@@ -7,8 +7,10 @@ import { topFloor, type LevelDef } from '../level/building';
 import { attackPhase, currentMove, isAlive, releaseTokensFor } from '../sim/combat';
 import { repairGoal } from '../sim/damage';
 import { grabSpot } from '../sim/objects';
-import { bodyBox, overlaps } from '../sim/physics';
-import { defendersInRoom, doorBetween, frontFloor, hasDoors, ladderOpen, nextDoor, siegeEntry } from '../sim/siege';
+import { firmX, holesOn } from '../sim/floors';
+import { trapDef } from '../sim/traps';
+import { bodyBox, nearDescent, overlaps } from '../sim/physics';
+import { closedDoors, defendersInRoom, doorBetween, frontFloor, intruders, isClimber, hasDoors, ladderOpen, nextDoor, siegeEntry } from '../sim/siege';
 import { spawnPoint } from '../sim/spawn';
 import { gunOf } from '../config/weapons';
 import { preferredRange, usableRoutines, type Routine } from './routines';
@@ -34,7 +36,7 @@ export function createBotMemory(): BotMemory {
   return {
     fsm: 'IDLE', targetId: -1, reactionReadyTick: 0, nextDecisionTick: 0, blockUntil: 0, blockLow: false, routine: [], routineStep: 0,
     retreatUntil: 0, retreatCooldownUntil: 0, bestCost: Infinity, lastProgressTick: 0, stuckLevel: 0, goalKey: '',
-    prevUp: false, duckUntil: 0, footwork: 0, footworkUntil: 0,
+    prevUp: false, duckUntil: 0, footwork: 0, footworkUntil: 0, throwAt: 0,
   };
 }
 
@@ -57,11 +59,15 @@ function stepToInput(f: Fighter, step: NavStep, input: InputFrame, reach: number
     case 'stairUp': input.up = true; break;
     case 'stairDown': input.down = true; break;
     case 'ladderUp': input.up = true; break;
-    case 'ladderDown': input.down = true; input.left = f.mode !== 'LADDER'; break;
+    case 'ladderDown': input.down = true; input.left = f.mode !== 'LADDER' && f.pos.x < 2; break;
     case 'drop': if (step.dir > 0) input.right = true; else input.left = true; break;
     default: break;
   }
 }
+
+/** The way to `goal` for this fighter: only ladders it may use, never through a closed door. */
+const route = (state: MatchState, level: LevelDef, f: Fighter, goal: NavGoal, allowDrops: boolean) =>
+  navigate(level, f, goal, allowDrops, AI.nodeReach, (n) => !ladderOpen(state, level, f, n), closedDoors(state, level, f));
 
 /** Inputs that move a fighter one step along its path to `goal` (used by bots and tests). */
 export function navInput(level: LevelDef, f: Fighter, goal: NavGoal, allowDrops: boolean): { input: InputFrame; arrived: boolean; cost: number } {
@@ -119,7 +125,7 @@ function pickTarget(state: MatchState, f: Fighter, mem: BotMemory, level: LevelD
 }
 
 /** Decide whether the bot may engage `target` under its current orders (plan §4.7.5). */
-function mayEngage(state: MatchState, f: Fighter, target: Fighter): boolean {
+function mayEngage(state: MatchState, f: Fighter, target: Fighter, level: LevelDef): boolean {
   const dx = Math.abs(target.pos.x - f.pos.x);
   // Anyone in gun range is worth a bullet, whatever the orders (except while carrying a flag).
   const gun = gunOf(f.weapon);
@@ -144,6 +150,7 @@ function mayEngage(state: MatchState, f: Fighter, target: Fighter): boolean {
       return nearBoss && dx <= AI.followEngageRange;
     }
     case 'HOLD': {
+      if (f.team === 'DEFENDER' && intruders(state, level).includes(target)) return true;
       const anchor = squad.anchors[f.id];
       if (!anchor || anchor.floor !== f.floor) return dx <= AI.engageRange;
       const tFromAnchor = Math.abs(target.pos.x - anchor.x);
@@ -240,6 +247,12 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
   const flagX = level.flagPoleX ?? 0;
   const siege = isSiege(state);
   const roof = topFloor(level);
+  // An attacker climbed past the fight: the boss, climbers and whoever is on that floor go after them.
+  if (siege && f.team === 'DEFENDER' && (f.isBoss || state.squads[f.owner].command !== 'FOLLOW')) {
+    const prey = intruders(state, level).filter((o) => isClimber(f) || o.floor === f.floor)
+      .sort((a, b) => Math.abs(a.floor - f.floor) - Math.abs(b.floor - f.floor) || Math.abs(a.pos.x - f.pos.x) - Math.abs(b.pos.x - f.pos.x))[0];
+    if (prey) return { floor: prey.floor, x: prey.pos.x };
+  }
   if (f.isBoss) {
     if (!siege) return objectiveGoal(state, f, level);
     // CPU boss behaviour (practice mode and soak tests).
@@ -254,6 +267,12 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
   }
   const squad = state.squads[f.owner];
   const slot = f.botIndex - 2; // -1, 0, 1
+  // Medics go to the friend who needs them most.
+  if (botKit(f.botType).healAlly) {
+    const hurt = state.fighters.filter((o) => o.team === f.team && o.id !== f.id && isAlive(o) && o.floor === f.floor && o.hp < o.maxHp * 0.7)
+      .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+    if (hurt) return { floor: hurt.floor, x: hurt.pos.x - hurt.facing * 1.2 };
+  }
   switch (squad.command) {
     case 'FOLLOW': {
       const b = boss(state, f);
@@ -281,8 +300,14 @@ function doorTask(state: MatchState, f: Fighter, level: LevelDef): { goal: NavGo
   const g = level.gates![i];
   const floor = Math.max(0, g.from) as FloorId;
   const unlocked = state.doors[i].state === 'UNLOCKED';
-  const order = f.isBoss ? 'ATTACK' : state.squads[f.owner].command;
+  let order = f.isBoss ? 'ATTACK' : state.squads[f.owner].command;
   if (order === 'HOLD') return null;
+  // The boss climbed on alone: Special Forces go along, everyone else keeps working on the door.
+  const lead = boss(state, f);
+  if (order === 'FOLLOW' && isAlive(lead) && lead.floor > floor) {
+    if (isClimber(f)) return null;
+    order = 'ATTACK';
+  }
   if (order === 'FOLLOW') {
     // Followers help with a door their boss stands at, or has started shooting from a distance.
     const range = state.doors[i].hp < state.doors[i].maxHp ? 7 : 4;
@@ -317,7 +342,7 @@ function nearestEnemyByPath(state: MatchState, f: Fighter, level: LevelDef): Fig
   let bestCost = Infinity;
   for (const o of state.fighters) {
     if (o.team === f.team || !isAlive(o)) continue;
-    const r = navigate(level, f, { floor: o.floor, x: o.pos.x }, f.team === 'DEFENDER', AI.nodeReach);
+    const r = route(state, level, f, { floor: o.floor, x: o.pos.x }, f.team === 'DEFENDER');
     if (r.cost < bestCost) { bestCost = r.cost; best = o; }
   }
   return best;
@@ -358,6 +383,38 @@ function forceRespawnBot(state: MatchState, f: Fighter, level: LevelDef): void {
  * (targets, attacks, blocks, retreats) at 10 Hz, staggered per fighter.
  */
 export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
+  const input = think(state, f, level, events);
+  if (isSiege(state) && isAlive(f) && f.action === 'NONE' && f.mode === 'GROUND') watchStep(state, f, level, input);
+  return input;
+}
+
+/** What lies in the way: jump over holes and known floor traps, smash barricades and automatic guns. */
+function watchStep(state: MatchState, f: Fighter, level: LevelDef, input: InputFrame): void {
+  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  if (!dir || input.up || input.down) return;
+  if (f.team === 'ATTACKER') for (const t of state.traps) {
+    if (Math.abs(t.y - f.pos.y) > 0.3) continue;
+    const d = trapDef(t);
+    const gap = (t.x - f.pos.x) * dir - d.half;
+    if (d.solid) {
+      const armed = !!gunOf(f.weapon) && f.ammo > 0;
+      if (gap < -0.2 || gap > (armed ? 3 : 0.75) || f.facing !== dir) continue;
+      input.left = input.right = input.jumpPressed = false;
+      if ((state.tick + f.id * 3) % 9 === 0) press(input, armed ? 'W' : 'P');
+      const mem = state.bots[f.id];
+      if (mem) resetStuck(mem, state.tick);
+      return;
+    }
+    // Not everybody looks where they are going.
+    if (t.seen && d.id !== 'shock' && gap > 0.2 && gap < 0.8 && (f.id + Math.round(t.x)) % 4 !== 0) { input.jumpPressed = true; return; }
+  }
+  for (const h of holesOn(state, level, f.floor)) {
+    const gap = ((dir > 0 ? h.x0 : h.x1) - f.pos.x) * dir;
+    if (gap < 0.45 && gap > -0.35) { input.jumpPressed = true; return; }
+  }
+}
+
+function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
   const mem = (state.bots[f.id] ??= createBotMemory());
   const input: InputFrame = { ...EMPTY_INPUT };
   const tick = state.tick;
@@ -380,7 +437,7 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
   if (f.action !== 'NONE' && f.action !== 'BLOCK') { resetStuck(mem, tick); return input; }
   mem.routine = [];
   mem.routineStep = 0;
-  if (tick < mem.duckUntil && f.mode === 'GROUND') { input.down = true; return input; }
+  if (tick < mem.duckUntil && f.mode === 'GROUND') { if (!nearDescent(level, f)) input.down = true; return input; }
   if (tick < mem.blockUntil) { input.block = true; input.down = mem.blockLow; return input; }
 
   const decide = tick >= mem.nextDecisionTick;
@@ -417,7 +474,7 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
       const sk = skill(state, f);
       mem.reactionReadyTick = tick + randomInt(state, sk.reactionMin, sk.reactionMax);
     }
-    target = t && mayEngage(state, f, t) ? t : null;
+    target = t && mayEngage(state, f, t, level) ? t : null;
     mem.targetId = target ? target.id : -1;
     dropTokens(state, f, mem.targetId);
   }
@@ -448,11 +505,14 @@ export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, e
     return input;
   }
   const task = fix ? { goal: fix, breach: 0 as const } : doorTask(state, f, level);
-  const goal = task?.goal ?? commandGoal(state, f, level);
+  const wish = task?.goal ?? commandGoal(state, f, level);
+  const goal = wish && isSiege(state) ? { floor: wish.floor, x: firmX(state, level, wish.floor, wish.x) } : wish;
   if (!goal) { mem.fsm = 'IDLE'; resetStuck(mem, tick); return input; }
   mem.fsm = f.isBoss || state.squads[f.owner]?.command !== 'FOLLOW' ? 'MOVE' : 'FOLLOW';
   const allowDrops = !isSiege(state) || f.team === 'DEFENDER';
-  const r = navigate(level, f, goal, allowDrops, AI.nodeReach, !ladderOpen(state, level, f));
+  const r = route(state, level, f, goal, allowDrops);
+  // Behind a closed door with no way round: wait for it to open.
+  if (r.cost === Infinity) { mem.fsm = 'IDLE'; resetStuck(mem, tick); return input; }
   if (task?.breach && f.mode === 'GROUND' && f.floor === goal.floor && Math.abs(goal.x - f.pos.x) <= 0.4) {
     mem.fsm = 'ATTACK';
     resetStuck(mem, tick);
@@ -511,6 +571,12 @@ function fightInput(
     }
   }
 
+  // Grenades and flashbangs first, then the gun.
+  if (decide && !f.isBoss && botKit(f.botType).throws && tick >= mem.throwAt && f.mode === 'GROUND' && f.grounded && dist > 2.5 && dist < 9) {
+    if (f.facing !== towards) pressFacing(towards, input); else input.useToolPressed = true;
+    return input;
+  }
+
   if (objectInput(state, f, dist, towards, decide, input, level)) return input;
 
   if (gunOf(f.weapon) && f.ammo > 0) return gunInput(state, f, dist, towards, mem, decide, input, level);
@@ -543,7 +609,12 @@ function fightInput(
   if (tick < mem.footworkUntil && mem.footwork !== 0 && dist < 2.6) { moveAlong(f, away, input, level); return input; }
 
   // Fighters pass through each other: step back out when standing inside the target.
-  if (dist < 0.35 && f.mode === 'GROUND') { moveAlong(f, (f.id % 2 ? towards : away), input, level); return input; }
+  // One of the two makes room, to the side with more of it; the other strikes.
+  if (dist < 0.35 && f.mode === 'GROUND' && f.id > target.id) {
+    const { x0, x1 } = level.floors[f.floor];
+    moveAlong(f, f.pos.x < (x0 + x1) / 2 ? 1 : -1, input, level);
+    return input;
+  }
   const desired = preferredRange(f);
   if (dist > desired + 0.25) {
     moveAlong(f, towards, input, level);

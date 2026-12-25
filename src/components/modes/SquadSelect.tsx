@@ -15,9 +15,9 @@ export const hasSquads = (mode: ModeDef, c: ModeChoices): boolean =>
   c.objective !== 'TRAINING' && buildConfig(mode, c).players.some((p) => p.bots > 0);
 
 /** Bot types for every boss with a squad (between fighter selection and the battle). */
-export default function SquadSelect({ mode, choices, onPick, onStart, onBack }: {
+export default function SquadSelect({ mode, choices, onPick, nextLabel, onStart, onBack }: {
   mode: ModeDef; choices: ModeChoices;
-  onPick: (slot: number, squad: BotTypeId[] | undefined) => void; onStart: () => void; onBack: () => void;
+  onPick: (slot: number, squad: BotTypeId[] | undefined) => void; nextLabel: string; onStart: () => void; onBack: () => void;
 }) {
   const players = buildConfig(mode, choices).players;
   const teams = slotTeams(choices.teamCount, choices.slotsPerTeam);
@@ -63,7 +63,7 @@ export default function SquadSelect({ mode, choices, onPick, onStart, onBack }: 
         <div className={css.actions}>
           {cpu && slot.squad && <button type="button" className="btn" onClick={() => onPick(active, undefined)}>Random squad</button>}
           <span className={css.hint}>During the battle you can call {choices.slotsPerTeam >= 3 ? "1 more bot" : `${TUNING.reinforcements.perMatch} more bots`}, starting with the “Joins later” type.</span>
-          <button className={css.start} onClick={onStart}>START BATTLE</button>
+          <button className={css.start} onClick={onStart}>{nextLabel}</button>
         </div>
       </div>
     </div>

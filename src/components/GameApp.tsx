@@ -7,7 +7,10 @@ import { EMPTY_CAREER, loadCareer, recordMatch, type Career } from '@/game/caree
 import { DEFAULT_SQUAD, type BotTypeId } from '@/game/config/botTypes';
 import type { CharacterId } from '@/game/config/characters';
 import type { StyleId } from '@/game/config/styles';
-import { DEFAULT_FIGHTER, loadFighter, loadSquad, loadStyle, saveFighter, saveSquad, saveStyle } from '@/game/fighterPref';
+import type { ToolId } from '@/game/config/tools';
+import { DEFAULT_FIGHTER, loadFighter, loadSquad, loadStyle, loadTools, saveFighter, saveSquad, saveStyle, saveTools } from '@/game/fighterPref';
+import AvatarBar from './modes/Avatars';
+import { playerLabel } from '@/game/sim/teams';
 import { GameController } from '@/game/GameController';
 import { buildConfig, defaultChoices, drawFighters, normalizeChoices, slotTeams } from '@/game/modes/build';
 import { getMode, isModeId } from '@/game/modes/registry';
@@ -26,14 +29,15 @@ import ModeResults, { type RewardInfo } from './modes/ModeResults';
 import ModeSelect from './modes/ModeSelect';
 import ModeSetup from './modes/ModeSetup';
 import SquadSelect, { hasSquads } from './modes/SquadSelect';
+import ToolSelect from './modes/ToolSelect';
 import { FeedbackScreen, HomeScreen, HowToScreen, PauseMenu, SettingsScreen } from './screens';
 
-type Screen = 'home' | 'howto' | 'settings' | 'modes' | 'setup' | 'fighters' | 'squad' | 'game' | 'results' | 'feedback';
+type Screen = 'home' | 'howto' | 'settings' | 'modes' | 'setup' | 'fighters' | 'squad' | 'shop' | 'game' | 'results' | 'feedback';
 
 /** Preselect the remembered fighter type and squad for the first human slot. */
-function withFavourites(c: ModeChoices, character: CharacterId, style: StyleId, squad: BotTypeId[]): ModeChoices {
+function withFavourites(c: ModeChoices, character: CharacterId, style: StyleId, squad: BotTypeId[], tools: ToolId[]): ModeChoices {
   const me = c.slots.findIndex((s) => s.controller === 'HUMAN');
-  return { ...c, slots: c.slots.map((s, i) => (i === me ? { ...s, character, style, squad } : s)) };
+  return { ...c, slots: c.slots.map((s, i) => (i === me ? { ...s, character, style, squad, tools } : s)) };
 }
 
 /** Top-level screen router (plan §4.13). The canvas game runs only on the 'game' screen. */
@@ -46,6 +50,7 @@ export default function GameApp() {
   const [favourite, setFavourite] = useState<CharacterId>(DEFAULT_FIGHTER);
   const [favouriteStyle, setFavouriteStyle] = useState<StyleId>('street');
   const [favouriteSquad, setFavouriteSquad] = useState<BotTypeId[]>([...DEFAULT_SQUAD]);
+  const [favouriteTools, setFavouriteTools] = useState<ToolId[]>([]);
   const [config, setConfig] = useState<MatchConfig>(() => buildConfig(getMode('siege')!, defaultChoices(getMode('siege')!)));
   const [matchKey, setMatchKey] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -64,7 +69,7 @@ export default function GameApp() {
   const router = useRouter();
 
   const mode = getMode(modeId)!;
-  const choices = choicesByMode[modeId] ?? withFavourites(defaultChoices(mode), favourite, favouriteStyle, favouriteSquad);
+  const choices = choicesByMode[modeId] ?? withFavourites(defaultChoices(mode), favourite, favouriteStyle, favouriteSquad, favouriteTools);
   const setChoices = (c: ModeChoices) => setChoicesByMode((m) => ({ ...m, [modeId]: c }));
 
   // Cosmetics are shown on the first human player's boss.
@@ -90,6 +95,7 @@ export default function GameApp() {
     setFavourite(loadFighter());
     setFavouriteStyle(loadStyle());
     setFavouriteSquad(loadSquad());
+    setFavouriteTools(loadTools());
     setTouchOnly(window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches);
     const q = new URLSearchParams(window.location.search).get('mode');
     if (q && isModeId(q)) { setModeId(q); setScreen('setup'); }
@@ -155,6 +161,16 @@ export default function GameApp() {
       saveSquad(squad);
     }
   };
+  const pickTools = (slot: number, tools: ToolId[]) => {
+    sfx.play('click');
+    setChoices(normalizeChoices(mode, { ...choices, slots: choices.slots.map((s, i) => (i === slot ? { ...s, tools } : s)) }));
+    if (slot === choices.slots.findIndex((s) => s.controller === 'HUMAN')) {
+      setFavouriteTools(tools);
+      saveTools(tools);
+    }
+  };
+  /** Training and matches between CPUs have no shop. */
+  const hasShop = choices.objective !== 'TRAINING' && choices.slots.some((s) => s.controller === 'HUMAN');
   const battle = () => startMatch(drawFighters(buildConfig(mode, choices)));
 
   const onMatchOver = useCallback((r: MatchResults, l: MatchLogPayload | null) => {
@@ -213,7 +229,7 @@ export default function GameApp() {
     setChoicesByMode((m) => ({ ...m, [resultMode.id]: swapped }));
     // Same fighters as the last battle, random draws included.
     const drawn = [...config.players.slice(half), ...config.players.slice(0, half)];
-    const next = buildConfig(resultMode, { ...swapped, slots: swapped.slots.map((s, i) => ({ ...s, character: drawn[i]?.character, style: drawn[i]?.style, squad: drawn[i]?.squad })) });
+    const next = buildConfig(resultMode, { ...swapped, slots: swapped.slots.map((s, i) => ({ ...s, character: drawn[i]?.character, style: drawn[i]?.style, squad: drawn[i]?.squad, tools: s.controller === 'HUMAN' ? s.tools : undefined })) });
     startMatch(drawFighters(next));
   };
   const canSwap = new Set(slotTeams(choices.teamCount, choices.slotsPerTeam)).size === 2 && config.mode === modeId;
@@ -246,12 +262,15 @@ export default function GameApp() {
         <FighterSelect
           mode={mode} choices={choices} onPick={pickFighter} onStyle={pickStyle}
           onWeapon={(slot, weapon) => setChoices({ ...choices, slots: choices.slots.map((s, i) => (i === slot ? { ...s, weapon } : s)) })}
-          nextLabel={hasSquads(mode, choices) ? 'CHOOSE BOTS' : 'START BATTLE'}
-          onStart={() => (hasSquads(mode, choices) ? go('squad') : battle())} onBack={() => go('setup')}
+          nextLabel={hasSquads(mode, choices) ? 'CHOOSE BOTS' : hasShop ? 'BATTLE SHOP' : 'START BATTLE'}
+          onStart={() => (hasSquads(mode, choices) ? go('squad') : hasShop ? go('shop') : battle())} onBack={() => go('setup')}
         />
       )}
       {screen === 'squad' && (
-        <SquadSelect mode={mode} choices={choices} onPick={pickSquad} onStart={battle} onBack={() => go('fighters')} />
+        <SquadSelect mode={mode} choices={choices} onPick={pickSquad} nextLabel={hasShop ? 'BATTLE SHOP' : 'START BATTLE'} onStart={() => (hasShop ? go('shop') : battle())} onBack={() => go('fighters')} />
+      )}
+      {screen === 'shop' && (
+        <ToolSelect mode={mode} choices={choices} onPick={pickTools} onStart={battle} onBack={() => go(hasSquads(mode, choices) ? 'squad' : 'fighters')} />
       )}
       {screen === 'game' && (
         <GameView
@@ -304,6 +323,7 @@ function GameView(props: {
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ctrlRef = useRef<GameController | null>(null);
+  const [ctrl, setCtrl] = useState<GameController | null>(null);
   const cbRef = useRef(props);
   useEffect(() => {
     cbRef.current = props;
@@ -323,6 +343,7 @@ function GameView(props: {
       debugAllowed,
     );
     ctrlRef.current = ctrl;
+    setCtrl(ctrl);
     ctrl.setCosmetics(props.cosmetics);
     ctrl.start();
     return () => {
@@ -340,6 +361,10 @@ function GameView(props: {
   return (
     <>
       <canvas ref={canvasRef} className="game-canvas" aria-label="Inkdom battle" />
+      {ctrl && !props.paused && (
+        <AvatarBar board={ctrl.emotes} isDown={(slot) => ctrl.isDown(slot)} onEmote={(slot, id) => ctrl.emote(slot, id)}
+          players={props.config.players.map((p, slot) => ({ slot, name: playerLabel({ config: props.config }, slot), team: p.team, character: p.character, mine: p.controller === 'HUMAN' }))} />
+      )}
       {props.paused && (
         <PauseMenu
           onResume={() => ctrlRef.current?.setPaused(false)}

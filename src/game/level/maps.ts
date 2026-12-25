@@ -1,5 +1,6 @@
 import type { AABB, MapId, Vec2 } from '../sim/types';
 import { CASTLE, HOTEL, OFFICE, SKYSCRAPER, WAREHOUSE } from './buildings';
+import { SKYFLAG } from './skyflag';
 import { BUILDING, type LevelDef, type NavEdge, type NavNode } from './building';
 
 /**
@@ -215,6 +216,7 @@ export const CITY: LevelDef = {
 export const MAPS: Record<MapId, LevelDef> = {
   tower: BUILDING, arena: ARENA, foundry: FOUNDRY, city: CITY,
   office: OFFICE, hotel: HOTEL, warehouse: WAREHOUSE, castle: CASTLE, skyscraper: SKYSCRAPER,
+  skyflag: SKYFLAG,
 };
 
 /** Siege buildings, in the order they are offered. */

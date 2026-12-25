@@ -513,3 +513,8 @@
 /* Weapon row on the fighter page. */
 .weapons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 .weapons .hint { flex-basis: 100%; margin: 0; }
+
+/* Battle shop */
+.tool { display: flex; flex-direction: column; gap: 6px; }
+.tool .fighter { flex: 1; min-height: 150px; gap: 6px; justify-content: space-between; }
+.toolIcon { font-size: 38px; line-height: 1.1; }

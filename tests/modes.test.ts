@@ -42,11 +42,11 @@ const bossesOf = (s: MatchState, team: Team) => s.fighters.filter((f) => f.isBos
 
 // ---------------------------------------------------------------- registry (T-R*)
 describe('mode registry (T-R1, T-R2)', () => {
-  it('has 11 modes in 3 categories; every default is valid and every listed map is compatible', () => {
-    expect(MODES).toHaveLength(11);
+  it('has 12 modes in 3 categories; every default is valid and every listed map is compatible', () => {
+    expect(MODES).toHaveLength(12);
     const cats = modesByCategory();
     expect(cats.map((c) => c.category)).toEqual(['QUICK', 'STRATEGIC', 'PRACTICE']);
-    expect(cats.map((c) => c.modes.length)).toEqual([4, 4, 3]);
+    expect(cats.map((c) => c.modes.length)).toEqual([4, 5, 3]);
     for (const mode of MODES) {
       const c = defaultChoices(mode);
       expect(validateChoices(mode, c), mode.id).toEqual([]);

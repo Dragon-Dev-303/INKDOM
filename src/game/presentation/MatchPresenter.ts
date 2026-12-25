@@ -2,6 +2,8 @@ import type { Sfx, SfxName } from '../audio/sfx';
 import { getMove } from '../combat/moves';
 import { getWeapon } from '../config/weapons';
 import { getBotType } from '../config/botTypes';
+import { TOOLS } from '../config/tools';
+import { TRAPS } from '../config/traps';
 import { TUNING } from '../config/tuning';
 import type { Fx } from '../render/fx';
 import { helicopter, truck } from '../sim/rides';
@@ -16,6 +18,7 @@ const WORDS: Record<string, string> = {
   pan_slap: 'CLANG!', pan_bonk: 'BONK!', bat_homer: 'HOME RUN!', hammer_slam: 'CRUNCH!', gun_butt: 'THUNK!',
   judo_seoi: 'IPPON!', judo_tomoe: 'WHEEE!', judo_osoto: 'TRIP!', wrestling_suplex: 'SUPLEX!', wrestling_tackle: 'OOF!', wrestling_lariat: 'CLOTHESLINED!',
   karate_shuto: 'HAI-YA!', karate_yoko: 'KIAI!', boxing_dempsey: 'LIGHTS OUT!', thai_clinch: 'CRACK!', tkd_naeryeo: 'TIMBER!', object_throw: 'SMASH!', object_push: 'SQUASH!',
+  trap_banana: 'WHOOPS!', trap_spring: 'BOING!', trap_shock: 'BZZZT!',
 };
 const SHOT_SOUND: Record<string, SfxName> = {
   pistol_shot: 'gunLight', smg_burst: 'gunRapid', shotgun_blast: 'gunHeavy', sniper_shot: 'gunSniper', rocket_shot: 'rocket',
@@ -93,7 +96,9 @@ export class MatchPresenter {
     for (const e of events) {
       switch (e.type) {
         case 'COUNTDOWN': this.banner(String(e.value), '#F3F4F6', 900); this.sfx.play('countdown'); break;
-        case 'MATCH_START': this.banner('FIGHT!', '#F4D35E', 900); this.sfx.play('horn'); break;
+        case 'MATCH_START':
+          if (state.prep.left > 0) { this.banner('TRAP TIME', '#F4D35E', 1500, `${Math.ceil(state.prep.left / 60)} seconds to get ready`); this.sfx.play('horn'); break; }
+          this.banner('FIGHT!', '#F4D35E', 900); this.sfx.play('horn'); break;
         case 'ATTACK_START': {
           const m = getMove(e.attack);
           if (m?.shot) break; // the shot itself makes the noise
@@ -116,7 +121,7 @@ export class MatchPresenter {
           const f = state.fighters[e.fighter];
           if (!f) break;
           if (getMove(e.move)?.prop) { this.sfx.play('swingHeavy'); break; }
-          const reach = 0.55 + getWeapon(f.weapon).length * f.scale;
+          const reach = ((f.weapon === 'PISTOL' ? 0.62 : 0.4) + getWeapon(f.weapon).length) * f.scale;
           this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, e.move !== 'pistol_shot' && e.move !== 'smg_burst');
           this.sfx.play(SHOT_SOUND[e.move] ?? 'gunLight');
           if (f.ammo === 0 && f.isBoss && e.move !== 'smg_burst') this.fx.text(f.pos.x, f.pos.y + 2.9, 'RELOADING', '#cbd5e1');
@@ -191,12 +196,43 @@ export class MatchPresenter {
           }
           break;
         }
-        case 'BREAK': this.fx.smash(e.x, e.y, e.part); this.sfx.play(e.part === 'window' ? 'glass' : 'crash'); break;
+        case 'BREAK':
+          this.fx.smash(e.x, e.y, e.part);
+          if (e.part === 'slab') { this.fx.word(e.x, e.y + 1.4, 'CRASH!', '#fb923c'); this.sfx.play('doorBreak'); }
+          this.sfx.play(e.part === 'window' ? 'glass' : 'crash'); break;
+        case 'TRAP': {
+          const t = TRAPS[e.kind];
+          const human = state.config.players[e.player]?.controller === 'HUMAN';
+          switch (e.action) {
+            case 'SET': if (human) { this.fx.puff(e.x, e.y); this.sfx.play('hammer'); } break;
+            case 'TAKEN': if (human) this.sfx.play('back'); break;
+            case 'DENIED': if (human) { this.fx.text(e.x, e.y + 2.9, 'NOT HERE', '#cbd5e1'); this.sfx.play('doorLocked'); } break;
+            case 'SPOTTED': if (human) { this.fx.text(e.x, e.y + 1.3, `${t.name}!`, '#fde047'); this.sfx.play('command'); } break;
+            case 'DRONE_DOWN': this.fx.explosion(e.x, e.y, 0.7); this.fx.word(e.x, e.y + 0.8, 'BONK!'); this.sfx.play('bonk'); break;
+            case 'START': this.banner('ATTACK!', '#F4D35E', 1200, 'Trap time is over'); this.sfx.play('horn'); break;
+            case 'FIRED': this.sfx.play(t.id === 'banana' ? 'slip' : t.id === 'shock' ? 'zap' : 'boing'); break;
+            case 'SHOT': this.sfx.play('gunRapid'); break;
+            case 'HIT': this.fx.splinters(e.x, e.y + 0.8, 1, 4); this.sfx.play('doorHit'); break;
+            default: this.fx.smash(e.x, e.y + 0.5, 'furniture'); this.sfx.play('crash');
+          }
+          break;
+        }
         case 'PICKUP': this.sfx.play('boing'); break;
         case 'TOPPLE': this.fx.smash(e.x, e.y, 'furniture'); this.sfx.play('doorBreak'); break;
         case 'REPAIRED': {
           this.fx.text(e.x, e.y + 0.8, e.door >= 0 ? 'DOOR REPAIRED' : 'REPAIRED', '#4ade80');
           if (state.fighters[e.by]?.isBoss) this.sfx.play('doorUnlock');
+          break;
+        }
+        case 'TOOL': {
+          const t = TOOLS[e.tool];
+          const f = state.fighters.find((x) => x.isBoss && x.playerIndex === e.player);
+          const human = state.config.players[e.player]?.controller === 'HUMAN';
+          if (!t || !f) break;
+          if (e.action === 'DENIED') { if (human) this.sfx.play('doorLocked'); break; }
+          if (e.action === 'BUY') { if (human) { this.fx.text(f.pos.x, f.pos.y + 2.9, `+ ${t.icon} ${t.name}`, '#fde68a'); this.sfx.play('command'); } break; }
+          this.fx.text(f.pos.x, f.pos.y + 2.9, `${t.icon} ${t.name}`, '#4ade80');
+          if (human) this.sfx.play('respawn');
           break;
         }
         case 'REINFORCE': {

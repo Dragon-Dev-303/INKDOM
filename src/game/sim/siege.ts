@@ -1,7 +1,8 @@
 import { botKit } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
 import { topFloor, type GateDef, type LevelDef } from '../level/building';
-import { doorWeakness, shatterWindows } from './damage';
+import { doorWeakness, isSlabOpen, shatterWindows } from './damage';
+import { firmX } from './floors';
 import type { Fighter, FloorId, GameEvent, MatchState, Vec2 } from './types';
 
 /**
@@ -43,6 +44,20 @@ export function frontFloor(state: MatchState, level: LevelDef): FloorId {
   const i = state.doors.findIndex((d) => d.state === 'LOCKED');
   return i < 0 ? topFloor(level) : Math.max(0, level.gates![i].from) as FloorId;
 }
+
+/** Attackers who climbed past the fight: above the lowest floor whose door is still locked. */
+export function intruders(state: MatchState, level: LevelDef): Fighter[] {
+  if (!hasDoors(state)) return [];
+  const front = frontFloor(state, level);
+  return state.fighters.filter((f) => f.team === 'ATTACKER' && alive(f) && f.floor > front);
+}
+
+/** The flag is chained to the roof door: it can only be taken once that door is broken, from either side. */
+export const flagLocked = (state: MatchState): boolean => hasDoors(state) && state.doors[state.doors.length - 1].state !== 'BROKEN';
+
+/** Closed doors as walls for an attacker's path finding. */
+export const closedDoors = (state: MatchState, level: LevelDef, f: Fighter): { floor: FloorId; x: number }[] =>
+  (f.team !== 'ATTACKER' ? [] : state.doors.flatMap((d, i) => (d.state === 'BROKEN' ? [] : [{ floor: Math.max(0, level.gates![i].from), x: midX(level.gates![i]) }])));
 
 /** Index of the next door in the attackers' way, or -1. */
 export const nextDoor = (state: MatchState): number => state.doors.findIndex((d) => d.state !== 'BROKEN');
@@ -90,11 +105,30 @@ export function holdAtDoors(state: MatchState, level: LevelDef, who: readonly Fi
   });
 }
 
-/** The outside ladder: its shutter opens for attackers once the floor it leads to has fallen. */
-export function ladderOpen(state: MatchState, level: LevelDef, f: Fighter): boolean {
+/** Trained to use the ropes and ladders between the floors. */
+export const isClimber = (f: Fighter): boolean => f.isBoss || botKit(f.botType).climbs;
+
+/**
+ * May this fighter use ladder `n`? Inside: bosses and Special Forces, at any time. The outside
+ * ladder: anyone, but its shutter opens for attackers once the floor it leads to has fallen.
+ */
+export function ladderOpen(state: MatchState, level: LevelDef, f: Fighter, n = 0): boolean {
+  const l = level.ladders[n];
+  // The beams of a broken floor: players only (bots know nothing about them).
+  if (l?.slab !== undefined) return f.isBoss && state.config.players[f.playerIndex]?.controller === 'HUMAN' && isSlabOpen(state, level, l.slab);
+  if (l?.inside) return isClimber(f);
   if (!hasDoors(state) || f.team !== 'ATTACKER') return true;
-  const i = level.gates!.findIndex((g) => g.from === level.ladders[0]?.topFloor);
+  const i = level.gates!.findIndex((g) => g.from === l?.topFloor);
   return i < 0 || state.doors[i].state === 'BROKEN';
+}
+
+/** The closed door within reach of this attacker (door bomb), or -1. A locked one only from behind. */
+export function closedDoorNear(state: MatchState, level: LevelDef, f: Fighter, reach: number): number {
+  return state.doors.findIndex((d, i) => {
+    const g = level.gates![i];
+    if (d.state === 'BROKEN' || Math.max(0, g.from) !== f.floor || Math.abs(f.pos.x - midX(g)) > reach) return false;
+    return d.state === 'UNLOCKED' || (f.pos.x - midX(g)) * g.dir > 0;
+  });
 }
 
 /** One attack landing on a door. */
@@ -103,6 +137,8 @@ export function hitDoor(state: MatchState, level: LevelDef, i: number, a: Fighte
   const g = level.gates![i];
   const x = midX(g) - g.dir * 0.25;
   const y = a.pos.y + 1.1;
+  // From behind (after climbing past it) the bolt is in reach: a locked door gives way too.
+  if (d.state === 'LOCKED' && (a.pos.x - midX(g)) * g.dir > 0 && a.floor === Math.max(0, g.from)) d.state = 'UNLOCKED';
   if (d.state !== 'UNLOCKED') {
     events.push({ type: 'DOOR', door: i, action: 'BLOCKED', by: a.id, x, y });
     return;
@@ -143,7 +179,7 @@ export function tickDoors(state: MatchState, level: LevelDef, events: GameEvent[
 export function post(state: MatchState, level: LevelDef, f: Fighter, floor: FloorId): { floor: FloorId; x: number } {
   const { rank } = rankInTeam(state, f);
   const spread = f.isBoss ? Math.ceil(rank / 2) * (rank % 2 ? 1.6 : -1.6) : ((f.botIndex % 3) - 1) * 1.3 + rank * 0.4;
-  return { floor, x: (level.garrison?.[floor] ?? 12) + spread };
+  return { floor, x: firmX(state, level, floor, (level.garrison?.[floor] ?? 12) + spread) };
 }
 
 /** Position of a fighter's player among the players of their team (0 = first), and the team's size. */

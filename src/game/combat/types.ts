@@ -62,6 +62,8 @@ export interface ShotDef {
   recoil: number;
   /** Explosion radius. */
   blast?: number;
+  /** The blast blinds instead of hurting: everyone hit stands stunned for this many ticks. */
+  flash?: number;
 }
 
 export interface MoveDef {
@@ -78,6 +80,8 @@ export interface MoveDef {
   shot?: ShotDef;
   /** Uses a room object instead of the weapon in hand. */
   prop?: boolean;
+  /** Thrown from the hand in an arc (shop tools and bot throwables). */
+  tool?: boolean;
   /** Forward travel in units spread over the startup frames (lunges). Negative = backwards. */
   dash?: number;
   /** Turn around before striking (back kick). */

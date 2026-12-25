@@ -6,7 +6,8 @@ import { kitOf, NEUTRAL_KIT, type CharacterKit } from './characters';
  * multipliers on the bot baseline plus a few squad effects. A bot without a type is 'basic'.
  */
 export type BotTypeId =
-  | 'basic' | 'heavy' | 'sniper' | 'medic' | 'engineer' | 'scout' | 'guardian' | 'berserker' | 'special' | 'transport';
+  | 'basic' | 'heavy' | 'sniper' | 'medic' | 'engineer' | 'scout' | 'guardian' | 'berserker' | 'special' | 'transport'
+  | 'commando' | 'riot' | 'grenadier' | 'ninja';
 
 export interface BotKit extends CharacterKit {
   /** Damage multiplier against doors. */
@@ -22,6 +23,14 @@ export interface BotKit extends CharacterKit {
   /** AI: how often it leaps in or over gunfire. */
   jumpy: number;
   fearless: boolean;
+  /** Climbs the ropes and ladders between floors, following the boss. */
+  climbs: boolean;
+  /** Damage taken from bullets that come from the front. */
+  shotTaken: number;
+  /** Damage multiplier while the boss of the squad is close. */
+  loyal: number;
+  /** Move used now and then against enemies at a distance (sim/tools.ts). */
+  throws: 'grenade_throw' | 'flash_throw' | null;
 }
 
 export interface BotTypeDef {
@@ -40,12 +49,12 @@ export interface BotTypeDef {
   kit: Readonly<BotKit>;
 }
 
-const NEUTRAL_BOT: Readonly<BotKit> = { ...NEUTRAL_KIT, doorDamage: 1, fortify: 1, healAlly: 0, supply: 1, blockBias: 1, jumpy: 1, fearless: false };
+const NEUTRAL_BOT: Readonly<BotKit> = { ...NEUTRAL_KIT, doorDamage: 1, fortify: 1, healAlly: 0, supply: 1, blockBias: 1, jumpy: 1, fearless: false, climbs: false, shotTaken: 1, loyal: 1, throws: null };
 const kit = (over: Partial<BotKit>): Readonly<BotKit> => ({ ...NEUTRAL_BOT, ...over });
 
 export const BOT_TYPE_DEFS: readonly BotTypeDef[] = [
   { id: 'basic', name: 'Soldier', icon: '🪖', role: 'Balanced frontline', color: '#cbd5e1', weapon: null, cost: 1,
-    description: 'A reliable all-rounder with no weakness.', ability: 'No special ability.', kit: NEUTRAL_BOT },
+    description: 'A reliable all-rounder who fights for the boss.', ability: 'Hits 15% harder while fighting close to the boss.', kit: kit({ loyal: 1.15 }) },
   { id: 'heavy', name: 'Heavy', icon: '🦏', role: 'Holds chokepoints', color: '#94a3b8', weapon: 'HAMMER', cost: 2,
     description: 'Slow and hard to bring down on stairs and in doorways.', ability: 'Takes half knockback and is hard to knock down.',
     kit: kit({ hp: 1.6, speed: 0.78, size: 1.12, knockbackTaken: 0.5, staggerBonus: 3, doorDamage: 1.3, jumpy: 0.2 }) },
@@ -53,7 +62,7 @@ export const BOT_TYPE_DEFS: readonly BotTypeDef[] = [
     description: 'Fragile, but hits from the other end of the floor.', ability: 'Shots deal 15% more damage. Keeps its distance.',
     kit: kit({ hp: 0.8, damage: 1.15, jumpy: 0.6 }) },
   { id: 'medic', name: 'Medic', icon: '⛑', role: 'Heals the squad', color: '#4ade80', weapon: 'FRYING_PAN', cost: 2,
-    description: 'Weak in a fight, keeps everyone else in it.', ability: 'Heals the most wounded ally nearby for 4 HP per second.',
+    description: 'Weak in a fight, keeps everyone else in it.', ability: 'Walks to wounded friends and heals them for 4 HP per second.',
     kit: kit({ hp: 0.9, damage: 0.6, healAlly: 4 }) },
   { id: 'engineer', name: 'Engineer', icon: '🔧', role: 'Door specialist', color: '#fbbf24', weapon: 'ROCKET', cost: 2,
     description: 'Decides how long a door lasts.', ability: 'Attacking: double damage to doors. Defending: doors take 40% less damage and repairs go 2.5 times as fast.',
@@ -73,14 +82,26 @@ export const BOT_TYPE_DEFS: readonly BotTypeDef[] = [
   { id: 'transport', name: 'Supplier', icon: '📦', role: 'Faster reinforcements', color: '#a3a380', weapon: 'SHOTGUN', cost: 2,
     description: 'Keeps bodies coming.', ability: 'The whole squad returns 30% sooner while this bot is alive.',
     kit: kit({ hp: 1.1, damage: 0.8, supply: 0.7 }) },
+  { id: 'commando', name: 'Special Forces', icon: '🥷', role: 'Climbs with you', color: '#22c55e', weapon: 'SMG', cost: 3,
+    description: 'Elite unit. The only bot that goes up the ropes and ladders with its boss.', ability: 'Climbs to the next floor behind you, throws flashbangs and rolls out of trouble.',
+    kit: kit({ hp: 1.2, speed: 1.15, damage: 1.1, climbs: true, blockBias: 1.3, throws: 'flash_throw' }) },
+  { id: 'riot', name: 'Riot Police', icon: '🛡', role: 'Stops bullets', color: '#2563eb', weapon: 'IRON_BAR', cost: 2,
+    description: 'Walks into gunfire behind a big shield.', ability: 'Takes 65% less damage from bullets that hit the shield.',
+    kit: kit({ hp: 1.2, speed: 0.88, shotTaken: 0.35, chipTaken: 0.6, blockBias: 1.6, knockbackTaken: 0.7, jumpy: 0.2 }) },
+  { id: 'grenadier', name: 'Grenadier', icon: '💣', role: 'Clears rooms', color: '#ea580c', weapon: 'PISTOL', cost: 3,
+    description: 'Never enters a room before a grenade does.', ability: 'Throws a grenade about every 9 seconds.',
+    kit: kit({ hp: 0.95, speed: 0.95, throws: 'grenade_throw' }) },
+  { id: 'ninja', name: 'Ninja', icon: '🗡', role: 'Fast sword fighter', color: '#6b7280', weapon: 'SHORT_SWORD', cost: 2,
+    description: 'Jumps in, cuts, and is gone.', ability: 'Runs 25% faster, jumps higher, and deals 60% more from behind.',
+    kit: kit({ hp: 0.8, speed: 1.25, jump: 1.15, backstab: 1.6, jumpy: 3 }) },
 ];
 
 export const BOT_TYPE_IDS: readonly BotTypeId[] = BOT_TYPE_DEFS.map((b) => b.id);
 const BY_ID = new Map(BOT_TYPE_DEFS.map((b) => [b.id as string, b]));
 
-/** Hangar squad: three bots that start the battle and the first reinforcement. */
+/** Hangar squad: three bots that start the battle and the first reinforcement. The budget lets one 3-point bot replace any default bot. */
 export const SQUAD_SLOTS = 4;
-export const SQUAD_BUDGET = 8;
+export const SQUAD_BUDGET = 9;
 export const DEFAULT_SQUAD: readonly BotTypeId[] = ['basic', 'heavy', 'engineer', 'medic'];
 
 export const isBotType = (v: unknown): v is BotTypeId => typeof v === 'string' && BY_ID.has(v);

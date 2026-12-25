@@ -26,6 +26,7 @@ const freshSeat = (): SeatInput => ({ queue: [], last: EMPTY_INPUT, ack: -1, sta
 function mergePresses(into: InputFrame, from: InputFrame): InputFrame {
   const out = { ...into };
   for (const k of PRESS_KEYS) if (from[k]) (out as unknown as Record<string, boolean>)[k] = true;
+  if (from.buy) out.buy = from.buy;
   return out;
 }
 

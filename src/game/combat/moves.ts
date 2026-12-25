@@ -4,6 +4,7 @@
  * Motion sources point at the CMU Motion Capture Database clips (see docs/MOCAP.md) or
  * hand-authored clips. Add a move by adding an entry here (and optional chain edges).
  */
+import { SHOP } from '../config/tools';
 import { GUN_IDS } from '../config/weapons';
 import type { WeaponId } from '../sim/types';
 import type { MoveDef } from './types';
@@ -526,7 +527,49 @@ export const OBJECT_MOVES: readonly MoveDef[] = [
   },
 ];
 
-export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES].map((m) => [m.id, m]));
+/** Throwables from the battle shop (sim/tools.ts). */
+export const TOOL_MOVES: readonly MoveDef[] = [
+  {
+    id: 'grenade_throw', name: 'Grenade', category: 'weapon', clip: 'object_throw', source: AUTHORED,
+    description: 'Throw a grenade.',
+    trigger: null, prop: true, tool: true,
+    frames: { startup: 10, active: 2, recovery: 14 },
+    hit: { damage: 24, height: 'mid', reach: 6, yBand: MID, knockback: 8, launch: 9, hitstun: 26, hitstop: 5, stagger: 4, knockdown: true },
+    shot: { pellets: 1, speed: 13, range: 13, spread: 0.02, recoil: 0, blast: 2.2 },
+  },
+  {
+    id: 'flash_throw', name: 'Flashbang', category: 'weapon', clip: 'object_throw', source: AUTHORED,
+    description: 'Throw a flashbang.',
+    trigger: null, prop: true, tool: true,
+    frames: { startup: 9, active: 2, recovery: 12 },
+    hit: { damage: 1, height: 'mid', reach: 6, yBand: MID, knockback: 0, hitstun: 0, hitstop: 2, stagger: 0 },
+    shot: { pellets: 1, speed: 13, range: 13, spread: 0.02, recoil: 0, blast: 3.2, flash: SHOP.flashTicks },
+  },
+  // Traps (sim/traps.ts): `grab` = cannot be blocked.
+  {
+    id: 'trap_banana', name: 'Banana peel', category: 'heavy', clip: 'object_throw', source: AUTHORED, description: 'Slips on a banana peel.',
+    trigger: null, prop: true, tool: true, frames: { startup: 1, active: 1, recovery: 1 },
+    hit: { damage: 8, height: 'low', reach: 0.1, yBand: LOW, knockback: 5, launch: 5, hitstun: 24, hitstop: 4, stagger: 4, knockdown: true, grab: true },
+  },
+  {
+    id: 'trap_spring', name: 'Spring floor', category: 'heavy', clip: 'object_throw', source: AUTHORED, description: 'Thrown by a spring floor.',
+    trigger: null, prop: true, tool: true, frames: { startup: 1, active: 1, recovery: 1 },
+    hit: { damage: 5, height: 'low', reach: 0.1, yBand: LOW, knockback: 10, launch: 11, hitstun: 30, hitstop: 2, stagger: 0, grab: true },
+  },
+  {
+    id: 'trap_shock', name: 'Electric door', category: 'heavy', clip: 'object_throw', source: AUTHORED, description: 'Shocked by an electric door.',
+    trigger: null, prop: true, tool: true, frames: { startup: 1, active: 1, recovery: 1 },
+    hit: { damage: 14, height: 'mid', reach: 0.1, yBand: MID, knockback: 2, hitstun: 50, hitstop: 8, stagger: 1, grab: true },
+  },
+  {
+    id: 'trap_turret', name: 'Automatic gun', category: 'weapon', clip: 'object_throw', source: AUTHORED, description: 'Shot by an automatic gun.',
+    trigger: null, frames: { startup: 1, active: 1, recovery: 1 },
+    hit: { damage: 4, height: 'mid', reach: 8, yBand: MID, knockback: 0.8, hitstun: 8, hitstop: 1, stagger: 0.3 },
+    shot: { pellets: 1, speed: 24, range: 9, spread: 0, recoil: 0 },
+  },
+];
+
+export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES].map((m) => [m.id, m]));
 
 export function getMove(id: string | null | undefined): MoveDef | null {
   return id ? MOVE_BY_ID[id] ?? null : null;

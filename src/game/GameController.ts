@@ -3,7 +3,10 @@ import type { ResolvedCosmetics } from './config/shop';
 import { controlLabels, GLOBAL_KEYS, type Bindings, type SchemeId } from './config/controls';
 import { DT } from './config/tuning';
 import { loadBindings } from './controlsStore';
+import { EmoteBoard } from './presentation/EmoteBoard';
 import { MatchPresenter } from './presentation/MatchPresenter';
+import type { EmoteId } from './config/emotes';
+import { BattleShop } from './core/battleShop';
 import { KeyboardInput } from './core/input';
 import { newSeed } from './core/rng';
 import { getLevel } from './level/maps';
@@ -35,6 +38,7 @@ export class GameController {
   private renderer: Renderer;
   private input = new KeyboardInput();
   private fx = new Fx();
+  readonly emotes = new EmoteBoard();
   /** Player slots on this keyboard: the camera keeps them in view. */
   private humans: number[] = [];
   private state!: MatchState;
@@ -50,6 +54,7 @@ export class GameController {
   private presenter: MatchPresenter;
   /** Bindings per player slot (null = CPU slot). */
   private bindings: (Bindings | null)[] = [];
+  private shops: (BattleShop | null)[] = [];
   private hints: (ReturnType<typeof controlLabels> | null)[] = [];
   private fpsSmooth = 60;
   private stepMs = 0;
@@ -116,6 +121,7 @@ export class GameController {
     this.bindings = config.players.map(() => null);
     humans.slice(0, 2).forEach((slot, n) => { this.bindings[slot] = loadBindings(schemes[n]); });
     this.hints = this.bindings.map((b) => (b ? controlLabels(b) : null));
+    this.shops = this.bindings.map((b) => (b ? new BattleShop() : null));
     this.input.setExtraBindings(this.bindings.filter((b): b is Bindings => !!b));
   }
 
@@ -129,6 +135,7 @@ export class GameController {
     this.acc = 0;
     this.presenter.reset();
     this.fx.clear();
+    this.emotes.clear();
     this.input.clear();
   }
 
@@ -218,7 +225,9 @@ export class GameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: this.hints,
+      shops: this.shops,
       follow: this.settings.closeCamera ? this.humans : undefined,
+      emotes: this.emotes,
     });
     this.presenter.prune(nowMs);
 
@@ -230,7 +239,10 @@ export class GameController {
   };
 
   private tick() {
-    const inputs: InputFrame[] = this.bindings.map((b) => (b ? this.input.sample(b) : EMPTY_INPUT));
+    // Number keys buy directly when one player has the keyboard to themselves.
+    const number = this.humans.length === 1 ? this.input.number() : 0;
+    const inputs: InputFrame[] = this.bindings.map((b, p) => (b
+      ? this.shops[p]!.filter(this.state, p, this.input.sample(b), this.input.shopTapped(b), number) : EMPTY_INPUT));
     this.input.endTick();
     const events: GameEvent[] = [];
     stepMatch(this.state, inputs, events);
@@ -238,6 +250,27 @@ export class GameController {
     this.logger.record(this.state, events, [moved(inputs[0]), moved(inputs[1])]);
     this.presenter.handle(this.state, events, PALETTES[this.settings.colorScheme]);
     this.presenter.tickSounds(this.state);
+    for (const e of events) if (e.type === 'KO') this.react(e.victim, e.killer);
+  }
+
+  /** Out of play now (its avatar turns grey). */
+  isDown(slot: number): boolean {
+    const f = this.state.fighters.find((o) => o.isBoss && o.playerIndex === slot);
+    return !!f && f.action === 'DEAD';
+  }
+
+  emote(slot: number, id: EmoteId): void {
+    if (this.emotes.show(slot, id)) this.sfx.play('emote');
+  }
+
+  /** Computer bosses have feelings too: they gloat after a KO and sulk after their own. */
+  private react(victim: number, killer: number): void {
+    const cpu = (id: number) => { const f = this.state.fighters[id]; return f?.isBoss && this.state.config.players[f.playerIndex]?.controller === 'CPU' ? f.playerIndex : -1; };
+    const any = (list: readonly EmoteId[]) => list[Math.floor(Math.random() * list.length)];
+    const lost = cpu(victim);
+    const won = cpu(killer);
+    if (lost >= 0 && Math.random() < 0.7) this.emote(lost, any(['cry', 'angry', 'scared']));
+    if (won >= 0 && Math.random() < 0.35) this.emote(won, any(['laugh', 'cool', 'thumbs']));
   }
 
 }

@@ -1,6 +1,6 @@
 import { CONTROL_LABELS, type controlLabels } from '../config/controls';
 import { getMove } from '../combat/moves';
-import { getWeapon } from '../config/weapons';
+import { getWeapon, gunOf } from '../config/weapons';
 import { getBotType } from '../config/botTypes';
 import { getCharacter } from '../config/characters';
 import { TUNING } from '../config/tuning';
@@ -8,9 +8,16 @@ import type { LevelDef } from '../level/building';
 import type { ResolvedCosmetics } from '../config/shop';
 import { attackPhase, hitbox, hurtbox, isAlive } from '../sim/combat';
 import { floorCondition, partsOf, repairSpot } from '../sim/damage';
-import { defendersInRoom, nextDoor } from '../sim/siege';
+import { defendersInRoom, nextDoor, flagLocked } from '../sim/siege';
 import { drawDecor } from './decorArt';
 import { drawHelicopter, drawTruck } from './ridesArt';
+import { drawDrone, drawTrap } from './trapArt';
+import { drawEmote } from './emoteArt';
+import type { EmoteBoard } from '../presentation/EmoteBoard';
+import { PREP, TRAPS } from '../config/traps';
+import { openSlabs, solidView } from '../sim/floors';
+import { inPrep, trapSpot } from '../sim/traps';
+import { slabPart } from '../sim/damage';
 import { grabSpot, kindOf } from '../sim/objects';
 import { entrance, helicopter, roofDrop, truck } from '../sim/rides';
 import { getStyle } from '../config/styles';
@@ -19,8 +26,11 @@ import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
 import { drawFigure, type Mood } from './figure';
 import { mixJoints, Ragdoll } from './ragdoll';
-import { drawRocket, drawWeapon, gripWithBothHands, screenDir } from './weaponArt';
-import { drawHeadgear } from './characterLook';
+import { drawGripHand, drawRocket, drawWeapon, gripWithBothHands, screenDir, shoulderGun } from './weaponArt';
+import { drawBotGear, drawHeadgear, drawShield } from './characterLook';
+import { BattleShop } from '../core/battleShop';
+import { SHOP, TOOLS } from '../config/tools';
+import { canBuy, shopOpen } from '../sim/tools';
 import { drawHat } from './cosmetics';
 import { baseStance, cheerPose, mixPose, panicArms, poseFor, solveRig, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
 
@@ -87,8 +97,12 @@ export interface RenderOptions {
   you?: number;
   /** Key hints per player (defaults to the local two-player layouts). */
   controlHints?: readonly (ReturnType<typeof controlLabels> | null)[];
+  /** Shop panels of the players at this screen, per player slot. */
+  shops?: readonly (BattleShop | null)[];
   /** Player names shown in the HUD (online). */
   playerNames?: readonly (string | null)[];
+  /** Emotions shown over the bosses' heads. */
+  emotes?: EmoteBoard;
 }
 
 const COLORS = {
@@ -131,6 +145,9 @@ interface Loose {
   move: string;
   kos: number;
   cheerUntil: number;
+  /** Gun at the shoulder: 0 = arms as posed, 1 = shouldered. */
+  hold: number;
+  holdTick: number;
 }
 
 export class Renderer {
@@ -145,6 +162,8 @@ export class Renderer {
   /** Close camera: centre in game units and zoom, eased towards the players. */
   private cam: { x: number; y: number; scale: number; at: number } | null = null;
   private fitScale = 1;
+  /** The level with the holes that are open now: loose bodies and dropped weapons fall through them. */
+  private solid: LevelDef;
   /** Render-only memory per fighter: loose body, swing arcs and celebrations. */
   private loose = new Map<number, Loose>();
   /** Render-side pose memory per fighter for crossfades (never read by the simulation). */
@@ -154,6 +173,7 @@ export class Renderer {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D not supported');
     this.ctx = ctx;
+    this.solid = level;
     this.resize();
   }
 
@@ -181,14 +201,20 @@ export class Renderer {
 
   /** Follow the players: near enough to read the moves, wide enough to see the floor around them. */
   private moveCamera(state: MatchState, opt: RenderOptions) {
-    const targets = (opt.follow ?? []).map((p) => state.fighters.find((f) => f.isBoss && f.playerIndex === p)).filter((f): f is Fighter => !!f);
+    // During trap time an attacker looks through the drone.
+    const targets = (opt.follow ?? []).flatMap((p) => {
+      const d = inPrep(state) ? state.drones[p] : undefined;
+      if (d && state.config.players[p]?.team === 'ATTACKER') return [{ x: d.x, y: d.y - 1.5, facing: 0 }];
+      const f = state.fighters.find((o) => o.isBoss && o.playerIndex === p);
+      return f ? [{ x: f.pos.x, y: f.pos.y, facing: f.facing }] : [];
+    });
     const L = this.level.camera;
     const top = 0.15 * this.h;
     const area = this.h * 0.78;
     let goal = { x: (L.x0 + L.x1) / 2, y: (L.y0 + L.y1) / 2, scale: this.fitScale };
     if (targets.length) {
-      const xs = targets.map((f) => f.pos.x + f.facing * 1.2);
-      const ys = targets.map((f) => f.pos.y);
+      const xs = targets.map((f) => f.x + f.facing * 1.2);
+      const ys = targets.map((f) => f.y);
       const spanX = Math.max(...xs) - Math.min(...xs) + 11;
       const spanY = Math.max(...ys) - Math.min(...ys) + CLOSE_VIEW;
       goal = {
@@ -221,6 +247,7 @@ export class Renderer {
     const ctx = this.ctx;
     this.names = opt.playerNames;
     this.fx = fx;
+    this.solid = solidView(state, this.level);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = COLORS.letterbox;
     ctx.fillRect(0, 0, this.w, this.h);
@@ -232,6 +259,7 @@ export class Renderer {
     this.drawWorld(state, opt.now);
     this.drawObjective(state, opt);
     this.drawRides(state, opt);
+    this.drawTraps(state, opt);
     const order = [...state.fighters].sort((a, b) => Number(isAlive(a)) - Number(isAlive(b)) || Number(a.isBoss) - Number(b.isBoss));
     this.drawProps(fx, opt.now);
     for (const f of order) {
@@ -244,6 +272,7 @@ export class Renderer {
       ctx.restore();
     }
     this.drawShots(state, alpha);
+    this.drawDrones(state, opt);
     this.drawRepairs(state, opt);
     this.drawGrabHints(state, opt);
     this.drawFx(fx);
@@ -282,6 +311,7 @@ export class Renderer {
     ctx.fillRect(this.sx(cam.x0), this.sy(cam.y1), (cam.x1 - cam.x0) * this.scale, (cam.y1 - cam.y0) * this.scale);
     for (const [x, hgt] of L.skyline ?? []) if (x < cam.x1) this.rect(x, 0, Math.min(x + 2.2, cam.x1), hgt, COLORS.skyline);
 
+    if (L.freeform) { ctx.fillStyle = g; ctx.fillRect(-9, -9, this.w + 18, this.h + 18); this.drawSkyMap(now); return; }
     this.rect(cam.x0, cam.y0, cam.x1, 0, COLORS.street);
     const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
     for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, C.interior);
@@ -296,6 +326,7 @@ export class Renderer {
       const isSlab = s.y1 - s.y0 < 0.35;
       this.rect(s.x0, s.y0, s.x1, s.y1, isSlab ? C.slab : C.wall);
     }
+    this.drawSlabs(state, C.slab, C.interior);
     for (const p of L.pockets) {
       this.rect(p.x0, p.y0, p.x1, p.y1, C.pocket);
       ctx.strokeStyle = C.pocketLine;
@@ -329,11 +360,13 @@ export class Renderer {
         this.line({ x: x0, y: y1 }, { x: x1, y: y1 }, 0.05, COLORS.stair);
       }
     }
-    // Ladder.
+    // Ladders and ropes.
     for (const l of L.ladders) {
-      this.line({ x: l.x - 0.25, y: l.y0 }, { x: l.x - 0.25, y: l.y1 + 0.8 }, 0.06, COLORS.ladder);
-      this.line({ x: l.x + 0.25, y: l.y0 }, { x: l.x + 0.25, y: l.y1 + 0.8 }, 0.06, COLORS.ladder);
-      for (let y = l.y0 + 0.3; y <= l.y1 + 0.6; y += 0.4) this.line({ x: l.x - 0.25, y }, { x: l.x + 0.25, y }, 0.05, COLORS.ladder);
+      if (l.slab !== undefined) continue; // drawn with the hole
+      if (l.inside) { this.drawHatch(l.x, l.y1); if (l.rope) { this.drawRope(l.x, l.y0, l.y1, now); continue; } }
+      this.line({ x: l.x - 0.25, y: l.y0 }, { x: l.x - 0.25, y: l.y1 + (l.inside ? 0.25 : 0.8) }, 0.06, COLORS.ladder);
+      this.line({ x: l.x + 0.25, y: l.y0 }, { x: l.x + 0.25, y: l.y1 + (l.inside ? 0.25 : 0.8) }, 0.06, COLORS.ladder);
+      for (let y = l.y0 + 0.3; y <= l.y1 + (l.inside ? 0.1 : 0.6); y += 0.4) this.line({ x: l.x - 0.25, y }, { x: l.x + 0.25, y }, 0.05, COLORS.ladder);
     }
     // Doors and window frames.
     this.drawGates(state);
@@ -362,6 +395,182 @@ export class Renderer {
         ctx.fillText(`${pct}%`, this.sx(L.labelX!), this.sy(f.y + 0.35));
       });
     }
+  }
+
+  /** Weak pieces of floor: planks that crack, then a hole with beams and a cable hanging into the room below. */
+  private drawSlabs(state: MatchState, slab: string, interior: string) {
+    const slabs = this.level.slabs;
+    if (!slabs || !state.parts.length) return;
+    const open = new Set(openSlabs(state, this.level));
+    slabs.forEach((s, i) => {
+      const r = s.rect;
+      const mid = (r.x0 + r.x1) / 2;
+      if (open.has(i)) {
+        this.rect(r.x0, r.y0 - 0.02, r.x1, r.y1 + 0.02, interior);
+        // Torn edges.
+        const rnd = seeded(i * 53 + 11);
+        for (const d of [1, -1]) {
+          const x = d > 0 ? r.x0 : r.x1;
+          for (let k = 0; k < 4; k++) this.line({ x: x - d * 0.05, y: r.y1 - 0.05 - k * 0.075 }, { x: x + d * (0.1 + rnd() * 0.28), y: r.y1 - 0.06 - k * 0.08 }, 0.07, k % 2 ? '#8a6234' : slab);
+          this.line({ x: x + d * 0.08, y: r.y0 + 0.1 }, { x: x + d * (0.34 + rnd() * 0.2), y: r.y0 - 0.75 - rnd() * 0.5 }, 0.1, '#6b4a26');
+        }
+        // The cable players climb up.
+        const foot = this.level.floors[s.floor - 1].y;
+        for (let y = foot + 0.7; y < r.y1; y += 0.3) {
+          const w = (q: number) => mid + Math.sin(q * 2.1 + i) * 0.05;
+          this.line({ x: w(y), y }, { x: w(y + 0.3), y: Math.min(r.y1, y + 0.3) }, 0.07, '#1f2937');
+          if (Math.round(y * 10) % 6 === 1) this.line({ x: w(y) - 0.12, y }, { x: w(y) + 0.12, y }, 0.06, '#475569');
+        }
+        this.line({ x: r.x0 + 0.1, y: r.y1 - 0.08 }, { x: r.x1 - 0.1, y: r.y1 - 0.08 }, 0.05, '#475569');
+        return;
+      }
+      const part = slabPart(this.level, i);
+      const hurt = 1 - state.parts[part] / partsOf(this.level)[part].hp;
+      this.rect(r.x0, r.y0, r.x1, r.y1, '#6b4a26');
+      for (let k = 0; k < 5; k++) this.rect(r.x0 + k * 0.4 + 0.02, r.y0 + 0.04, r.x0 + k * 0.4 + 0.38, r.y1, k % 2 ? '#a5733c' : '#94642f');
+      if (hurt < 0.06) return;
+      const rnd = seeded(i * 41 + 5);
+      for (let k = 0; k < 1 + hurt * 8; k++) {
+        const x = r.x0 + 0.15 + rnd() * 1.7;
+        this.line({ x, y: r.y1 }, { x: x + (rnd() - 0.5) * 0.3, y: r.y0 + 0.02 }, 0.045, '#0d0f15');
+      }
+      if (hurt > 0.35) this.line({ x: mid - 0.5, y: r.y0 }, { x: mid + 0.3, y: r.y0 - 0.12 }, 0.07, '#8a6234');
+    });
+  }
+
+  /** Free-form map: night sky, clouds, one tall ladder tower and platforms at every height. */
+  private drawSkyMap(now: number) {
+    const L = this.level;
+    const ctx = this.ctx;
+    const cam = L.camera;
+    const rnd = seeded(77);
+    for (let i = 0; i < 46; i++) {
+      const x = cam.x0 + rnd() * (cam.x1 - cam.x0);
+      const y = 3 + rnd() * (cam.y1 - 3);
+      ctx.globalAlpha = 0.35 + 0.35 * Math.sin(now / 700 + i * 1.9);
+      const s = 0.05 + rnd() * 0.05;
+      this.rect(x, y, x + s, y + s, '#fef9c3');
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.arc(this.sx(14.5), this.sy(11.7), 1.1 * this.scale, 0.553, 4.65);
+    ctx.arc(this.sx(15), this.sy(12), 0.98 * this.scale, -2.189, 1.109, true);
+    ctx.fill();
+    const span = cam.x1 - cam.x0 + 8;
+    for (let i = 0; i < 6; i++) {
+      const x = cam.x0 - 4 + ((i * 7.7 + (now / 1000) * (0.12 + (i % 3) * 0.07)) % span);
+      const y = 3.4 + ((i * 3.7) % 9);
+      ctx.fillStyle = 'rgba(148,163,184,0.13)';
+      for (const [dx, dy, r] of [[-1.1, 0, 0.6], [0, 0.25, 0.95], [1.1, 0, 0.7]]) {
+        ctx.beginPath();
+        ctx.arc(this.sx(x + dx), this.sy(y + dy), r * this.scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Ground: one long line, hatched below.
+    const [gx0, gx1] = [cam.x0 - 9, cam.x1 + 9];
+    ctx.fillStyle = '#1a2030';
+    ctx.fillRect(-9, this.sy(0), this.w + 18, this.h + 18 - this.sy(0));
+    for (let x = gx0; x < gx1; x += 0.8) this.line({ x: x + 0.7, y: -0.1 }, { x, y: -0.9 }, 0.05, '#39435a');
+    this.rect(gx0, -0.12, gx1, 0, '#94a3b8');
+
+    // The tower behind everything.
+    for (const l of L.ladders) {
+      const [x0, x1] = [l.x - 0.42, l.x + 0.42];
+      for (const [a, b] of [[x0 - 0.75, x0], [x1 + 0.75, x1]]) this.line({ x: a, y: 0 }, { x: b, y: 2.6 }, 0.12, '#475569');
+      this.line({ x: x0, y: 0 }, { x: x0, y: l.y1 + 0.7 }, 0.15, '#b08d57');
+      this.line({ x: x1, y: 0 }, { x: x1, y: l.y1 + 0.7 }, 0.15, '#b08d57');
+      for (let y = 0.35; y < l.y1 + 0.3; y += 0.42) this.line({ x: x0, y }, { x: x1, y }, 0.09, '#d6b47c');
+      const glow = 0.6 + 0.4 * Math.sin(now / 420);
+      ctx.fillStyle = `rgba(248,113,113,${0.25 * glow})`;
+      ctx.beginPath();
+      ctx.arc(this.sx(l.x), this.sy(l.y1 + 1), 0.6 * this.scale, 0, Math.PI * 2);
+      ctx.fill();
+      this.line({ x: x0, y: l.y1 + 0.7 }, { x: x1, y: l.y1 + 0.7 }, 0.12, '#b08d57');
+      ctx.fillStyle = '#f87171';
+      ctx.beginPath();
+      ctx.arc(this.sx(l.x), this.sy(l.y1 + 1), 0.16 * this.scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const p of L.platforms ?? []) {
+      const thick = p.y1 - p.y0 > 0.4;
+      if (thick) for (const x of [p.x0 + 0.7, (p.x0 + p.x1) / 2, p.x1 - 0.7]) this.rect(x - 0.16, 0, x + 0.16, p.y0, '#3b455b');
+      else this.rect(p.x0 + 0.25, p.y0 - 0.12, p.x1 - 0.25, p.y0, '#334155');
+      this.rect(p.x0, p.y0, p.x1, p.y1, thick ? '#55617a' : '#64748b');
+      this.rect(p.x0, p.y1 - 0.1, p.x1, p.y1, '#cbd5e1');
+      if (thick) for (let x = p.x0 + 0.3; x < p.x1 - 0.2; x += 0.8) this.line({ x: x + 0.45, y: p.y1 - 0.18 }, { x, y: p.y0 + 0.08 }, 0.05, '#3b455b');
+    }
+  }
+
+  /** Who looks at this screen: hidden traps stay hidden from attackers. */
+  private trapAlpha(state: MatchState, opt: RenderOptions): number {
+    const seen = opt.you !== undefined ? [state.config.players[opt.you]] : state.config.players.filter((p) => p.controller === 'HUMAN');
+    if (!seen.length || seen.every((p) => p?.team === 'DEFENDER')) return 1;
+    // Both sides on one screen: a faint outline, so the defender still finds them.
+    return seen.some((p) => p?.team === 'DEFENDER') ? 0.3 : 0;
+  }
+
+  private brush() { return { ctx: this.ctx, sx: (x: number) => this.sx(x), sy: (y: number) => this.sy(y), scale: this.scale }; }
+
+  private drawTraps(state: MatchState, opt: RenderOptions) {
+    const ctx = this.ctx;
+    const hidden = this.trapAlpha(state, opt);
+    const b = this.brush();
+    for (const t of state.traps) {
+      const alpha = t.seen ? 1 : hidden;
+      if (!alpha) continue;
+      const d = TRAPS[t.kind];
+      let dir: 1 | -1 = -1;
+      if (d.id === 'turret') {
+        let near = Infinity;
+        for (const f of state.fighters) {
+          const gap = Math.abs(f.pos.x - t.x);
+          if (f.team === 'ATTACKER' && isAlive(f) && Math.abs(f.pos.y - t.y) < 2 && gap < near) { near = gap; dir = f.pos.x < t.x ? -1 : 1; }
+        }
+      }
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      drawTrap(b, t.kind, t.x, t.y, { ready: state.tick >= t.readyAt - (d.id === 'turret' ? d.cooldown - 5 : 0), hurt: 1 - t.hp / d.hp, dir, now: opt.now });
+      if (d.solid && t.hp < d.hp) {
+        this.rect(t.x - 0.5, t.y + d.height + 0.25, t.x + 0.5, t.y + d.height + 0.36, 'rgba(0,0,0,0.65)');
+        this.rect(t.x - 0.5, t.y + d.height + 0.25, t.x - 0.5 + t.hp / d.hp, t.y + d.height + 0.36, '#f59e0b');
+      }
+      ctx.restore();
+    }
+    if (!inPrep(state) || state.phase !== 'PLAYING') return;
+    // Where the chosen trap would stand.
+    for (const f of state.fighters) {
+      const p = f.playerIndex;
+      if (!f.isBoss || f.team !== 'DEFENDER' || state.config.players[p]?.controller !== 'HUMAN' || (opt.you !== undefined && opt.you !== p)) continue;
+      const kind = state.prep.pick[p];
+      if (state.prep.points[p] < TRAPS[kind].cost || f.mode !== 'GROUND') continue;
+      const at = trapSpot(state, this.level, kind, f.floor, f.pos.x + (TRAPS[kind].solid ? f.facing * 0.7 : 0));
+      if (at === null) continue;
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.15 * Math.sin(opt.now / 160);
+      drawTrap(b, kind, at, this.level.floors[f.floor].y, { ready: true, hurt: 0, dir: f.facing, now: opt.now });
+      ctx.restore();
+    }
+  }
+
+  private drawDrones(state: MatchState, opt: RenderOptions) {
+    if (!inPrep(state)) return;
+    state.drones.forEach((d, i) => { if (d.up) drawDrone(this.brush(), d.x, d.y, teamColor(opt.palette, state.config.players[i].team), PREP.drone.sight, opt.now); });
+  }
+
+  /** Trapdoor in the floor that a rope or ladder leads through. */
+  private drawHatch(x: number, y: number) {
+    this.rect(x - 0.5, y - 0.3, x + 0.5, y, '#1f2430');
+    this.rect(x - 0.5, y - 0.07, x + 0.5, y, '#c08a3e');
+    this.line({ x: x - 0.5, y }, { x: x - 0.78, y: y + 0.62 }, 0.09, '#8a5f2b');
+  }
+
+  private drawRope(x: number, y0: number, y1: number, now: number) {
+    const sway = (y: number) => x + Math.sin(now / 900 + x) * 0.05 * ((y1 - y) / (y1 - y0));
+    const step = 0.4;
+    for (let y = y0 + 0.15; y < y1 + 0.2; y += step) this.line({ x: sway(y), y }, { x: sway(y + step), y: Math.min(y1 + 0.2, y + step) }, 0.09, '#c8a165');
+    for (let y = y0 + 0.5; y < y1; y += 0.65) this.line({ x: sway(y) - 0.03, y }, { x: sway(y) + 0.03, y: y + 0.06 }, 0.17, '#a37a40');
   }
 
   /** The building's name on a board above the street. */
@@ -787,6 +996,11 @@ export class Renderer {
     const x = L.flagPoleX;
     const py = z.y0;
     this.line({ x, y: py }, { x, y: py + 3.4 }, 0.08, '#D1D5DB');
+    if (flagLocked(state)) {
+      // Chained up until the roof door is broken.
+      for (let y = py + 0.5; y < py + 1.5; y += 0.25) this.line({ x: x - 0.2, y }, { x: x + 0.2, y: y + 0.18 }, 0.07, '#94a3b8');
+      this.rect(x - 0.2, py + 0.75, x + 0.2, py + 1.1, '#c9a227');
+    }
     const color = mixColor(opt.palette.defender, opt.palette.attacker, cap.progress);
     const ctx = this.ctx;
     ctx.fillStyle = color;
@@ -819,7 +1033,7 @@ export class Renderer {
     const back = flashing ? '#DDDDDD' : dark;
     let mem = this.loose.get(f.id);
     if (!mem || state.tick < mem.tick) {
-      mem = { body: null, tick: state.tick, last: null, arc: [], move: '', kos: f.stats.kos, cheerUntil: 0 };
+      mem = { body: null, tick: state.tick, last: null, arc: [], move: '', kos: f.stats.kos, cheerUntil: 0, hold: 1, holdTick: state.tick };
       this.loose.set(f.id, mem);
     }
     if (f.stats.kos > mem.kos) mem.cheerUntil = state.tick + CHEER_TICKS;
@@ -829,7 +1043,7 @@ export class Renderer {
     const weak = isAlive(f) && f.hp < f.maxHp * 0.25;
     let target = poseFor(f, state.tick);
     if (cheering) target = cheerPose(baseStance(f), state.tick);
-    else if (weak && f.action === 'NONE' && f.mode === 'GROUND' && Math.abs(f.vel.x) > 1.5) target = panicArms(target, state.tick);
+    else if (weak && !gunOf(f.weapon) && f.action === 'NONE' && f.mode === 'GROUND' && Math.abs(f.vel.x) > 1.5) target = panicArms(target, state.tick);
     const usingObject = f.carry >= 0 || (f.action === 'ATTACK' && !!getMove(f.moveId)?.prop);
     if (f.carry >= 0 && f.action !== 'ATTACK') target = { ...target, aF: 2.9, eF: 0.35, aB: 2.9, eB: 0.35, wpn: 0 };
     const pose = this.blendedPose(f, target, state.tick);
@@ -839,6 +1053,25 @@ export class Renderer {
     // Repairing: the weapon is put away for a hammer.
     const holding = f.action !== 'DEAD' && !f.repairing && !usingObject;
     if (!down && f.action !== 'HITSTUN' && !f.repairing && !usingObject && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
+    const gun = gunOf(f.weapon);
+    if (gun) {
+      const m = f.action === 'ATTACK' ? getMove(f.moveId) : null;
+      const shooting = !!m?.shot && !m.prop;
+      const ready = holding && f.mode !== 'LADDER' && !cheering && (f.action === 'NONE' || shooting || m?.category === 'kick');
+      // Up to the shoulder in a few ticks, never in a jump.
+      mem.hold = Math.max(0, Math.min(1, mem.hold + (ready ? 0.2 : -0.34) * (state.tick - mem.holdTick)));
+      const loading = f.ammo === 0 && f.action === 'NONE' && state.tick >= f.reloadAt - gun.reloadTicks;
+      const jerk = shooting ? Math.max(0, Math.min(1, j.weaponAngle - Math.PI / 2 - f.aim)) : 0;
+      const running = f.mode !== 'AIR' && Math.abs(f.vel.x) > 0.3;
+      const breath = Math.sin(((state.tick + f.id * 31) / 72) * Math.PI * 2) * 0.012;
+      if (holding && !down) {
+        shoulderGun(j, f.weapon, f.scale, {
+          aim: shooting ? f.aim + jerk * 0.3 : loading ? -0.4 : running ? -0.16 + Math.sin(f.stride * 4) * 0.04 : -0.03 + breath,
+          kick: jerk, reload: loading ? state.tick : null, weight: mem.hold,
+        });
+      }
+    }
+    mem.holdTick = state.tick;
     // Frozen in the blow: both sides tremble during hit-stop.
     const jitter = f.hitstop > 0 ? (state.tick % 2 ? 0.045 : -0.045) : 0;
     let W = (p: Vec): Vec => ({ x: x + jitter + f.facing * p.x, y: y + p.y });
@@ -859,6 +1092,7 @@ export class Renderer {
       // A bought hat replaces the type's headgear.
       if (cos?.hat) drawHat(ctx, hx, hy, r, f.facing, cos.hat);
       else if (type) drawHeadgear(ctx, hx, hy, r, f.facing, type.id, type.color);
+      else if (!f.isBoss) drawBotGear(ctx, hx, hy, r, f.facing, f.botType ?? 'basic', getBotType(f.botType).color);
     }, () => {
       const tip = W(j.weaponTip);
       if (f.carry >= 0) {
@@ -880,6 +1114,14 @@ export class Renderer {
         const hand = W(j.handF);
         const at: [number, number] = [this.sx(hand.x), this.sy(hand.y)];
         drawWeapon(ctx, f.weapon, at[0], at[1], screenDir(at, [this.sx(tip.x), this.sy(tip.y)]), this.scale * f.scale, f.facing, cos?.weapon ?? null);
+        if (gunOf(f.weapon) && mem.hold > 0.5) {
+          const other = W(j.handB);
+          drawGripHand(ctx, this.sx(other.x), this.sy(other.y), 0.058 * f.scale * this.scale, back);
+        }
+      }
+      if (f.botType === 'riot' && !down && f.mode !== 'LADDER') {
+        const s = W({ x: 0.45 * f.scale, y: (f.crouching ? 0.65 : 0.95) * f.scale });
+        if (!loose) drawShield(ctx, this.sx(s.x), this.sy(s.y), 1.3 * f.scale * this.scale, f.facing);
       }
       if (cos?.trail && this.fx && isAlive(f) && attackPhase(f) === 'active') {
         const m = getMove(f.moveId);
@@ -893,6 +1135,22 @@ export class Renderer {
     if (f.action === 'GUARDBREAK' || (f.action === 'KNOCKDOWN' && f.grounded)) this.drawStars(W(j.head), f.scale, state.tick);
 
     if (isAlive(f)) this.drawMarkers(state, f, x, y, loose ? null : j, opt, a);
+    const mood = f.isBoss ? opt.emotes?.current(f.playerIndex, opt.now) : null;
+    if (mood) {
+      const r = Math.max(15, 0.5 * this.scale);
+      const ex = this.sx(x);
+      const ey = this.sy(y + 3.05 * f.scale) - r * 1.1;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (2600 - mood.since) / 300, mood.since / 120) * 0.92;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex, ey, r * 1.35, Math.PI * 0.6, Math.PI * 2.4);
+      ctx.lineTo(ex, ey + r * 1.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      drawEmote(ctx, mood.id, ex, ey, r, mood.since);
+    }
     if (f.comboHits >= 2 && isAlive(f)) {
       ctx.save();
       ctx.font = `900 ${Math.max(12, 0.42 * this.scale)}px system-ui, sans-serif`;
@@ -956,7 +1214,7 @@ export class Renderer {
     if (down) {
       if (!m.body) m.body = new Ragdoll(posed(), f.scale, { x: f.vel.x * 1.25, y: Math.max(f.vel.y, 2) + (f.action === 'DEAD' ? 2.5 : 1) });
       const tether = f.action === 'KNOCKDOWN' ? { x: f.pos.x, y: f.pos.y } : null;
-      for (let i = 0; i < steps; i++) m.body.step(this.level.solids, tether);
+      for (let i = 0; i < steps; i++) m.body.step(this.solid.solids, tether);
       m.last = m.body.joints(len);
       return m.last;
     }
@@ -1021,7 +1279,7 @@ export class Renderer {
   private drawProps(fx: Fx, now: number) {
     const dt = Math.max(0, Math.min(0.05, (now - this.propsAt) / 1000));
     this.propsAt = now;
-    fx.settleProps(this.level.solids, dt);
+    fx.settleProps(this.solid.solids, dt);
     for (const p of fx.props) {
       this.ctx.globalAlpha = Math.min(1, p.life);
       drawWeapon(this.ctx, p.weapon, this.sx(p.x), this.sy(p.y), p.dir, this.scale);
@@ -1039,8 +1297,18 @@ export class Renderer {
       const y = s.py + (s.y - s.py) * alpha;
       const owner = state.fighters[s.owner];
       if (s.prop >= 0) { this.drawObject(s.prop, x, y, (state.tick + alpha) * 0.22 * Math.sign(s.vx || 1), state.tick * 16); continue; }
+      if (s.move === 'grenade_throw' || s.move === 'flash_throw') {
+        const flash = s.move === 'flash_throw';
+        ctx.fillStyle = flash ? '#e5e7eb' : '#3f6212';
+        ctx.beginPath();
+        ctx.arc(this.sx(x), this.sy(y), 0.14 * this.scale, 0, Math.PI * 2);
+        ctx.fill();
+        this.line({ x, y }, { x: x + Math.cos(state.tick * 0.4) * 0.2, y: y + Math.sin(state.tick * 0.4) * 0.2 }, 0.07, flash ? '#38bdf8' : '#facc15');
+        continue;
+      }
+      const muzzle = owner ? ((owner.weapon === 'PISTOL' ? 0.62 : 0.4) + getWeapon(owner.weapon).length) * owner.scale : 0;
       // Still inside the barrel.
-      if (owner && Math.abs(x - owner.pos.x) < 0.9) continue;
+      if (owner && Math.abs(x - owner.pos.x) < muzzle) continue;
       if (s.move === 'rocket_shot') {
         drawRocket(ctx, this.sx(x), this.sy(y), Math.atan2(-s.vy, s.vx), this.scale);
         this.fx?.rocketSmoke(x - s.vx * 0.03, y - s.vy * 0.03);
@@ -1048,7 +1316,10 @@ export class Renderer {
       }
       const sniper = s.move === 'sniper_shot';
       const tail = sniper ? 0.06 : 0.028;
-      const from = { x: x - s.vx * tail, y: y - s.vy * tail };
+      // The trail starts at the muzzle, never behind the shooter.
+      const flown = owner ? (Math.abs(x - owner.pos.x) - muzzle) / Math.max(1, Math.abs(s.vx)) : tail;
+      const back = Math.min(tail, flown);
+      const from = { x: x - s.vx * back, y: y - s.vy * back };
       ctx.globalAlpha = 0.45;
       this.line(from, { x, y }, 0.13, '#fb923c');
       ctx.globalAlpha = 1;
@@ -1149,6 +1420,11 @@ export class Renderer {
     ctx.fillRect(cx - bw / 2, by, bw, bh);
     ctx.fillStyle = f.hp / f.maxHp < 0.25 ? '#ef4444' : color;
     ctx.fillRect(cx - bw / 2, by, bw * (f.hp / f.maxHp), bh);
+    const w = f.isBoss ? state.wallets[f.playerIndex] : undefined;
+    if (w && w.armor > 0) {
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillRect(cx - bw / 2, by - bh * 0.8, bw * (w.armor / SHOP.armor), bh * 0.6);
+    }
     ctx.restore();
   }
 
@@ -1292,7 +1568,19 @@ export class Renderer {
 
     const by = 8 + fs * 2.6;
     const doorIdx = nextDoor(state);
-    if (state.config.rules.objective === 'SIEGE') {
+    if (inPrep(state) && state.phase === 'PLAYING') {
+      const left = Math.ceil(state.prep.left / 60);
+      const bw = Math.min(w * 0.3, fs * 20);
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      roundRect(ctx, w / 2 - bw / 2, by, bw, fs * 3.2, 8);
+      ctx.fill();
+      ctx.fillStyle = left <= 5 ? '#ef4444' : COLORS.flag;
+      ctx.font = `900 ${fs * 1.5}px system-ui, sans-serif`;
+      ctx.fillText(`TRAP TIME  0:${String(left).padStart(2, '0')}`, w / 2, by + fs * 1.1);
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `600 ${fs * 0.72}px system-ui, sans-serif`;
+      ctx.fillText('Defenders set traps · attackers scout with the drone', w / 2, by + fs * 2.5, bw - fs);
+    } else if (state.config.rules.objective === 'SIEGE') {
       // The next door while the way up is closed, then the capture bar.
       const cap = state.capture;
       const door = cap.progress > 0 ? undefined : state.doors[doorIdx];
@@ -1336,7 +1624,7 @@ export class Renderer {
     const players = state.config.players;
     const footers = opt.you !== undefined ? [opt.you]
       : players.length <= 2 ? players.map((_, i) => i) : players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0).slice(0, 2);
-    footers.forEach((p, side) => this.playerFooter(state, p, side as 0 | 1, fs, opt));
+    footers.forEach((p, side) => { this.playerFooter(state, p, side as 0 | 1, fs, opt); this.toolBar(state, p, side as 0 | 1, fs, opt); });
 
     // Banners.
     for (const b of opt.banners) {
@@ -1542,6 +1830,124 @@ export class Renderer {
         ctx.fillText(`${z.id}${st?.contested ? '!' : ''}`, cx + (i - (zones.length - 1) / 2) * fs * 2.4, ry);
       });
     }
+  }
+
+  /** Coins, the chosen tool and what is active; above it the open shop. */
+  private toolBar(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {
+    const L = opt.controlHints ? opt.controlHints[player] : null;
+    const w = state.wallets[player];
+    if (!L || !w || !shopOpen(state)) return;
+    const ctx = this.ctx;
+    const x = side === 0 ? 12 : this.w - 12;
+    const y = this.h - fs * (opt.showHints ? 4.5 : 3.4);
+    if (inPrep(state) && state.phase === 'PLAYING') this.prepBar(state, player, side, fs, y, L);
+    const t = TOOLS[w.pick];
+    const has = w.bag[w.pick] > 0 && !t.instant && !inPrep(state);
+    const others = TOOLS.filter((o, i) => i !== w.pick && !o.instant && w.bag[i] > 0).length;
+    const secs = (until: number, icon: string) => (until > state.tick ? ` ${icon}${Math.ceil((until - state.tick) / 60)}s` : '');
+    const text = `🪙 ${w.coins} · [${L.shop}] shop${inPrep(state) ? '' : ' · '}${has ? `[${L.useTool}] ${t.icon} ${t.name} ×${w.bag[w.pick]}${others ? ` · [${L.nextTool}] next tool` : ''}` : inPrep(state) ? '' : 'bag empty'}`
+      + secs(w.hasteUntil, '🥤') + secs(w.glovesUntil, '🥊') + secs(w.ammoUntil, '🔋') + (w.armor > 0 ? ` · 🦺 ${Math.ceil(w.armor)}` : '');
+    ctx.textAlign = side === 0 ? 'left' : 'right';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(text, x, y);
+
+    const shop = opt.shops?.[player];
+    if (!shop?.open) return;
+    const items = BattleShop.items(state, player);
+    const row = fs * 1.75;
+    const pw = Math.min(this.w * 0.46, fs * 30);
+    const ph = row * items.length + fs * 3.6;
+    const px = side === 0 ? 72 : this.w - pw - 72; // beside the avatars
+    const py = y - fs - ph;
+    ctx.fillStyle = 'rgba(10,13,22,0.88)';
+    roundRect(ctx, px, py, pw, ph, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+    ctx.fillText('BATTLE SHOP', px + fs, py + fs * 1.1);
+    ctx.textAlign = 'right';
+    ctx.fillText(`🪙 ${w.coins}`, px + pw - fs, py + fs * 1.1);
+    items.forEach((i, n) => {
+      const it = TOOLS[i];
+      const ry = py + fs * 2.9 + n * row;
+      const can = canBuy(state, player, i);
+      if (n === shop.cursor) {
+        ctx.fillStyle = 'rgba(251,191,36,0.2)';
+        ctx.fillRect(px + 4, ry - row / 2, pw - 8, row);
+      }
+      ctx.fillStyle = can === 'yes' ? COLORS.text : '#6b7280';
+      ctx.textAlign = 'left';
+      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillText(`${(n + 1) % 10}  ${it.icon} ${it.name}${w.bag[i] ? ` ×${w.bag[i]}` : ''}`, px + fs, ry);
+      ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
+      ctx.fillText(it.text, px + fs * 11, ry, pw - fs * 15);
+      ctx.textAlign = 'right';
+      ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillText(can === 'full' ? 'MAX' : String(it.cost), px + pw - fs, ry);
+    });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.fillText(`${L.jumpClimb.split(' / ')[0]}/${L.down.split(' / ')[0]} choose · ${L.punch} buy · ${L.shop} close. The fight goes on!`, px + fs, py + ph - fs * 0.6);
+  }
+
+  /** Trap time: the trap shelf of a defender, or how to fly the drone. */
+  private prepBar(state: MatchState, player: number, side: 0 | 1, fs: number, y: number, L: ReturnType<typeof controlLabels>) {
+    const ctx = this.ctx;
+    const attacker = state.config.players[player].team === 'ATTACKER';
+    const cell = fs * 5.4;
+    const pw = attacker ? fs * 21 : cell * TRAPS.length + fs;
+    const ph = fs * (attacker ? 3.4 : 7);
+    const px = side === 0 ? 72 : this.w - pw - 72;
+    const py = y - fs * 1.2 - ph;
+    ctx.fillStyle = 'rgba(10,13,22,0.85)';
+    roundRect(ctx, px, py, pw, ph, 10);
+    ctx.fill();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLORS.flag;
+    ctx.font = `900 ${fs * 0.95}px system-ui, sans-serif`;
+    if (attacker) {
+      const up = state.drones[player]?.up;
+      ctx.fillText(up ? '🛸 YOUR DRONE' : '🛸 DRONE SHOT DOWN', px + fs * 0.8, py + fs * 1.05);
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `600 ${fs * 0.75}px system-ui, sans-serif`;
+      ctx.fillText(up ? `${L.move} / ${L.jumpClimb} / ${L.down} fly. Traps you light up stay visible.` : 'The attack starts when the time is up.', px + fs * 0.8, py + fs * 2.35, pw - fs * 1.6);
+      return;
+    }
+    const points = state.prep.points[player];
+    const pick = state.prep.pick[player];
+    ctx.fillText(`SET YOUR TRAPS · ${points} point${points === 1 ? '' : 's'} left`, px + fs * 0.8, py + fs * 1.05);
+    TRAPS.forEach((t, i) => {
+      const cx = px + fs / 2 + cell * i;
+      const can = points >= t.cost;
+      ctx.fillStyle = i === pick ? 'rgba(251,191,36,0.3)' : 'rgba(255,255,255,0.06)';
+      roundRect(ctx, cx + 2, py + fs * 1.9, cell - 4, fs * 3, 6);
+      ctx.fill();
+      if (i === pick) { ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.globalAlpha = can ? 1 : 0.4;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `${fs * 1.3}px system-ui, sans-serif`;
+      ctx.fillText(`${t.icon}`, cx + cell / 2 - fs * 0.6, py + fs * 2.95);
+      ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillText(String(t.cost), cx + cell / 2 + fs * 1, py + fs * 2.95);
+      ctx.font = `600 ${fs * 0.62}px system-ui, sans-serif`;
+      ctx.fillText(t.name, cx + cell / 2, py + fs * 4.3, cell - 8);
+      ctx.globalAlpha = 1;
+    });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.fillText(TRAPS[pick].text, px + fs * 0.8, py + fs * 5.45, pw - fs * 1.6);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(`[${L.nextTool}] next trap · [${L.useTool}] set it here, or take one back · doors are open to you`, px + fs * 0.8, py + fs * 6.35, pw - fs * 1.6);
   }
 
   private playerFooter(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {

@@ -92,8 +92,8 @@ export function ModeOptions({ mode, choices, onChange, disabled, online }: {
         <Seg label="Teams" value={choices.teamCount} disabled={disabled} onChange={(v) => set({ teamCount: v })}
           options={o.teamCounts.map((v) => ({ v, label: v === 4 ? '4 teams (free-for-all)' : '2 teams' }))} />
       )}
-      {o.slotsPerTeam.length > 1 && (
-        <Seg label="Bosses per team" value={choices.slotsPerTeam} disabled={disabled} onChange={(v) => set({ slotsPerTeam: v })}
+      {o.slotsPerTeam.length > 1 && !(mode.playersOnly && !online) && (
+        <Seg label={mode.playersOnly ? 'Players per team' : 'Bosses per team'} value={choices.slotsPerTeam} disabled={disabled} onChange={(v) => set({ slotsPerTeam: v })}
           options={o.slotsPerTeam.map((v) => ({ v, label: String(v) }))} />
       )}
       {o.bots.length > 1 && (
@@ -172,7 +172,7 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
                   <button type="button" className={css.miniBtn} aria-pressed={human} onClick={() => setSlot(i, 'HUMAN', null)}>
                     {human ? `P${ordinal}${keys ? ` · ${keys}` : ''}` : 'Human'}
                   </button>
-                  <button type="button" className={css.miniBtn} aria-pressed={!human} disabled={lastHuman} onClick={() => setSlot(i, 'CPU', null)}>CPU</button>
+                  {!mode.playersOnly && <button type="button" className={css.miniBtn} aria-pressed={!human} disabled={lastHuman} onClick={() => setSlot(i, 'CPU', null)}>CPU</button>}
                 </div>
               </td>
               <td>
@@ -237,14 +237,14 @@ export default function ModeSetup({ mode, choices, career, onChange, onNext, onB
               <span className={css.optLabel}>Roster · {fighters} fighters</span>
               <Roster mode={mode} choices={choices} onChange={onChange} />
               <p className={css.hint}>
-                One human: {keyLine('solo')}. Two humans share the keyboard: P1 {keyLine('localP1')}; P2 {keyLine('localP2')}.
-                {' '}Empty slots are played by the CPU. Remap keys in Settings → Controls.
+                {!mode.playersOnly && <>One human: {keyLine('solo')}. </>}Two humans share the keyboard: P1 {keyLine('localP1')}; P2 {keyLine('localP2')}.
+                {mode.playersOnly ? ' For up to 4 against 4, play it on your home network or online: every player on their own computer.' : ' Empty slots are played by the CPU.'} Remap keys in Settings → Controls.
               </p>
             </div>
             {errors.length > 0 && <p className={css.error} role="alert">{errors.join(' · ')}</p>}
             <div className={css.actions}>
               {mode.online && (
-                <Link className="btn" href={`/online?mode=${mode.id}`}>Play online →</Link>
+                <Link className="btn" href={`/online?mode=${mode.id}`}>{mode.playersOnly ? 'Home network or online →' : 'Play online →'}</Link>
               )}
               <button className={css.start} onClick={onNext} disabled={errors.length > 0} autoFocus>CHOOSE FIGHTERS</button>
             </div>

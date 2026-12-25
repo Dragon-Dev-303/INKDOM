@@ -1,7 +1,8 @@
 import { TUNING } from '../config/tuning';
-import type { LevelDef } from '../level/building';
+import { surfaceBelow, type LevelDef } from '../level/building';
 import { isAlive } from './combat';
 import { bodyBox, overlaps } from './physics';
+import { flagLocked } from './siege';
 import type { EndReason, Fighter, GameEvent, MatchState, Team } from './types';
 
 /**
@@ -104,7 +105,7 @@ function updateCapture(state: MatchState, level: LevelDef, events: GameEvent[]) 
     if (!isAlive(f) || !overlaps(bodyBox(f), zone)) continue;
     if (f.team === 'ATTACKER') { attackers++; if (f.isBoss) attackerBoss = true; } else defenders++;
   }
-  const canCapture = attackers > 0 && (!T.captureRequiresBoss || attackerBoss);
+  const canCapture = !flagLocked(state) && attackers > 0 && (!T.captureRequiresBoss || attackerBoss);
   const cap = state.capture;
   const prevState = cap.state;
   if (canCapture && defenders === 0) {
@@ -154,7 +155,7 @@ function updateCtf(state: MatchState, level: LevelDef, events: GameEvent[]) {
       if (!c || !isAlive(c)) {
         const fl = level.floors[c?.floor ?? 0] ?? level.floors[0];
         flag.x = Math.max(fl.x0, Math.min(fl.x1, c ? c.pos.x : flag.x));
-        flag.y = fl.y;
+        flag.y = level.freeform ? surfaceBelow(level, flag.x, c?.pos.y ?? flag.y) : fl.y;
         flag.carrier = -1;
         flag.droppedAt = state.tick;
         carrying.delete(c?.id ?? -1);

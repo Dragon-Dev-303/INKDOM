@@ -7,10 +7,10 @@
 export type Action =
   | 'left' | 'right' | 'up' | 'down'
   | 'punch' | 'kick' | 'heavy' | 'weapon' | 'special'
-  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot' | 'repair' | 'grab';
+  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot' | 'repair' | 'grab' | 'shop' | 'useTool' | 'nextTool';
 
 export const ACTIONS: readonly Action[] = [
-  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot', 'repair', 'grab',
+  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot', 'repair', 'grab', 'shop', 'useTool', 'nextTool',
 ];
 
 export type Bindings = Record<Action, string[]>;
@@ -35,6 +35,9 @@ export const ACTION_LABELS: Record<Action, { name: string; hint: string }> = {
   nextBot: { name: 'Next bot type', hint: 'Changes which bot type joins next' },
   repair: { name: 'Repair (hold)', hint: 'Siege defenders: mend doors, walls, windows and furniture next to you' },
   grab: { name: 'Grab / throw object', hint: 'Sieges: lift a chair, plant, TV… and throw it; push tall furniture over' },
+  shop: { name: 'Battle shop', hint: 'Opens and closes the shop: up/down choose, punch buys' },
+  useTool: { name: 'Use tool', hint: 'Uses the chosen tool from your bag' },
+  nextTool: { name: 'Next tool', hint: 'Chooses another tool in your bag' },
 };
 
 export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
@@ -55,6 +58,9 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     nextBot: ['KeyR'],
     repair: ['KeyF'],
     grab: ['KeyG'],
+    shop: ['KeyB'],
+    useTool: ['KeyH'],
+    nextTool: ['KeyN'],
   },
   localP1: {
     left: ['KeyA'],
@@ -73,6 +79,9 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     nextBot: ['KeyZ'],
     repair: ['KeyX'],
     grab: ['KeyC'],
+    shop: ['KeyV'],
+    useTool: ['KeyB'],
+    nextTool: ['Digit1'],
   },
   localP2: {
     left: ['ArrowLeft'],
@@ -91,6 +100,9 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     nextBot: ['NumpadSubtract', 'BracketLeft'],
     repair: ['Numpad7', 'Quote'],
     grab: ['Numpad8', 'Backslash'],
+    shop: ['Numpad9', 'Slash'],
+    useTool: ['NumpadMultiply', 'Period'],
+    nextTool: ['NumpadDivide', 'Comma'],
   },
 };
 
@@ -119,7 +131,7 @@ const KEY_NAMES: Record<string, string> = {
   ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift',
   Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Enter: 'Enter', NumpadEnter: 'Num Enter',
   ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt', Backquote: '`', Minus: '-', Equal: '=',
-  NumpadAdd: 'Num +', NumpadSubtract: 'Num −', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Tab: 'Tab',
+  NumpadAdd: 'Num +', NumpadSubtract: 'Num −', NumpadMultiply: 'Num *', NumpadDivide: 'Num /', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Tab: 'Tab',
 };
 
 /** "KeyJ" → "J", "Numpad1" → "Num1", "ArrowLeft" → "←". */
@@ -151,6 +163,9 @@ export function controlLabels(b: Bindings) {
     nextBot: bindingLabel(b, 'nextBot'),
     repair: bindingLabel(b, 'repair'),
     grab: bindingLabel(b, 'grab'),
+    shop: bindingLabel(b, 'shop'),
+    useTool: bindingLabel(b, 'useTool'),
+    nextTool: bindingLabel(b, 'nextTool'),
   };
 }
 

@@ -6,8 +6,11 @@ import { nextRandom } from '../core/rng';
 import type { LevelDef } from '../level/building';
 import { hurtbox, isAlive, isInvulnerable, resolveDoorHit, applyShotHit } from './combat';
 import { damageAt } from './damage';
+import { solidView } from './floors';
+import { blastTraps, blockerAt, hurtTrap } from './traps';
 import { weightOf } from './objects';
 import { closedDoorAt } from './siege';
+import { walletOf } from './tools';
 import type { Fighter, GameEvent, MatchState, Shot } from './types';
 
 /**
@@ -41,6 +44,7 @@ export function beginShot(state: MatchState, f: Fighter, m: MoveDef): void {
   if (!m.shot) return;
   f.aim = aimAngle(state, f, m.shot.range);
   if (m.prop) { f.aim += TUNING.objects.lift; return; }
+  if (state.tick < (walletOf(state, f)?.ammoUntil ?? 0)) return;
   f.ammo = Math.max(0, f.ammo - 1);
   const gun = gunOf(f.weapon);
   if (gun) f.reloadAt = state.tick + moveLength(m) + (f.ammo === 0 ? gun.reloadTicks : S.idleReloadTicks);
@@ -56,14 +60,14 @@ export function tickReload(f: Fighter, tick: number): void {
 
 function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[]): void {
   const d = m.shot!;
-  if (m.prop && f.carry < 0) return;
+  if (m.prop && !m.tool && f.carry < 0) return;
   const y = muzzleY(f);
   for (let i = 0; i < d.pellets; i++) {
     const fan = d.pellets > 1 ? (i / (d.pellets - 1) - 0.5) * 2 : nextRandom(state) * 2 - 1;
     const a = f.aim + fan * d.spread;
     state.shots.push({
       id: state.nextShot++, owner: f.id, move: m.id, x: f.pos.x, y, px: f.pos.x, py: y,
-      vx: Math.cos(a) * d.speed * f.facing, vy: Math.sin(a) * d.speed, left: Math.round((d.range / d.speed) * 60), prop: m.prop ? f.carry : -1,
+      vx: Math.cos(a) * d.speed * f.facing, vy: Math.sin(a) * d.speed, left: Math.round((d.range / d.speed) * 60), prop: m.prop && !m.tool ? f.carry : -1,
     });
   }
   kick(f, m, events);
@@ -99,11 +103,26 @@ export function predictShot(f: Fighter, events: GameEvent[]): void {
   if (m) kick(f, m, events);
 }
 
+/** Flashbang: hands over the eyes, unable to do anything. */
+function blind(v: Fighter, ticks: number): void {
+  if (v.action === 'KNOCKDOWN' || v.action === 'GETUP') return;
+  v.action = 'HITSTUN';
+  v.actionTick = 0;
+  v.actionDuration = ticks;
+  v.moveId = null;
+  v.attackHitIds = [];
+  v.dashTicks = 0;
+  v.crouching = false;
+  v.reaction = 'high';
+  if (v.mode === 'LADDER') { v.mode = 'AIR'; v.grounded = false; }
+}
+
 function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: LevelDef, events: GameEvent[]): void {
   const radius = m.shot!.blast ?? 0;
   const owner = state.fighters[s.owner];
   events.push({ type: 'EXPLODE', x: s.x, y: s.y, r: radius });
-  damageAt(state, level, s.x, s.y, radius * 0.8, owner, m.hit.damage * TUNING.damage.blast, events);
+  if (!m.shot!.flash) damageAt(state, level, s.x, s.y, radius * 0.8, owner, m.hit.damage * TUNING.damage.blast, events);
+  if (!m.shot!.flash) blastTraps(state, s.x, s.y, radius, m.hit.damage * 3, s.owner, events);
   for (const v of state.fighters) {
     if (!isAlive(v)) continue;
     const cy = v.pos.y + 0.9 * v.scale;
@@ -111,6 +130,10 @@ function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: 
     if (v.id !== direct && d > radius) continue;
     // Floors and closed doors shield from the blast.
     if (Math.abs(v.pos.y - s.y) > 2.6 || closedDoorAt(state, level, s.x, v.pos.x, v.pos.y) >= 0) continue;
+    if (m.shot!.flash) {
+      if (v.team !== owner.team && !isInvulnerable(v, state.tick)) blind(v, m.shot!.flash);
+      continue;
+    }
     if (v.id === owner.id) {
       // Rocket jump: thrown about, not hurt.
       if (v.mode === 'GROUND' || v.mode === 'AIR') {
@@ -131,6 +154,7 @@ function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: 
 export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[]): void {
   if (!state.shots.length) return;
   const keep: Shot[] = [];
+  const { solids } = solidView(state, level);
   for (const s of state.shots) {
     const m = getMove(s.move);
     const owner = state.fighters[s.owner];
@@ -139,7 +163,9 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
     s.py = s.y;
     const steps = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vy) * DT) / S.stepLength));
     const thrown = s.prop >= 0;
-    if (thrown) s.vy -= TUNING.objects.gravity * DT;
+    // Furniture coming down with the floor is as wide as it looks.
+    const wide = thrown && s.vx === 0 ? 0.6 : 0;
+    if (thrown || m.tool) s.vy -= TUNING.objects.gravity * DT;
     let done = --s.left < 0;
     let hit = -1;
     for (let i = 0; i < steps && !done; i++) {
@@ -154,13 +180,21 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
         if (owner.team === 'ATTACKER') resolveDoorHit(state, level, door, owner, m, events);
         break;
       }
+      const block = owner.team === 'ATTACKER' && state.traps.length ? blockerAt(state, x0, s.x, s.y) : -1;
+      if (block >= 0) {
+        s.x = x0;
+        done = true;
+        events.push({ type: 'IMPACT', x: s.x, y: s.y });
+        if (!m.shot.blast) hurtTrap(state, state.traps[block], m.hit.damage, owner.id, events);
+        break;
+      }
       const v = state.fighters.find((o) => {
         if (o.team === owner.team || !isAlive(o) || isInvulnerable(o, state.tick)) return false;
         const b = hurtbox(o);
-        return s.x > b.x0 && s.x < b.x1 && s.y > b.y0 && s.y < b.y1;
+        return s.x > b.x0 - wide && s.x < b.x1 + wide && s.y > b.y0 && s.y < b.y1;
       });
       if (v) { hit = v.id; done = true; break; }
-      if (level.solids.some((b) => s.x > b.x0 && s.x < b.x1 && s.y > b.y0 && s.y < b.y1)) {
+      if (solids.some((b) => s.x > b.x0 && s.x < b.x1 && s.y > b.y0 && s.y < b.y1)) {
         s.x = x0;
         done = true;
         events.push({ type: 'IMPACT', x: s.x, y: s.y });

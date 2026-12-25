@@ -51,6 +51,18 @@ The game works fully without Supabase. Only saving match stats and feedback need
 
 **Weapons.** Six melee weapons (sword, iron bar, baseball bat, sledgehammer, spear, frying pan) and five guns (pistol, SMG, shotgun, sniper rifle, rocket launcher), all on the weapon button. Bullets are ducked by crouching, blocked by guarding and stopped by closed doors; an empty gun is a club until it reloads by itself. Items: `src/game/config/weapons.ts`; strikes and shots: `src/game/combat/moves.ts`; bullets: `src/game/sim/shots.ts`.
 
+**Battle shop.** Coins are for one battle only and have nothing to do with the points shop. Each player starts with 100, spends them before the fight or during it, and earns more from knockouts, broken doors and time. Solo keys: B shop, H use tool, N next tool. Prices and effects: `src/game/config/tools.ts`; rules: `src/game/sim/tools.ts`.
+
+**Trap time.** A siege opens with 20 seconds in which defenders set traps (N next, H set or take back) and attackers scout with a drone (movement keys). Traps and numbers: `src/game/config/traps.ts`; rules: `src/game/sim/traps.ts`.
+
+**Breaking floors.** Each floor has weak wooden pieces (`src/game/level/slabs.ts`). Blasts, falling bodies and the Floor bomb open them (`src/game/sim/floors.ts`): people and furniture fall, players climb up through the hole.
+
+**Emotions.** Avatars at the screen edge open a picker with eight animated emoticons (T, then 1 to 8, when alone at the keyboard). List: `src/game/config/emotes.ts`; art: `src/game/render/emoteArt.ts`.
+
+**Sky Flag.** Capture the flag for real players only (`playersOnly` in the mode registry), on a free-form map without floors (`src/game/level/skyflag.ts`): two on one keyboard, or up to 4 v 4 on the home network or online.
+
+**Ropes and ladders.** Every floor has one through a hatch to the floor above (`src/game/level/ropes.ts`). Only bosses and bots with `climbs` (Special Forces) can take it past a locked door. The rooftop flag stays chained until the last door is broken. Bot types: `src/game/config/botTypes.ts`.
+
 **Style credit.** The look and action follow two MIT-licensed projects, [stickman-arena](https://github.com/blackorange-mega/stickman-arena) and [stick-fighter](https://github.com/deepgram-devs/stick-fighter). No code was copied.
 
 See [docs/CONTROLS.md](docs/CONTROLS.md) for a printable card. Player 2 can be set to **CPU (practice)** on the Match Setup screen to play alone.
@@ -163,7 +175,7 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 | Helicopter and truck (`TUNING.rides`) | `src/game/sim/rides.ts`, drawn in `src/game/render/ridesArt.ts` |
 | Building damage and repair (`TUNING.damage`) | `src/game/sim/damage.ts` |
 | Building fight: doors, locks, garrison (`npx tsx scripts/siege-balance.ts` measures it) | `src/game/sim/siege.ts`, gates in `src/game/level/building.ts` |
-| Bot types: 10 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |
+| Bot types: 14 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |
 | UI | `src/components/modes/` (select, setup, fighter and squad select, results), `src/components/online/OnlineScreen.tsx` |
 | Online protocol v2 (mode rooms, N seats, host settings, per-mode queues with CPU fill) | `src/game/net/protocol.ts`, `server/` · [docs/ONLINE.md](docs/ONLINE.md) |
 

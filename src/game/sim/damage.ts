@@ -13,7 +13,7 @@ import type { AABB, Fighter, FloorId, GameEvent, MatchState } from './types';
  */
 const D = TUNING.damage;
 
-export type PartKind = 'wall' | 'window' | 'furniture';
+export type PartKind = 'wall' | 'window' | 'furniture' | 'slab';
 export interface BuildingPart {
   kind: PartKind;
   floor: FloorId;
@@ -45,9 +45,19 @@ export function partsOf(level: LevelDef): readonly BuildingPart[] {
     const tall = isTall(d.kind);
     list.push({ kind: 'furniture', floor: Math.round(d.y / 4), decor, hp: tall ? D.tallFurnitureHp : D.furnitureHp, rect: { x0: d.x - w / 2, y0: d.y, x1: d.x + w / 2, y1: d.y + (tall ? 2.2 : 1) } });
   });
+  for (const s of level.slabs ?? []) list.push({ kind: 'slab', floor: s.floor, rect: s.rect, hp: D.slabHp });
   parts = list;
   cache.set(level, parts);
   return parts;
+}
+
+/** Index of breakable floor piece `i` among the parts (they come last). */
+export const slabPart = (level: LevelDef, i: number): number => partsOf(level).length - (level.slabs?.length ?? 0) + i;
+
+/** Broken open? The limit sits on a step of the online encoding, so both sides always agree. */
+export function isSlabOpen(state: MatchState, level: LevelDef, i: number): boolean {
+  const hp = state.parts[slabPart(level, i)];
+  return hp !== undefined && hp <= D.slabHp * D.slabOpenBelow + 1e-6;
 }
 
 export const initParts = (state: MatchState, level: LevelDef): number[] => (state.doors.length ? partsOf(level).map((p) => p.hp) : []);
@@ -56,7 +66,7 @@ export const initParts = (state: MatchState, level: LevelDef): number[] => (stat
 export function floorCondition(state: MatchState, level: LevelDef, floor: number): number {
   let hp = 0;
   let max = 0;
-  if (state.parts.length) partsOf(level).forEach((p, i) => { if (p.floor === floor) { hp += Math.max(0, state.parts[i]); max += p.hp; } });
+  if (state.parts.length) partsOf(level).forEach((p, i) => { if (p.floor === floor && p.kind !== 'slab') { hp += Math.max(0, state.parts[i]); max += p.hp; } });
   return max ? hp / max : 1;
 }
 
@@ -72,9 +82,15 @@ export function damageParts(state: MatchState, level: LevelDef, area: AABB, by: 
   partsOf(level).forEach((p, i) => {
     const hp = state.parts[i];
     if (hp <= 0 || (p.kind === 'wall' && !walls)) return;
+    if (p.kind === 'slab' && !walls) return;
     const r = p.rect;
     if (area.x0 > r.x1 || area.x1 < r.x0 || area.y0 > r.y1 || area.y1 < r.y0) return;
     state.parts[i] = Math.max(0, hp - amount);
+    if (p.kind === 'slab') {
+      const limit = p.hp * D.slabOpenBelow + 1e-6;
+      if (hp > limit && state.parts[i] <= limit) events.push({ type: 'BREAK', part: 'slab', x: (r.x0 + r.x1) / 2, y: r.y1, by: by?.id ?? -1 });
+      return;
+    }
     if (state.parts[i] > 0) return;
     const x = Math.max(r.x0, Math.min(r.x1, (area.x0 + area.x1) / 2));
     events.push({ type: 'BREAK', part: p.kind, x, y: p.kind === 'wall' ? Math.max(r.y0 + 0.8, Math.min(r.y1 - 0.4, (area.y0 + area.y1) / 2)) : (r.y0 + r.y1) / 2 });
@@ -132,6 +148,24 @@ export function repairBuilding(state: MatchState, level: LevelDef, events: GameE
   }
 }
 
+/** Repair kit: everything on the floor as new, and a good part of its door. False = nothing to mend. */
+export function repairFloor(state: MatchState, level: LevelDef, f: Fighter, doorShare: number, events: GameEvent[]): boolean {
+  if (f.team !== 'DEFENDER' || !state.parts.length) return false;
+  let mended = false;
+  state.doors.forEach((d, i) => {
+    if (d.state === 'BROKEN' || Math.max(0, level.gates![i].from) !== f.floor || isWhole(d.hp, d.maxHp)) return;
+    d.hp = Math.min(d.maxHp, d.hp + d.maxHp * doorShare);
+    mended = true;
+  });
+  partsOf(level).forEach((p, i) => {
+    if (p.floor !== f.floor || isWhole(state.parts[i], p.hp)) return;
+    state.parts[i] = p.hp;
+    mended = true;
+  });
+  if (mended) events.push({ type: 'REPAIRED', by: f.id, door: -1, x: f.pos.x, y: f.pos.y + 1.4 });
+  return mended;
+}
+
 /** AI: where a defender with nobody to fight goes to mend the floor it is on; null = nothing worth it. */
 export function repairGoal(state: MatchState, level: LevelDef, f: Fighter): { floor: FloorId; x: number } | null {
   if (f.team !== 'DEFENDER' || !state.parts.length || f.mode !== 'GROUND') return null;
@@ -147,6 +181,13 @@ export function repairGoal(state: MatchState, level: LevelDef, f: Fighter): { fl
   let bestGap = Infinity;
   partsOf(level).forEach((p, i) => {
     if (p.floor !== f.floor || state.parts[i] >= p.hp * (f.repairing ? 0.999 : D.aiRepairBelow)) return;
+    if (p.kind === 'slab') {
+      // From the edge, never standing on it.
+      const edge = f.pos.x < (p.rect.x0 + p.rect.x1) / 2 ? p.rect.x0 - 0.7 : p.rect.x1 + 0.7;
+      const gap = Math.abs(edge - f.pos.x) + ((f.id + i) % 3) * 1.5;
+      if (gap < bestGap) { bestGap = gap; best = edge; }
+      return;
+    }
     const x = Math.max(p.rect.x0 + 0.2, Math.min(p.rect.x1 - 0.2, p.kind === 'wall' ? f.pos.x : (p.rect.x0 + p.rect.x1) / 2));
     // Several bots spread over the room instead of queueing at one chair.
     const gap = Math.abs(x - f.pos.x) + ((f.id + i) % 3) * 1.5;

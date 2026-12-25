@@ -37,7 +37,7 @@ export default function HubHome() {
           <h1 style={{ marginTop: 10 }}>
             Take the <span style={{ color: 'var(--attacker)' }}>roof</span>. Hold the <span style={{ color: 'var(--defender)' }}>flag</span>.
           </h1>
-          <p>Fight as a boss and command your squad across 11 game modes: duels, team battles, siege, capture the flag, territory and more. Solo vs bots, two players on one keyboard, or online.</p>
+          <p>Fight as a boss and command your squad across 12 game modes: duels, team battles, siege, capture the flag, territory and more. Solo vs bots, two players on one keyboard, or online.</p>
           <div className="hub-hero-actions">
             <Link href="/play" className="btn primary">⚔ Game modes</Link>
             <Link href="/online" className="btn">🌐 Play online</Link>

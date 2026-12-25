@@ -4,6 +4,8 @@ import { STYLES } from '@/game/config/styles';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
 import { formatInputs, listMoveDocs } from '@/game/combat/movelist';
+import { SHOP, TOOLS } from '@/game/config/tools';
+import { PREP, TRAPS } from '@/game/config/traps';
 import { BUILD_VERSION, TUNING } from '@/game/config/tuning';
 import { DEFAULT_SETTINGS, type Settings } from '@/game/settings';
 import type { FeedbackPayload } from '@/lib/api';
@@ -75,7 +77,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   const rows: [string, string][] = [
     ['Move', L.move], ['Jump (tap) / climb (hold)', L.jumpClimb], ['Crouch / go down', L.down],
     ['Punch', L.punch], ['Kick', L.kick], ['Heavy', L.heavy], ['Weapon / elbow', L.weapon], ['Special (energy)', L.special],
-    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot], ['Repair the building (hold, siege defenders)', L.repair], ['Grab / throw / push over an object (sieges)', L.grab],
+    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot], ['Repair the building (hold, siege defenders)', L.repair], ['Grab / throw / push over an object (sieges)', L.grab], ['Battle shop', L.shop], ['Use tool', L.useTool], ['Next tool', L.nextTool],
   ];
   return (
     <table className="keys">
@@ -136,6 +138,29 @@ export function HowToContent() {
         <strong>Damage and repair:</strong> swings, bullets and rockets wreck walls, windows and furniture. The more a floor is wrecked, the easier its door breaks.
         Defenders hold <kbd>{controlLabels(DEFAULT_BINDINGS.solo).repair}</kbd> next to the damage to mend it, doors too. A door that is already broken stays broken.
       </p>
+      <p>
+        <strong>Ropes and ladders:</strong> every floor has one, leading through a hatch to the floor above. Hold up to climb, hold down at the top to go back.
+        Players do not have to break the door first, but only their Special Forces bots can follow; other bots keep working on the door. A locked door can be broken from behind.
+        The flag stays chained until the last door, under the roof, is broken.
+      </p>
+      <h3>Trap time</h3>
+      <p>
+        A siege starts with {PREP.seconds} seconds of trap time. Defenders walk through the building and set traps: <kbd>{controlLabels(DEFAULT_BINDINGS.solo).nextTool}</kbd> chooses the
+        next trap, <kbd>{controlLabels(DEFAULT_BINDINGS.solo).useTool}</kbd> sets it or takes it back. Attackers fly a drone with the movement keys: every trap it lights up stays visible.
+      </p>
+      <ul className="tips">{TRAPS.map((t) => <li key={t.id}>{t.icon} <strong>{t.name}</strong> ({t.cost} point{t.cost === 1 ? '' : 's'}): {t.text}</li>)}</ul>
+      <p>
+        <strong>Breaking the floor:</strong> the wooden pieces of floor crack under blasts and falling bodies. When one breaks, everybody on it falls and its furniture lands on the people below.
+        Players can climb the hanging cable up through the hole. Defenders can repair it from the edge.
+      </p>
+      <h3>Emotions</h3>
+      <p>Click your avatar at the edge of the screen and choose a moving emoticon. With the keyboard to yourself: <kbd>T</kbd>, then <kbd>1</kbd> to <kbd>8</kbd>.</p>
+      <h3>Battle shop</h3>
+      <p>
+        You start with {SHOP.startCoins} coins: spend them before the battle or keep them. KOs, broken doors and time earn more. Press <kbd>{controlLabels(DEFAULT_BINDINGS.solo).shop}</kbd> during
+        the fight to open the shop; the fight goes on meanwhile. These coins last for one battle and cannot be bought with money.
+      </p>
+      <ul className="tips">{TOOLS.map((t) => <li key={t.id}>{t.icon} <strong>{t.name}</strong> ({t.cost}): {t.text}{t.team ? (t.team === 'ATTACKER' ? ' Attackers only.' : ' Defenders only.') : ''}</li>)}</ul>
       <h3>Solo vs CPU and online (one keyboard per player)</h3>
       <KeyTable scheme="solo" />
       <h3>Combos (solo keys; Fwd/Back are relative to where you face)</h3>

@@ -106,11 +106,13 @@ export const TUNING = {
     guardDamageTaken: 0.85,
     /** Bigger teams break in faster: door strength, and damage every defender takes, for 1, 2, 3, 4 bosses a side. */
     teamDoorHp: [1, 1.5, 2, 2.5],
-    teamDamageTaken: [1, 0.84, 0.7, 0.6],
+    teamDamageTaken: [1, 0.84, 0.74, 0.65],
   },
   /** Damage to the building and its repair in a siege (sim/damage.ts). */
   damage: {
     wallsPerFloor: 4, wallHp: 150, windowHp: 30, furnitureHp: 45, tallFurnitureHp: 70,
+    /** Breakable floor pieces: strength, and the share of it at which the hole opens (a multiple of 1/20). */
+    slabHp: 170, slabOpenBelow: 0.4,
     /** Share of a hit's damage that reaches the building: fists and swings, bullets, blasts, falling bodies (flat). */
     melee: 0.4, bullet: 0.7, blast: 2, bodySlam: 10,
     /** Defenders do this share of the damage to their own building. */

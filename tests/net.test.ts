@@ -28,7 +28,7 @@ describe('binary packets', () => {
   it('inputs round-trip and broken packets are refused', () => {
     for (const [seq, bits] of [[0, 0], [127, 1], [70000, 32767], [3_000_000_000, 65535]]) expect(decodeInputPacket(encodeInputPacket(seq, bits))).toEqual({ seq, bits });
     expect(encodeInputPacket(100, 2)).toHaveLength(3);
-    for (const bad of [[], [1, 2, 3], [3, 255], [3, 1, 255, 255, 15], [3, 255, 255, 255, 255, 255, 255, 1]]) expect(decodeInputPacket(new Uint8Array(bad))).toBeNull();
+    for (const bad of [[], [1, 2, 3], [3, 255], [3, 1, 255, 255, 255, 15], [3, 255, 255, 255, 255, 255, 255, 1]]) expect(decodeInputPacket(new Uint8Array(bad))).toBeNull();
   });
 
   it('snapshots survive the round trip in every mode, also after skipped packets', () => {

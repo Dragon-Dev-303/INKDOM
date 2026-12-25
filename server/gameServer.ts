@@ -197,6 +197,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
       case 'room.update': reply(conn, rooms.roomOf(uid)?.update(uid, msg)); return;
       case 'room.settings': reply(conn, rooms.roomOf(uid)?.changeSettings(uid, msg.settings)); return;
       case 'room.start': reply(conn, rooms.roomOf(uid)?.hostStart(uid)); return;
+      case 'emote': rooms.roomOf(uid)?.emote(uid, msg.e); return;
       case 'rematch': rooms.roomOf(uid)?.rematch(uid); return;
       case 'rooms.list': conn.send({ t: 'rooms', ...rooms.list(msg, conn.identity.level ?? 1) }); return;
       case 'room.kick': reply(conn, rooms.kick(uid, msg.seat)); return;
