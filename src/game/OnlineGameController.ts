@@ -3,12 +3,15 @@ import type { ResolvedCosmetics } from './config/shop';
 import { controlLabels, GLOBAL_KEYS, type Bindings } from './config/controls';
 import { DT } from './config/tuning';
 import { loadBindings } from './controlsStore';
+import { BattleShop } from './core/battleShop';
 import { KeyboardInput } from './core/input';
 import { getLevel } from './level/maps';
 import { encodeInput } from './net/codec';
 import { OnlineView } from './net/onlineView';
 import type { OnlineClient } from './net/OnlineClient';
 import type { ServerMsg } from './net/protocol';
+import { EMOTES } from './config/emotes';
+import { EmoteBoard } from './presentation/EmoteBoard';
 import { MatchPresenter } from './presentation/MatchPresenter';
 import { Fx } from './render/fx';
 import { PALETTES, Renderer } from './render/renderer';
@@ -23,10 +26,12 @@ export class OnlineGameController {
   private renderer: Renderer;
   private input = new KeyboardInput();
   private fx = new Fx();
+  readonly emotes = new EmoteBoard();
   private presenter: MatchPresenter;
   private view: OnlineView;
   private bindings: Bindings = loadBindings('solo');
   private hints = controlLabels(this.bindings);
+  private shop = new BattleShop();
   private raf = 0;
   private last = 0;
   private acc = 0;
@@ -64,6 +69,12 @@ export class OnlineGameController {
 
   private onMessage(m: ServerMsg) {
     if (m.t === 'snap') this.view.receive(m, performance.now());
+    else if (m.t === 'emote' && m.slot >= 0 && EMOTES[m.e] && this.emotes.show(m.slot, EMOTES[m.e].id)) this.sfx.play('emote');
+  }
+
+  isDown(slot: number): boolean {
+    const f = this.view.state.fighters.find((o) => o.isBoss && o.playerIndex === slot);
+    return !!f && f.action === 'DEAD';
   }
 
   start(): void {
@@ -93,7 +104,7 @@ export class OnlineGameController {
     this.acc += dt;
     let n = 0;
     while (this.acc >= DT && n < 4) {
-      const frame = this.input.sample(this.bindings);
+      const frame = this.shop.filter(this.view.state, this.you, this.input.sample(this.bindings), this.input.shopTapped(this.bindings), this.input.number());
       this.input.endTick();
       const { seq, events } = this.view.input(frame);
       this.client.sendInput(seq, encodeInput(frame));
@@ -123,9 +134,11 @@ export class OnlineGameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: hints,
+      shops: state.config.players.map((_, i) => (i === this.you ? this.shop : null)),
       you: this.you,
       follow: this.settings.closeCamera ? [this.you] : undefined,
       playerNames: this.names,
+      emotes: this.emotes,
     }));
     this.presenter.prune(nowMs);
   };

@@ -12,10 +12,10 @@ describe('protocol codec (T-N01)', () => {
   it('input bitmask round-trips every field', () => {
     const keys = Object.keys(EMPTY_INPUT) as (keyof InputFrame)[];
     for (const k of keys) {
-      const f = { ...EMPTY_INPUT, [k]: true };
+      const f = { ...EMPTY_INPUT, [k]: k === 'buy' ? 10 : true };
       expect(decodeInput(encodeInput(f))).toEqual(f);
     }
-    const all = Object.fromEntries(keys.map((k) => [k, true])) as unknown as InputFrame;
+    const all = Object.fromEntries(keys.map((k) => [k, k === 'buy' ? 10 : true])) as unknown as InputFrame;
     expect(decodeInput(encodeInput(all))).toEqual(all);
   });
 

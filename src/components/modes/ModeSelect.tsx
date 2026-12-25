@@ -92,7 +92,7 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
         <section className={css.hero}>
           <div className={css.kicker}>Choose your battle</div>
           <h1 className={css.heroTitle}>Game Modes</h1>
-          <p className={css.heroSub}>Same fighters, same combos, eleven ways to fight. Pick a mode, set the battlefield, and take it.</p>
+          <p className={css.heroSub}>Same fighters, same combos, twelve ways to fight. Pick a mode, set the battlefield, and take it.</p>
         </section>
         {modesByCategory().map((band, bi) => (
           <section key={band.category} className={css.band} style={{ '--band': BAND_COLOR[band.category] } as CSSProperties} aria-labelledby={`band-${band.category}`}>

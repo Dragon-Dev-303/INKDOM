@@ -1,6 +1,7 @@
 import type { Button, RelDir } from '../combat/types';
 import type { BotTypeId } from '../config/botTypes';
 import type { StyleId } from '../config/styles';
+import type { ToolId } from '../config/tools';
 import type { CharacterId } from '../config/characters';
 
 /**
@@ -45,12 +46,18 @@ export interface InputFrame {
   repair: boolean;
   /** Lift, throw or push over a room object. */
   grabPressed: boolean;
+  /** Use the chosen tool / choose the next one in the bag. */
+  useToolPressed: boolean;
+  nextToolPressed: boolean;
+  /** Battle shop: buy tool number n (index + 1); 0 = nothing. */
+  buy: number;
 }
 
 export const EMPTY_INPUT: Readonly<InputFrame> = Object.freeze({
   left: false, right: false, up: false, down: false, jumpPressed: false,
   punchPressed: false, kickPressed: false, heavyPressed: false, weaponPressed: false, specialPressed: false,
   block: false, dodgePressed: false, commandPressed: false, addBotPressed: false, nextBotPressed: false, repair: false, grabPressed: false,
+  useToolPressed: false, nextToolPressed: false, buy: 0,
 });
 
 /** Locomotion mode. */
@@ -180,6 +187,8 @@ export interface BotMemory {
   /** Footwork: direction (0 = stand) kept until a tick. */
   footwork: -1 | 0 | 1;
   footworkUntil: number;
+  /** Bots with throwables: next throw. */
+  throwAt: number;
 }
 
 export type CaptureState = 'IDLE' | 'CAPTURING' | 'CONTESTED' | 'DECAYING';
@@ -195,8 +204,8 @@ export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
 /** Training dummies: stand still, hold block, or fight back (easy AI). */
 export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
 export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
-export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper';
-export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper'];
+export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag';
+export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag'];
 export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
 
 /** One player: a boss (human or CPU) plus its squad of bots. */
@@ -212,6 +221,8 @@ export interface PlayerSlot {
   style?: StyleId;
   /** Bot types: the starting bots in order, then the first reinforcement. Omitted = plain soldiers. */
   squad?: BotTypeId[];
+  /** Tools bought before the battle with the starting coins (config/tools.ts). */
+  tools?: ToolId[];
 }
 
 export interface MatchRules {
@@ -225,6 +236,8 @@ export interface MatchRules {
   botKoPoints: number;
   ai: AiLevel;
   dummy: DummyBehavior;
+  /** Siege: seconds of trap time before the fight (sim/traps.ts); omitted = none. */
+  prepSeconds?: number;
 }
 
 export interface MatchConfig {
@@ -287,6 +300,36 @@ export interface Shot {
 /** Reinforcement bots a player can still call. */
 export interface ReserveState { left: number; readyTick: number; pick: BotTypeId }
 
+/** Battle shop: a player's coins, tools and what is active right now (sim/tools.ts). */
+export interface Wallet {
+  coins: number;
+  /** Tools in the bag, index = TOOLS (instant tools: how many were bought). */
+  bag: number[];
+  /** Tool the use key uses. */
+  pick: number;
+  /** Damage the vest still takes. */
+  armor: number;
+  hasteUntil: number;
+  glovesUntil: number;
+  ammoUntil: number;
+}
+
+/** A trap set by a defending player: `kind` = index into TRAPS. */
+export interface Trap {
+  kind: number;
+  /** Player slot. */
+  owner: number;
+  x: number; y: number;
+  hp: number;
+  /** Known to the attackers. */
+  seen: boolean;
+  uses: number;
+  readyAt: number;
+}
+
+/** Trap time: ticks left, and trap points and the chosen trap per player slot. */
+export interface PrepState { left: number; points: number[]; pick: number[] }
+
 export interface MatchState {
   version: 1;
   seed: number;
@@ -314,8 +357,14 @@ export interface MatchState {
   doors: DoorState[];
   /** Siege: health of every wall, window and piece of furniture (index = partsOf(level)); empty in other modes. */
   parts: number[];
+  prep: PrepState;
+  traps: Trap[];
+  /** Scout drones per player slot (attackers, during trap time). */
+  drones: { x: number; y: number; up: boolean }[];
   /** Reinforcements per player slot. */
   reserves: ReserveState[];
+  /** Battle shop, per player slot. */
+  wallets: Wallet[];
   /** Winner once ENDED; null with phase ENDED = draw. */
   winner: Team | null;
   endReason: EndReason | null;
@@ -344,10 +393,12 @@ export type GameEvent =
   | { type: 'SCORE'; team: Team; score: number }
   | { type: 'FLAG'; action: 'TAKEN' | 'DROPPED' | 'RETURNED' | 'CAPTURED'; flagTeam: Team; by: number; x: number; y: number }
   | { type: 'DOOR'; door: number; action: 'BLOCKED' | 'HIT' | 'UNLOCKED' | 'BROKEN'; by: number; x: number; y: number }
-  | { type: 'BREAK'; part: 'wall' | 'window' | 'furniture'; x: number; y: number }
+  | { type: 'BREAK'; part: 'wall' | 'window' | 'furniture' | 'slab'; x: number; y: number; by?: number }
+  | { type: 'TRAP'; action: 'SET' | 'DENIED' | 'TAKEN' | 'SPOTTED' | 'DRONE_DOWN' | 'START' | 'FIRED' | 'SHOT' | 'HIT' | 'BROKEN'; kind: number; player: number; x: number; y: number }
   | { type: 'PICKUP'; fighter: number; part: number }
   | { type: 'TOPPLE'; part: number; x: number; y: number }
   | { type: 'REPAIRED'; by: number; door: number; x: number; y: number }
+  | { type: 'TOOL'; player: number; tool: number; action: 'BUY' | 'USE' | 'DENIED' }
   | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 

@@ -1,5 +1,5 @@
 /**
- * Online protocol v6 (docs/ONLINE.md): one WebSocket shared by the browser client and the Node game
+ * Online protocol v8 (docs/ONLINE.md): one WebSocket shared by the browser client and the Node game
  * server. Lobby messages are JSON; inputs and snapshots are binary (binary.ts). Pure types + validators:
  * no browser or Node APIs. Clients send intentions only (inputs, lobby choices); the server owns
  * the simulation, validates every setting against the mode registry and computes rewards.
@@ -7,13 +7,15 @@
 import { isStyleId, type StyleId } from '../config/styles';
 import { CHARACTER_IDS, type CharacterId } from '../config/characters';
 import { isSquad, type BotTypeId } from '../config/botTypes';
+import { isLoadout, type ToolId } from '../config/tools';
+import { EMOTES } from '../config/emotes';
 import { isModeId } from '../modes/registry';
 import type { ModeChoices, ModeId, Reward } from '../modes/types';
 import type { MatchResults } from '../sim/match';
 import type { GameEvent, MatchConfig, Team, WeaponId } from '../sim/types';
 import { AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, OBJECTIVES, WEAPON_IDS } from '../sim/types';
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 8;
 /** Server simulation rate and snapshot rate. */
 export const SIM_HZ = 60;
 export const SNAPSHOT_EVERY_TICKS = 2; // 30 Hz
@@ -90,14 +92,16 @@ export type ClientMsg =
   | { t: 'queue.join'; mode: ModeId }
   | { t: 'queue.leave' }
   /** `seat` = move to that empty seat (changes team). */
-  | { t: 'room.update'; weapon?: WeaponId; character?: CharacterId | null; style?: StyleId; squad?: BotTypeId[]; ready?: boolean; seat?: number }
+  | { t: 'room.update'; weapon?: WeaponId; character?: CharacterId | null; style?: StyleId; squad?: BotTypeId[]; tools?: ToolId[]; ready?: boolean; seat?: number }
   /** Host only, lobby only. */
   | { t: 'room.settings'; settings: Partial<RoomSettings> }
   /** Host only: start now; empty seats are played by the CPU. */
   | { t: 'room.start' }
   | { t: 'room.leave' }
   | { t: 'rematch' }
-  | { t: 'ping'; c: number };
+  | { t: 'ping'; c: number }
+  /** Show an animated emotion over the avatar (config/emotes.ts), in the room and in the match. */
+  | { t: 'emote'; e: number };
 
 // ---------------- server → client ----------------
 export type ServerErrorCode =
@@ -116,9 +120,11 @@ export type ServerMsg =
   | { t: 'start'; seed: number; config: MatchConfig; you: number; names: string[]; timeLeftTicks: number }
   /** Travels as a binary packet; the client decodes it into this. */
   | { t: 'snap'; tick: number; s: EncodedState; ev: GameEvent[]; own: OwnState }
-  /** `rewards[seat]` = XP for each human seat (server-computed), null for CPU seats. */
+  /** `rewards[player slot]` = XP for each human seat (server-computed), null for CPU seats. */
   | { t: 'end'; results: MatchResults; rewards: (Reward | null)[] }
   | { t: 'pong'; c: number; s: number }
+  /** `seat` = seat in the room, `slot` = player slot in the running match (-1 = none). */
+  | { t: 'emote'; seat: number; slot: number; e: number }
   /** Operator message from the admin panel (shown as a banner). */
   | { t: 'notice'; message: string; level: 'info' | 'warn' };
 
@@ -131,8 +137,8 @@ export interface EncodedState {
   m: number[];
   /** One numeric array per fighter, see FIGHTER_FIELDS in codec.ts. */
   f: number[][];
-  /** Objective state: team scores, squad orders per slot, CTF flags, territory zones, siege doors, reserves, added bots [owner, type], building damage. */
-  o?: { sc: number[]; sq: number[]; fl?: number[][]; zn?: number[][]; dr?: number[][]; sh?: number[][]; rs?: number[][]; ad?: number[][]; pt?: number[][] };
+  /** Objective state: team scores, squad orders per slot, CTF flags, territory zones, siege doors, reserves, added bots [owner, type], building damage, wallets, trap time, traps, drones. */
+  o?: { sc: number[]; sq: number[]; fl?: number[][]; zn?: number[][]; dr?: number[][]; sh?: number[][]; rs?: number[][]; ad?: number[][]; pt?: number[][]; wl?: number[][]; pp?: number[]; tr?: number[][]; dn?: number[][] };
 }
 
 // ---------------- validation (server side) ----------------
@@ -193,9 +199,12 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       if (m.character !== undefined) { if (m.character !== null && !CHARACTER_IDS.includes(m.character as CharacterId)) return null; out.character = m.character as CharacterId | null; }
       if (m.style !== undefined) { if (!isStyleId(m.style)) return null; out.style = m.style; }
       if (m.squad !== undefined) { if (!isSquad(m.squad)) return null; out.squad = [...m.squad]; }
+      if (m.tools !== undefined) { if (!isLoadout(m.tools)) return null; out.tools = [...m.tools]; }
       if (m.ready !== undefined) { if (typeof m.ready !== 'boolean') return null; out.ready = m.ready; }
       return out;
     }
+    case 'emote':
+      return int(m.e, 0, EMOTES.length - 1) ? { t: 'emote', e: m.e as number } : null;
     case 'ping':
       return typeof m.c === 'number' && Number.isFinite(m.c) ? { t: 'ping', c: m.c } : null;
     default:

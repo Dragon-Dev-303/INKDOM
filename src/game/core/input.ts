@@ -84,7 +84,20 @@ export class KeyboardInput {
       nextBotPressed: this.tapped(b.nextBot),
       repair: this.held(b.repair),
       grabPressed: this.tapped(b.grab),
+      useToolPressed: this.tapped(b.useTool),
+      nextToolPressed: this.tapped(b.nextTool),
     };
+  }
+
+  /** Was the shop key pressed this tick? */
+  shopTapped(b: Bindings): boolean {
+    return this.tapped(b.shop);
+  }
+
+  /** Number key pressed this tick: 1…9, 10 for 0; 0 = none. */
+  number(): number {
+    for (let n = 1; n <= 10; n++) if (this.pressed.has(`Digit${n % 10}`)) return n;
+    return 0;
   }
 
   endTick(): void {

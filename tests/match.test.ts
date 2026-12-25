@@ -6,9 +6,16 @@ import { duelState, input, P1, P2, place, run } from './helpers';
 
 const CAPTURE_TICKS = TUNING.match.captureSeconds * 60;
 
+/** The flag can only be taken once the roof door is broken. */
+const openRoof = () => {
+  const s = duelState();
+  s.doors[s.doors.length - 1].state = 'BROKEN';
+  return s;
+};
+
 describe('capture', () => {
   it('an uncontested attacker captures in 8 s and wins', () => {
-    const s = duelState();
+    const s = openRoof();
     place(P1(s), 17, 16);
     place(P2(s), 11, 12);
     run(s, CAPTURE_TICKS - 2);
@@ -20,7 +27,7 @@ describe('capture', () => {
   });
 
   it('a defender in the zone pauses capture (contested)', () => {
-    const s = duelState();
+    const s = openRoof();
     place(P1(s), 15, 16, 1);
     place(P2(s), 19.5, 16, -1);
     run(s, 120);
@@ -29,7 +36,7 @@ describe('capture', () => {
   });
 
   it('progress pauses exactly while contested and resumes after', () => {
-    const s = duelState();
+    const s = openRoof();
     place(P1(s), 15, 16);
     place(P2(s), 11, 12);
     run(s, 240);
@@ -44,7 +51,7 @@ describe('capture', () => {
   });
 
   it('an empty zone decays over 16 s', () => {
-    const s = duelState();
+    const s = openRoof();
     place(P1(s), 15, 16);
     place(P2(s), 11, 12);
     run(s, 240); // 50 %
@@ -57,7 +64,7 @@ describe('capture', () => {
   });
 
   it('dead attackers do not capture', () => {
-    const s = duelState();
+    const s = openRoof();
     const a = P1(s);
     place(a, 17, 16);
     a.action = 'DEAD';
@@ -89,7 +96,7 @@ describe('match flow', () => {
   });
 
   it('capture beats timeout on the same tick', () => {
-    const s = duelState();
+    const s = openRoof();
     place(P1(s), 17, 16);
     place(P2(s), 11, 12);
     s.capture.progress = 1 - 1 / CAPTURE_TICKS;

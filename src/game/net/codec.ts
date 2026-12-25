@@ -1,9 +1,9 @@
 /**
  * Numeric encodings for the online protocol (INKDOM_v2_Plan.md §4.2, T-N01), packed by binary.ts:
- * InputFrame ⇄ 17-bit mask, MatchState → compact numeric snapshot → applied onto a client
+ * InputFrame ⇄ 23-bit mask, MatchState → compact numeric snapshot → applied onto a client
  * MatchState. Only render-relevant fields travel; AI memory, RNG and input logs stay on the server.
  */
-import { MOVES, OBJECT_MOVES } from '../combat/moves';
+import { MOVES, OBJECT_MOVES, TOOL_MOVES } from '../combat/moves';
 import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
   ActionState, CaptureState, DoorState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
@@ -19,26 +19,30 @@ import type { EncodedState, OwnState } from './protocol';
 // ---------------- input bitmask ----------------
 const INPUT_KEYS: readonly (keyof InputFrame)[] = [
   'left', 'right', 'up', 'down', 'jumpPressed', 'punchPressed', 'kickPressed', 'heavyPressed',
-  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed', 'repair', 'grabPressed',
+  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed', 'repair', 'grabPressed', 'useToolPressed', 'nextToolPressed',
 ];
+/** The shop order (a small number) sits above the key bits. */
+const BUY_SHIFT = INPUT_KEYS.length;
+export const INPUT_LIMIT = 1 << (BUY_SHIFT + 4);
 /** Edge-triggered fields (must never be dropped; merged when frames are coalesced). */
 export const PRESS_KEYS: readonly (keyof InputFrame)[] = INPUT_KEYS.filter((k) => k.endsWith('Pressed'));
 
 export function encodeInput(i: InputFrame): number {
   let bits = 0;
   INPUT_KEYS.forEach((k, n) => { if (i[k]) bits |= 1 << n; });
-  return bits;
+  return bits | ((i.buy & 15) << BUY_SHIFT);
 }
 
 export function decodeInput(bits: number): InputFrame {
   const out = { ...EMPTY_INPUT } as InputFrame;
   INPUT_KEYS.forEach((k, n) => { (out[k] as boolean) = (bits & (1 << n)) !== 0; });
+  out.buy = (bits >> BUY_SHIFT) & 15;
   return out;
 }
 
 /** Keep only held keys (used when the server repeats the last frame). */
 export function heldOnly(i: InputFrame): InputFrame {
-  const out = { ...i };
+  const out = { ...i, buy: 0 };
   for (const k of PRESS_KEYS) (out[k] as boolean) = false;
   return out;
 }
@@ -50,7 +54,7 @@ const COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK'];
 const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
-const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES].map((m) => m.id);
+const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES].map((m) => m.id);
 const REASONS: readonly EndReason[] = ['CAPTURE', 'TIMEOUT', 'SCORE'];
 
 const DOORS: readonly DoorState['state'][] = ['LOCKED', 'UNLOCKED', 'BROKEN'];
@@ -122,6 +126,12 @@ export function encodeState(s: MatchState): EncodedState {
   }
   if (s.shots.length) o.sh = s.shots.map((b) => [b.id, b.owner, MOVE_IDS.indexOf(b.move), r3(b.x), r3(b.y), r1(b.vx), r1(b.vy), b.prop]);
   o.rs = s.reserves.map((r) => [r.left, r.readyTick, BOT_TYPE_IDS.indexOf(r.pick)]);
+  o.wl = s.wallets.map((w) => [w.coins, w.pick, r1(w.armor), w.hasteUntil, w.glovesUntil, w.ammoUntil, ...w.bag]);
+  if (s.prep.left > 0) {
+    o.pp = [s.prep.left, ...s.prep.points, ...s.prep.pick];
+    o.dn = s.drones.map((d) => [r3(d.x), r3(d.y), d.up ? 1 : 0]);
+  }
+  if (s.traps.length) o.tr = s.traps.map((t) => [t.kind, t.owner, r3(t.x), r3(t.y), r1(t.hp), t.seen ? 1 : 0, t.uses, t.readyAt]);
   const started = s.config.players.reduce((n, p) => n + 1 + startingBots(p), 0);
   if (s.fighters.length > started) o.ad = s.fighters.slice(started).map((x) => [x.owner, BOT_TYPE_IDS.indexOf(x.botType ?? 'basic')]);
   const f = s.fighters.map((x) => [
@@ -189,6 +199,13 @@ export function applySnapshot(s: MatchState, e: EncodedState, skip = -1): void {
       const r = s.reserves[i];
       if (r) { r.left = v[0]; r.readyTick = v[1]; r.pick = BOT_TYPE_IDS[v[2]] ?? 'basic'; }
     });
+    o.wl?.forEach(([coins, pick, armor, hasteUntil, glovesUntil, ammoUntil, ...bag], i) => {
+      if (s.wallets[i]) s.wallets[i] = { coins, pick, armor, hasteUntil, glovesUntil, ammoUntil, bag };
+    });
+    const n = s.config.players.length;
+    s.prep = o.pp?.length ? { left: o.pp[0], points: o.pp.slice(1, 1 + n), pick: o.pp.slice(1 + n) } : { left: 0, points: s.prep.points, pick: s.prep.pick };
+    s.drones = (o.dn ?? []).map(([x, y, up]) => ({ x, y, up: up === 1 }));
+    s.traps = (o.tr ?? []).map(([kind, owner, x, y, hp, seen, uses, readyAt]) => ({ kind, owner, x, y, hp, seen: seen === 1, uses, readyAt }));
     // Reinforcements called since the last snapshot (also after a reconnect).
     const started = s.config.players.reduce((n, p) => n + 1 + startingBots(p), 0);
     for (const [owner, type] of o.ad?.slice(s.fighters.length - started) ?? []) {

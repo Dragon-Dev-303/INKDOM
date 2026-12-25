@@ -1,8 +1,10 @@
 import { newSeed } from '../src/game/core/rng';
 import type { Receiver, SnapshotEncoder } from '../src/game/net/binary';
 import type { BotTypeId } from '../src/game/config/botTypes';
+import type { ToolId } from '../src/game/config/tools';
 import type { CharacterId } from '../src/game/config/characters';
 import type { StyleId } from '../src/game/config/styles';
+import { EMOTE_GAP_MS } from '../src/game/config/emotes';
 import { buildConfig, cpuSlot, drawFighters, normalizeChoices, slotTeams, validateChoices } from '../src/game/modes/build';
 import { computeRewards } from '../src/game/modes/rewards';
 import type { ModeChoices, ModeDef, Reward } from '../src/game/modes/types';
@@ -27,6 +29,7 @@ interface Seat {
   character: CharacterId | null;
   style: StyleId;
   squad?: BotTypeId[];
+  tools?: ToolId[];
   ready: boolean;
   wantsRematch: boolean;
   disconnectedAt: number;
@@ -58,6 +61,8 @@ export class Room {
   private disconnects = 0;
   /** Players the host removed: they cannot come back. */
   private barred = new Set<string>();
+  /** Player slot of each seat in the running match (-1 = not in it): players-only matches leave empty seats out. */
+  private slots: number[] = [];
   readonly name: string;
   readonly open: boolean;
 
@@ -120,7 +125,7 @@ export class Room {
       seat.conn = conn;
       seat.disconnectedAt = 0;
       seat.rx = { own: null };
-      if (this.runner) this.runner.setControlled(i, true);
+      if (this.runner) this.runner.setControlled(this.slots[i], true);
     } else {
       if (this.phase !== 'LOBBY' || this.barred.has(id)) return false;
       i = seatIndex !== undefined && seatIndex < this.seats.length && !this.seats[seatIndex] ? seatIndex : this.freeSeat();
@@ -158,7 +163,7 @@ export class Room {
     seat.disconnectedAt = Date.now();
     if (this.runner) {
       this.disconnects++;
-      this.runner.setControlled(i, false);
+      this.runner.setControlled(this.slots[i], false);
     } else if (this.phase === 'LOBBY') {
       this.seats[i] = null; // a lobby seat is not held
       this.keepHost();
@@ -192,7 +197,7 @@ export class Room {
     return this.open && this.phase === 'LOBBY' && !this.isFull() && !this.isEmpty();
   }
 
-  update(userId: string, u: { weapon?: WeaponId; character?: CharacterId | null; style?: StyleId; squad?: BotTypeId[]; ready?: boolean; seat?: number }): RoomError | null {
+  update(userId: string, u: { weapon?: WeaponId; character?: CharacterId | null; style?: StyleId; squad?: BotTypeId[]; tools?: ToolId[]; ready?: boolean; seat?: number }): RoomError | null {
     const i = this.seatOf(userId);
     if (i < 0 || this.phase !== 'LOBBY') return null;
     const seat = this.seats[i]!;
@@ -209,6 +214,7 @@ export class Room {
     if (u.character !== undefined) seat.character = u.character;
     if (u.style) seat.style = u.style;
     if (u.squad) seat.squad = u.squad;
+    if (u.tools) seat.tools = u.tools;
     if (u.ready !== undefined) seat.ready = u.ready;
     this.lastActive = Date.now();
     this.broadcastRoom();
@@ -274,19 +280,30 @@ export class Room {
     }
   }
 
+  /** Show an emotion to everybody in the room. */
+  emote(userId: string, e: number): void {
+    const i = this.seatOf(userId);
+    const now = Date.now();
+    if (i < 0 || now - (this.emotedAt.get(userId) ?? 0) < EMOTE_GAP_MS) return;
+    this.emotedAt.set(userId, now);
+    this.broadcast({ t: 'emote', seat: i, slot: this.phase === 'PLAYING' ? this.slots[i] ?? -1 : -1, e });
+  }
+  private emotedAt = new Map<string, number>();
+
   input(userId: string, bits: number, seq: number): void {
     const i = this.seatOf(userId);
     if (i < 0 || !this.runner || this.phase !== 'PLAYING') return;
-    this.runner.pushInput(i, bits, seq);
+    this.runner.pushInput(this.slots[i], bits, seq);
   }
 
+  /** Names by player slot. */
   names(): string[] {
-    return this.seats.map((s) => s?.identity.name ?? 'CPU');
+    return this.seats.filter((_, i) => this.slots[i] >= 0).map((s) => s?.identity.name ?? 'CPU');
   }
 
   choices(): ModeChoices {
     return { ...this.settings, slots: this.seats.map((s, i) => (s
-      ? { controller: 'HUMAN', weapon: s.weapon, style: s.style, ...(s.character ? { character: s.character } : {}), ...(s.squad ? { squad: s.squad } : {}) }
+      ? { controller: 'HUMAN', weapon: s.weapon, style: s.style, ...(s.character ? { character: s.character } : {}), ...(s.squad ? { squad: s.squad } : {}), ...(s.tools ? { tools: s.tools } : {}) }
       : cpuSlot(i))) };
   }
 
@@ -299,11 +316,13 @@ export class Room {
     }
     const config = drawFighters(buildConfig(this.mode, choices));
     this.runner?.stop();
+    let n = 0;
+    this.slots = this.seats.map((s) => (this.mode.playersOnly && !s ? -1 : n++));
     this.phase = 'PLAYING';
     this.disconnects = 0;
     this.runner = new MatchRunner(config, newSeed(), (enc) => this.sendSnapshot(enc), (r) => this.finish(r), this.opts);
     for (const s of this.seats) if (s) { s.ready = false; s.rx = { own: null }; }
-    this.seats.forEach((s, i) => { if (s && !s.conn) this.runner!.setControlled(i, false); });
+    this.seats.forEach((s, i) => { if (s && !s.conn) this.runner!.setControlled(this.slots[i], false); });
     this.broadcastRoom();
     this.seats.forEach((s, i) => { if (s?.conn) this.sendStart(s.conn, i); });
     this.runner.start();
@@ -313,20 +332,21 @@ export class Room {
   private sendSnapshot(enc: SnapshotEncoder): void {
     this.seats.forEach((s, i) => {
       if (!s?.conn?.raw || !this.runner) return;
-      if (!s.conn.raw(enc.packet(s.rx, this.runner.own(i)))) s.rx.own = null;
+      if (!s.conn.raw(enc.packet(s.rx, this.runner.own(this.slots[i])))) s.rx.own = null;
     });
   }
 
   private sendStart(conn: Conn, you: number) {
     const r = this.runner!;
     const config = structuredClone(r.state.config);
-    conn.send({ t: 'start', seed: r.state.seed, config, you, names: this.names(), timeLeftTicks: r.state.timeLeftTicks });
+    conn.send({ t: 'start', seed: r.state.seed, config, you: this.slots[you], names: this.names(), timeLeftTicks: r.state.timeLeftTicks });
   }
 
   private finish(results: MatchResults): void {
     this.phase = 'ENDED';
-    const rewards: (Reward | null)[] = this.seats.map((s, i) => (s ? computeRewards(results, this.mode, i, { online: true, ai: this.settings.ai }) : null));
-    this.broadcast({ t: 'end', results, rewards });
+    const rewards: (Reward | null)[] = this.seats.map((s, i) => (s ? computeRewards(results, this.mode, this.slots[i], { online: true, ai: this.settings.ai }) : null));
+    // The clients look their reward up by player slot.
+    this.broadcast({ t: 'end', results, rewards: this.slots.map((_, i) => i).filter((i) => this.slots[i] >= 0).map((i) => rewards[i]) });
     const teams = this.seatTeams();
     void this.store.save({
       roomCode: this.code,

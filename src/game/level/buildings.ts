@@ -1,6 +1,8 @@
 import { TUNING } from '../config/tuning';
 import type { AABB, FloorId, Vec2 } from '../sim/types';
 import { furnish, type RoomSpec } from './furnish';
+import { withRopes } from './ropes';
+import { withSlabs } from './slabs';
 import type { DecorDef, GateDef, LevelDef, LevelTheme, NavEdge, NavNode, StairDef } from './building';
 
 /**
@@ -110,7 +112,7 @@ export function makeBuilding(spec: BuildingSpec): LevelDef {
   const skyline: [number, number][] = [];
   for (let x = -12, s = W * 7 + N; x < W + 2; x += 2.6) { s = (s * 1103515245 + 12345) & 0x7fffffff; skyline.push([x, 5 + (s % 900) / 100]); }
 
-  return {
+  return withSlabs(withRopes({
     id: spec.id, name: spec.name, blurb: spec.blurb,
     siegeOnly: true, siegeSeconds: spec.siegeSeconds, theme: spec.theme, decor,
     bounds: box(-12, -1, W + 2, roofY + 5),
@@ -139,7 +141,7 @@ export function makeBuilding(spec: BuildingSpec): LevelDef {
     homeAnchors: { 1: { floor: 1, x: mid(1) }, 2: { floor: 2, x: mid(2) }, 3: { floor: N, x: flagX } },
     skyline,
     labelX: W + 0.7,
-  };
+  }));
 }
 
 export const OFFICE = makeBuilding({

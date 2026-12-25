@@ -201,8 +201,8 @@ describe('mock data invariants', () => {
     expect(nextPointValue(10)).toBeLessThan(nextPointValue(0));
   });
 
-  it('10 bot types and a 4-slot squad using known types', async () => {
-    expect(BOT_TYPES).toHaveLength(10);
+  it('14 bot types and a 4-slot squad using known types', async () => {
+    expect(BOT_TYPES).toHaveLength(14);
     const squad = await mockServices.bots.getSquad();
     expect(squad.slots).toHaveLength(SQUAD_SLOTS);
     const ids = new Set(BOT_TYPES.map((b) => b.id));

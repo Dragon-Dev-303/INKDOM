@@ -2,6 +2,7 @@ import { getLevel } from '../src/game/level/maps';
 import { defaultConfig } from '../src/game/modes/build';
 import { getMode } from '../src/game/modes/registry';
 import { createMatch, stepMatch } from '../src/game/sim/match';
+import { solidView } from '../src/game/sim/floors';
 import { bodyBox, overlaps } from '../src/game/sim/physics';
 import { teamRecord, WEAPON_IDS, type GameEvent, type LegacyMatchConfig, type MatchConfig, type Team } from '../src/game/sim/types';
 import { TUNING } from '../src/game/config/tuning';
@@ -86,7 +87,7 @@ export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingS
         if (f.action !== 'DEAD' && (f.mode === 'GROUND' || f.mode === 'AIR')) {
           const b = bodyBox(f);
           if (b.x0 < level.bounds.x0 - 0.5 || b.x1 > level.bounds.x1 + 0.5) fail(`fighter ${i} out of bounds x ${f.pos.x.toFixed(2)}`);
-          for (const solid of level.solids) {
+          for (const solid of solidView(s, level).solids) {
             if (overlaps(b, solid)) { fail(`fighter ${i} inside solid at (${f.pos.x.toFixed(2)}, ${f.pos.y.toFixed(2)})`); break; }
           }
         }

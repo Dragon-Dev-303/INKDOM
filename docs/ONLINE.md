@@ -3,7 +3,7 @@
 Up to 8 players on different computers play through `server/`, a Node.js WebSocket server that runs the **same simulation** as the browser (`src/game/sim`). The server is authoritative: browsers send only key presses, and the server computes movement, hits, capture and results. Spec: [INKDOM_v2_Plan.md §4](../INKDOM_v2_Plan.md).
 
 ```
-Browser A ─┐   wss://<game-server>/ws   (protocol v6: JSON lobby, binary match)
+Browser A ─┐   wss://<game-server>/ws   (protocol v8: JSON lobby, binary match)
 Browser B ─┴→ gameServer.ts → RoomManager → Room (lobby) → MatchRunner (60 Hz sim, 30 or 60 Hz snapshots)
                   └ auth.ts (Supabase token) · persistence.ts (online_matches)
 ```
@@ -59,13 +59,13 @@ Choose a region near your players. The latency badge in a match shows round-trip
 
 ## How it behaves
 
-- **Modes:** every room plays one game mode from `src/game/modes/registry.ts`: 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Building Siege, Capture the Flag, Territory Conquest, Alliance War (quick match + private), and Custom Battle Room (private only). Player vs AI and Training are local only. `/online?mode=ctf` preselects a mode.
+- **Modes:** every room plays one game mode from `src/game/modes/registry.ts`: 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Building Siege, Capture the Flag, Sky Flag (players only: empty seats stay empty), Territory Conquest, Alliance War (quick match + private), and Custom Battle Room (private only). Player vs AI and Training are local only. `/online?mode=ctf` preselects a mode.
 - **Rooms:** 6-character codes plus an invite link (`/online?room=CODE`). Seats = the mode's player slots (2 to 8, up to 4 v 4), grouped by team. A room is public (in the room list) or private (link or code only), and the host can remove players from the lobby. Each player takes a seat, picks a fighter, weapon and bots and presses Ready. The host (★) changes the settings (battlefield, duration, score limit, AI difficulty; objective, teams, squad size and bots in Custom) and can start once at least 2 players are seated and all are ready; empty seats are played by the CPU. A full room starts by itself when everyone is ready. Every setting is checked against the registry on the server (`bad_settings`, `not_host`, `not_ready` errors). A rematch keeps the seats; only siege swaps sides.
 - **Room list:** `rooms.list` returns open rooms, best fit first: same size and mode, then same size, then same mode; within each, the closest player level. Up to 100 open rooms are all shown. Above 100 only similar rooms are shown (first 20) until the player presses **Show more rooms** (`RoomManager.list`, `ROOM_LIST_ALL`, `ROOM_PAGE`).
 - **4 v 4 siege:** 8 bosses with 1 bot each, plus 1 more to call in. Doors and defenders are stronger in bigger teams (`TUNING.doors.teamDoorHp`, `teamDamageTaken`).
 - **Quick match:** one FIFO queue per mode. A room opens as soon as the queue holds enough players for every seat. After 30 s (`QUEUE_FILL_MS`) with 2 or more players waiting, the room opens with those players and CPU bosses in the empty seats. Seats are shuffled, so teams are random.
 - **Rewards:** the server computes XP per seat with `computeRewards` (+25 % online bonus) and sends it in `end`; the client adds it to the local career. Nothing is written to wallets.
-- **History:** `online_matches` gets one row per match: `mode`, and `details` (every seat, score, XP) after migration `20261209000000_game_modes.sql`. Without that migration only classic siege matches are stored.
+- **History:** `online_matches` gets one row per match: `mode`, and `details` (every seat, score, XP) after migration `20261209000000_game_modes.sql`. Without that migration only classic siege matches are stored; Sky Flag results also need `20261225000000_sky_flag_mode.sql`.
 - **Disconnects:** the boss is played by the AI at once. Reopening the page re-joins the same seat and returns control.
 - **Anti-cheat:** inputs only, validated messages (4 KB max, 120 lobby messages and 300 inputs per second), results computed on the server.
 - **Bandwidth:** about 1.2 KB/s per player in a 1 v 1 siege and 3.5 KB/s in 4 v 4 at 30 Hz, and 60 inputs of 3 to 6 bytes per second up.

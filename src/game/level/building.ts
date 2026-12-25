@@ -1,6 +1,8 @@
 import { TUNING } from '../config/tuning';
 import type { AABB, FloorId, Team, Vec2 } from '../sim/types';
 import { furnish } from './furnish';
+import { withRopes } from './ropes';
+import { withSlabs } from './slabs';
 export type { Team };
 
 /**
@@ -20,7 +22,17 @@ export interface FloorDef {
 }
 
 export interface StairDef { id: string; foot: Vec2; top: Vec2; footFloor: FloorId; topFloor: FloorId }
-export interface LadderDef { id: string; x: number; y0: number; y1: number; topExit: Vec2; bottomFloor: FloorId; topFloor: FloorId }
+export interface LadderDef {
+  id: string; x: number; y0: number; y1: number; topExit: Vec2; bottomFloor: FloorId; topFloor: FloorId;
+  /** Inside the building, through a hatch: bosses and Special Forces only. */
+  inside?: boolean;
+  /** Drawn as a rope instead of a ladder. */
+  rope?: boolean;
+  /** Hanging beams of this breakable floor piece (index into level.slabs): only there once it is broken. */
+  slab?: number;
+  /** Free-standing: grab it at any height, let go sideways. */
+  free?: boolean;
+}
 
 export type NavEdgeType = 'walk' | 'stair' | 'ladder' | 'drop';
 export interface NavNode { id: string; name: string; x: number; y: number; floor: FloorId }
@@ -34,6 +46,9 @@ export interface NavEdge {
   /** For drop edges: horizontal direction to walk off the edge. */
   dir?: 1 | -1;
 }
+
+/** A piece of floor that can be broken open (level/slabs.ts). `floor` = the floor it belongs to. */
+export interface SlabDef { floor: FloorId; rect: AABB }
 
 /** A door that closes the way from floor `from` (-1 = street) to `to` in a siege (sim/siege.ts). */
 export interface GateDef {
@@ -87,6 +102,12 @@ export interface LevelDef {
   gates?: GateDef[];
   /** Siege: x where defenders stand guard on each floor. */
   garrison?: readonly number[];
+  /** Breakable pieces of floor. */
+  slabs?: SlabDef[];
+  /** Thin platforms: jump up through them, stand on top, drop through with down + jump. */
+  platforms?: AABB[];
+  /** No storeys: floors are just the heights one can stand at, and there is no way-finding for bots. */
+  freeform?: boolean;
   pockets: AABB[];
   housing?: AABB;
   nav: { nodes: NavNode[]; edges: NavEdge[] };
@@ -128,10 +149,10 @@ const panes = [
 ];
 const windowsOf = (floor: FloorId) => panes.filter((p) => p.floor === floor).map((p) => p.rect);
 
-export const BUILDING: LevelDef = {
+export const BUILDING: LevelDef = withSlabs(withRopes({
   id: 'tower',
   name: 'The Tower',
-  blurb: 'Four floors, a roof flag, one switchback staircase and an outside ladder.',
+  blurb: 'Four floors, a roof flag, a rope or ladder on every floor.',
   bounds: box(-12, -1, 26, 21),
   camera: box(-12, -1, 26, 20.2),
   building: box(0, 0, 24, 16),
@@ -258,14 +279,26 @@ export const BUILDING: LevelDef = {
     ...furnish({ floor: ['bed', 'nightstand', 'armchair', 'dresser', 'plant'], wall: ['painting'], corner: 'wardrobe' }, 8, 8.7, 15.8, windowsOf(2), 22.2),
     ...furnish({ floor: ['desk', 'piano', 'lamp', 'plant'], wall: ['painting'], corner: 'bookcase' }, 12, 8.4, 15.6, windowsOf(3), 2.2),
   ],
-};
+}, 1.3)); // ropes near the stairs: the staggered floors need the middle for their weak pieces
 
 export const floorY = (level: LevelDef, floor: FloorId): number => level.floors[floor].y;
+
+/** Height of the first surface at or below a point (free-form maps). */
+export function surfaceBelow(level: LevelDef, x: number, y: number): number {
+  let best = 0;
+  for (const s of [...level.solids.slice(3), ...(level.platforms ?? [])]) if (x >= s.x0 && x <= s.x1 && s.y1 <= y + 0.1 && s.y1 > best) best = s.y1;
+  return best;
+}
 
 /** The top floor: the roof of a siege building. */
 export const topFloor = (level: LevelDef): FloorId => level.floors.length - 1;
 
 /** Floor index for a grounded y position. */
 export function floorFromY(level: LevelDef, y: number): FloorId {
+  if (level.freeform) {
+    let k = 0;
+    level.floors.forEach((f, i) => { if (f.y <= y + 0.1) k = i; });
+    return k;
+  }
   return Math.max(0, Math.min(topFloor(level), Math.round(y / 4)));
 }

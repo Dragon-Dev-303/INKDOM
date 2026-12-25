@@ -64,3 +64,4 @@
 .sizes { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 14px; font-size: 14px; }
 .big .seat { min-height: 0; padding: 10px 12px; gap: 6px; }
 @media (max-width: 640px) { .roomRow { grid-template-columns: 28px minmax(0, 1fr) auto; } .roomRow > :nth-child(4), .roomRow > :nth-child(5) { grid-column: 2; } .roomRow > :last-child { grid-column: 3; grid-row: 2; } }
+.seat h4.who { justify-content: flex-start; }

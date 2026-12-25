@@ -5,7 +5,7 @@
 export type SfxName =
   | 'swingLight' | 'swingHeavy' | 'hitLight' | 'hitHeavy' | 'block' | 'guardBreak' | 'ko' | 'respawn'
   | 'captureTick' | 'contested' | 'captured' | 'held' | 'warning' | 'countdown' | 'horn' | 'click' | 'back' | 'jump' | 'command' | 'doorHit' | 'doorLocked' | 'doorUnlock' | 'doorBreak'
-  | 'gunLight' | 'gunRapid' | 'gunHeavy' | 'gunSniper' | 'rocket' | 'explosion' | 'bonk' | 'boing' | 'glass' | 'crash' | 'hammer' | 'chopper' | 'engine' | 'truckHorn';
+  | 'gunLight' | 'gunRapid' | 'gunHeavy' | 'gunSniper' | 'rocket' | 'explosion' | 'bonk' | 'boing' | 'glass' | 'crash' | 'hammer' | 'chopper' | 'engine' | 'truckHorn' | 'slip' | 'zap' | 'emote';
 
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -119,6 +119,9 @@ export class Sfx {
       case 'chopper': this.burst(0.07, 160, 0.9, 0.35, 70); break;
       case 'engine': this.tone(62, 0.12, 'sawtooth', 0.12, 48); break;
       case 'truckHorn': this.tone(233, 0.4, 'sawtooth', 0.16); this.tone(277, 0.4, 'sawtooth', 0.14); break;
+      case 'slip': this.tone(1500, 0.38, 'sine', 0.3, 260); this.tone(90, 0.14, 'triangle', 0.5, 45, 0.36); break;
+      case 'zap': for (let i = 0; i < 4; i++) this.tone(1800 - i * 260, 0.06, 'sawtooth', 0.16, 300, i * 0.05); this.burst(0.25, 4200, 2, 0.35, 1500); break;
+      case 'emote': this.tone(660, 0.07, 'sine', 0.2, 990); this.tone(1320, 0.09, 'sine', 0.14, undefined, 0.07); break;
       case 'hammer': this.tone(1250, 0.05, 'triangle', 0.14, 900); this.burst(0.04, 900, 1.2, 0.2, 400); break;
       case 'boing': this.tone(160, 0.12, 'sine', 0.45, 520); this.tone(520, 0.2, 'sine', 0.25, 240, 0.12); break;
       case 'back': this.tone(500, 0.05, 'square', 0.08, 300); break;

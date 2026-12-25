@@ -1,4 +1,5 @@
 import { DEFAULT_SQUAD, isSquad, type BotTypeId } from './config/botTypes';
+import { isLoadout, type ToolId } from './config/tools';
 import { isStyleId, type StyleId } from './config/styles';
 import { isCharacterId, type CharacterId } from './config/characters';
 
@@ -38,6 +39,26 @@ export function loadStyle(): StyleId {
 export function saveStyle(id: StyleId): void {
   try {
     window.localStorage.setItem(STYLE_KEY, id);
+  } catch {
+    // Storage blocked: the pick still applies to this session.
+  }
+}
+
+const TOOLS_KEY = 'inkdom.tools.v1';
+
+/** Tools bought before the last battle. */
+export function loadTools(): ToolId[] {
+  try {
+    const v: unknown = JSON.parse(window.localStorage.getItem(TOOLS_KEY) ?? 'null');
+    return isLoadout(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTools(tools: readonly ToolId[]): void {
+  try {
+    window.localStorage.setItem(TOOLS_KEY, JSON.stringify(tools));
   } catch {
     // Storage blocked: the pick still applies to this session.
   }

@@ -66,8 +66,9 @@ function stairNodeIndices(level: LevelDef, g: Graph, stairIdx: number): { foot: 
   return { foot: g.index.get(e.a)!, top: g.index.get(e.b)! };
 }
 
-function ladderNodeIndices(level: LevelDef, g: Graph, ladderIdx: number): { bottom: number; top: number } {
-  const e = level.nav.edges.find((ed) => ed.type === 'ladder' && ed.ref === ladderIdx)!;
+function ladderNodeIndices(level: LevelDef, g: Graph, ladderIdx: number): { bottom: number; top: number } | null {
+  const e = level.nav.edges.find((ed) => ed.type === 'ladder' && ed.ref === ladderIdx);
+  if (!e) return null;
   return { bottom: g.index.get(e.a)!, top: g.index.get(e.b)! };
 }
 
@@ -79,9 +80,12 @@ export function clampToFloor(level: LevelDef, goal: NavGoal): NavGoal {
 /**
  * Compute the path cost to `goal` and the immediate step the fighter should take.
  * `allowDrops` controls use of one-way drop edges (attackers never drop); `noLadders` skips
- * ladders whose shutter is closed.
+ * ladders this fighter may not use, and nothing passes a closed door (`walls`).
  */
-export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDrops: boolean, reach: number, noLadders = false): NavResult {
+export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDrops: boolean, reach: number,
+  noLadders: boolean | ((ladder: number) => boolean) = false, walls: readonly { floor: FloorId; x: number }[] = []): NavResult {
+  const barred = (n: number) => (typeof noLadders === 'function' ? noLadders(n) : noLadders);
+  const shut = (floor: FloorId, a: number, b: number) => walls.some((w) => w.floor === floor && (a - w.x) * (b - w.x) < 0);
   const g = getGraph(level);
   const goal = clampToFloor(level, rawGoal);
   const N = g.nodes.length;
@@ -100,14 +104,17 @@ export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDro
     startLinks.push({ to: top, cost: (1 - f.stairS) * STAIR_LEN * COST.stair });
   } else if (f.mode === 'LADDER') {
     const l = level.ladders[f.ladderId];
-    const { bottom, top } = ladderNodeIndices(level, g, f.ladderId);
+    const ends = ladderNodeIndices(level, g, f.ladderId);
+    // A player left on the beams of a broken floor: just climb out.
+    if (!ends) return { cost: 1, step: { kind: 'ladderUp' }, firstNode: null };
+    const { bottom, top } = ends;
     startLinks.push({ to: bottom, cost: (f.pos.y - l.y0) * COST.ladder });
     startLinks.push({ to: top, cost: (l.y1 - f.pos.y) * COST.ladder + 0.01 });
   } else {
     for (let i = 0; i < N; i++) {
-      if (g.nodes[i].floor === f.floor) startLinks.push({ to: i, cost: Math.abs(g.nodes[i].x - f.pos.x) });
+      if (g.nodes[i].floor === f.floor && !shut(f.floor, f.pos.x, g.nodes[i].x)) startLinks.push({ to: i, cost: Math.abs(g.nodes[i].x - f.pos.x) });
     }
-    if (goal.floor === f.floor) startLinks.push({ to: GOAL, cost: Math.abs(goal.x - f.pos.x) });
+    if (goal.floor === f.floor && !shut(f.floor, f.pos.x, goal.x)) startLinks.push({ to: GOAL, cost: Math.abs(goal.x - f.pos.x) });
   }
 
   dist[START] = 0;
@@ -123,14 +130,15 @@ export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDro
     }
     for (const a of g.adj[u]) {
       if (a.edge.type === 'drop' && !allowDrops) continue;
-      if (a.edge.type === 'ladder' && noLadders) continue;
+      if (a.edge.type === 'ladder' && barred(a.edge.ref ?? 0)) continue;
+      if (a.edge.type === 'walk' && shut(g.nodes[u].floor, g.nodes[u].x, g.nodes[a.to].x)) continue;
       // While on a stair/ladder, START already links to both ends: re-using the same
       // edge would let "step off, then climb back" tie with continuing, causing dithering.
       if (f.mode === 'STAIR' && a.edge.type === 'stair' && a.edge.ref === f.stairId) continue;
       if (f.mode === 'LADDER' && a.edge.type === 'ladder' && a.edge.ref === f.ladderId) continue;
       relax(u, a.to, a.cost, a.edge);
     }
-    if (g.nodes[u].floor === goal.floor) relax(u, GOAL, Math.abs(g.nodes[u].x - goal.x), null);
+    if (g.nodes[u].floor === goal.floor && !shut(goal.floor, g.nodes[u].x, goal.x)) relax(u, GOAL, Math.abs(g.nodes[u].x - goal.x), null);
   }
 
   function relax(u: number, v: number, c: number, e: NavEdge | null) {
@@ -159,7 +167,7 @@ export function navigate(level: LevelDef, f: Fighter, rawGoal: NavGoal, allowDro
     return { cost, step: { kind: first === top ? 'stairUp' : 'stairDown' }, firstNode: node };
   }
   if (f.mode === 'LADDER') {
-    const { top } = ladderNodeIndices(level, g, f.ladderId);
+    const top = ladderNodeIndices(level, g, f.ladderId)?.top;
     return { cost, step: { kind: first === top ? 'ladderUp' : 'ladderDown' }, firstNode: node };
   }
 
