@@ -5,6 +5,7 @@ import { BONES, type Joints, type Vec } from './rig';
  * where the rig bends. Style follows stickman-arena and deepgram stick-fighter (both MIT);
  * the drawing code is our own.
  */
+export type Tip = 'handF' | 'handB' | 'footF' | 'footB';
 export type Mood = 'calm' | 'angry' | 'hurt' | 'happy' | 'dizzy' | 'ko';
 
 export interface FigureStyle {
@@ -23,6 +24,10 @@ export interface FigureStyle {
   speed?: number;
   /** Free-running clock in ticks for blinks and fluttering. */
   time?: number;
+  /** The limb that strikes now, and how much its fist or foot grows (0..1). */
+  /** Where each hand and foot came from (units, rig axes): the limb bends behind the motion. */
+  drag?: Partial<Record<Tip, Vec>>;
+  strike?: { limb: 'handF' | 'handB' | 'footF' | 'footB'; k: number } | null;
 }
 
 type Pt = readonly [number, number];
@@ -51,8 +56,42 @@ export function drawFigure(
       ctx.stroke();
     }
   };
+  /** Arm or leg: joints are round, and a fast one bows back like a whip. The ends stay where the rig puts them. */
+  const bend = (color: string, a: Vec, b: Vec, c: Vec, tip: Tip, toe?: Vec) => {
+    const d = st.drag?.[tip] ?? { x: 0, y: 0 };
+    const A = at(a);
+    const near = at({ x: a.x + (b.x - a.x) * 0.5, y: a.y + (b.y - a.y) * 0.5 });
+    const B = at({ x: b.x + d.x * 0.45, y: b.y + d.y * 0.45 });
+    const m = at({ x: (b.x + c.x) / 2 + d.x * 0.6, y: (b.y + c.y) / 2 + d.y * 0.6 });
+    const C = at(c);
+    for (const pass of [0, 1]) {
+      ctx.strokeStyle = pass ? color : INK;
+      ctx.lineWidth = pass ? w : w + rim * 2;
+      ctx.beginPath();
+      ctx.moveTo(A[0], A[1]);
+      ctx.lineTo(near[0], near[1]);
+      ctx.quadraticCurveTo(B[0], B[1], (B[0] + m[0]) / 2, (B[1] + m[1]) / 2);
+      ctx.quadraticCurveTo(m[0], m[1], C[0], C[1]);
+      if (toe) ctx.lineTo(...at(toe));
+      ctx.stroke();
+    }
+  };
   /** A short foot so the figure stands on something and kicks read. */
-  const leg = (color: string, knee: Vec, foot: Vec) => {
+  const big = (l: 'handF' | 'handB' | 'footF' | 'footB') => (st.strike?.limb === l ? st.strike.k : 0);
+  const fist = (color: string, hand: Vec, grow: number) => {
+    const [x, y] = at(hand);
+    const r = w * (0.72 + 0.75 * grow);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(x, y, r + rim, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const leg = (color: string, knee: Vec, foot: Vec, tip: Tip) => {
+    const grow = big(tip);
     const dx = foot.x - knee.x;
     const dy = foot.y - knee.y;
     const len = Math.hypot(dx, dy) || 1;
@@ -61,14 +100,15 @@ export function drawFigure(
     const [bx] = at({ x: 1, y: 0 });
     // Rig space already faces right; in world space the toes follow the facing.
     const toeDir = bx > ax && st.facing < 0 ? -1 : 1;
-    const toe = 0.12 * st.scale;
-    limb(color, j.hip, knee, foot, { x: foot.x + toe * toeDir * flat + (1 - flat) * toe * 0.5 * (dx / len), y: foot.y + (1 - flat) * toe * 0.5 * (dy / len) });
+    const toe = (0.12 + 0.1 * grow) * st.scale;
+    bend(color, j.hip, knee, foot, tip, { x: foot.x + toe * toeDir * flat + (1 - flat) * toe * 0.5 * (dx / len), y: foot.y + (1 - flat) * toe * 0.5 * (dy / len) });
   };
 
-  limb(st.back, j.shoulder, j.elbowB, j.handB);
-  leg(st.back, j.kneeB, j.footB);
-  leg(st.front, j.kneeF, j.footF);
-  limb(st.front, j.hip, j.shoulder, j.neckTop);
+  bend(st.back, j.shoulder, j.elbowB, j.handB, 'handB');
+  fist(st.back, j.handB, big('handB'));
+  leg(st.back, j.kneeB, j.footB, 'footB');
+  leg(st.front, j.kneeF, j.footF, 'footF');
+  limb(st.front, ...spine(j), j.shoulder, j.neckTop);
 
   // Head.
   const [hx, hy] = at(j.head);
@@ -85,10 +125,36 @@ export function drawFigure(
   ctx.fill();
   if (st.band) band(ctx, hx, hy, r, st, tilt);
   if (r >= 4) face(ctx, hx, hy, r, st, tilt);
+  // The hat sits on the head, also upside down.
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(tilt);
+  ctx.translate(-hx, -hy);
   headgear(hx, hy, r);
+  ctx.restore();
 
   overBody();
-  limb(st.front, j.shoulder, j.elbowF, j.handF);
+  bend(st.front, j.shoulder, j.elbowF, j.handF, 'handF');
+  fist(st.front, j.handF, big('handF'));
+}
+
+/** The back bends: it leaves the hips upright and curves into the lean of the chest and neck. */
+function spine(j: Joints): Vec[] {
+  const dx = j.shoulder.x - j.hip.x;
+  const dy = j.shoulder.y - j.hip.y;
+  // How far the neck carries the curve on past the line of the back.
+  const nx = j.head.x - j.shoulder.x;
+  const ny = j.head.y - j.shoulder.y;
+  const on = (dy * nx - dx * ny) / (Math.hypot(nx, ny) || 1);
+  // Against the lean: folded forwards the back is round, thrown back it arches.
+  const bow = -Math.max(-0.13, Math.min(0.13, dx * (dy >= 0 ? 0.24 : -0.24) + on * 0.12));
+  const len = Math.hypot(dx, dy) || 1;
+  const out: Vec[] = [];
+  for (const u of [0, 0.25, 0.5, 0.75]) {
+    const b = 4 * u * (1 - u) * bow;
+    out.push({ x: j.hip.x + dx * u + (dy / len) * b, y: j.hip.y + dy * u - (dx / len) * b });
+  }
+  return out;
 }
 
 /** Headband with two tails that trail the movement. */

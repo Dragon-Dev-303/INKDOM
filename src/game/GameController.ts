@@ -6,8 +6,9 @@ import { loadBindings } from './controlsStore';
 import { EmoteBoard } from './presentation/EmoteBoard';
 import { MatchPresenter } from './presentation/MatchPresenter';
 import type { EmoteId } from './config/emotes';
-import { BattleShop } from './core/battleShop';
 import { KeyboardInput } from './core/input';
+import { MouseInput } from './core/mouse';
+import { PlayerPanels } from './core/playerInput';
 import { newSeed } from './core/rng';
 import { getLevel } from './level/maps';
 import { Fx } from './render/fx';
@@ -54,7 +55,8 @@ export class GameController {
   private presenter: MatchPresenter;
   /** Bindings per player slot (null = CPU slot). */
   private bindings: (Bindings | null)[] = [];
-  private shops: (BattleShop | null)[] = [];
+  private panels: (PlayerPanels | null)[] = [];
+  private mouse = new MouseInput();
   private hints: (ReturnType<typeof controlLabels> | null)[] = [];
   private fpsSmooth = 60;
   private stepMs = 0;
@@ -87,6 +89,7 @@ export class GameController {
 
   start(): void {
     this.input.attach(window);
+    this.mouse.attach(this.canvas);
     this.input.onGlobalKey = (code) => this.onGlobalKey(code);
     this.resizeObs = new ResizeObserver(() => this.renderer.resize());
     this.resizeObs.observe(this.canvas);
@@ -99,6 +102,7 @@ export class GameController {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.input.detach();
+    this.mouse.detach();
     this.resizeObs?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     window.removeEventListener('blur', this.onBlur);
@@ -108,6 +112,7 @@ export class GameController {
     this.settings = s;
     this.fx.shakeEnabled = s.screenShake;
     this.sfx.setVolumes(s.masterVolume, s.sfxVolume, s.muted);
+    if (!s.mouseAim) this.mouse.active = false;
   }
 
   /**
@@ -121,7 +126,7 @@ export class GameController {
     this.bindings = config.players.map(() => null);
     humans.slice(0, 2).forEach((slot, n) => { this.bindings[slot] = loadBindings(schemes[n]); });
     this.hints = this.bindings.map((b) => (b ? controlLabels(b) : null));
-    this.shops = this.bindings.map((b) => (b ? new BattleShop() : null));
+    this.panels = this.bindings.map((b) => (b ? new PlayerPanels() : null));
     this.input.setExtraBindings(this.bindings.filter((b): b is Bindings => !!b));
   }
 
@@ -137,6 +142,8 @@ export class GameController {
     this.fx.clear();
     this.emotes.clear();
     this.input.clear();
+    this.mouse.clear();
+    this.mouse.active = false;
   }
 
   restart(): void {
@@ -148,6 +155,7 @@ export class GameController {
     if (this.paused === p) return;
     this.paused = p;
     this.input.clear();
+    this.mouse.clear();
     this.last = performance.now();
     this.cb.onPauseChange(p);
   }
@@ -212,6 +220,7 @@ export class GameController {
     }
 
     const nowMs = performance.now();
+    this.mouse.setCursor(this.paused || this.finished || this.panels.some((p) => p?.menu.hovers(this.mouse)));
     this.renderer.render(this.state, this.paused ? 1 : Math.min(1, this.acc / DT), this.fx, {
       palette: PALETTES[this.settings.colorScheme],
       showHints: this.settings.showHints,
@@ -225,7 +234,8 @@ export class GameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: this.hints,
-      shops: this.shops,
+      panels: this.panels,
+      mouse: this.mouseOf() ?? undefined,
       follow: this.settings.closeCamera ? this.humans : undefined,
       emotes: this.emotes,
     });
@@ -238,12 +248,20 @@ export class GameController {
     }
   };
 
+  /** The mouse belongs to a player who is alone at this keyboard. */
+  private mouseOf(): MouseInput | null {
+    return this.settings.mouseAim && this.humans.length === 1 ? this.mouse : null;
+  }
+
   private tick() {
     // Number keys buy directly when one player has the keyboard to themselves.
     const number = this.humans.length === 1 ? this.input.number() : 0;
+    const at = this.renderer.toWorld(this.mouse.x, this.mouse.y);
     const inputs: InputFrame[] = this.bindings.map((b, p) => (b
-      ? this.shops[p]!.filter(this.state, p, this.input.sample(b), this.input.shopTapped(b), number) : EMPTY_INPUT));
+      ? this.panels[p]!.read(this.input, b, this.state, p, number, this.mouseOf(), at)
+      : EMPTY_INPUT));
     this.input.endTick();
+    this.mouse.endTick();
     const events: GameEvent[] = [];
     stepMatch(this.state, inputs, events);
     const moved = (i: InputFrame | undefined) => !!i && (i.left || i.right || i.up || i.down);

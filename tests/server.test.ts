@@ -11,11 +11,12 @@ import { Client } from './netClient';
 describe('protocol codec (T-N01)', () => {
   it('input bitmask round-trips every field', () => {
     const keys = Object.keys(EMPTY_INPUT) as (keyof InputFrame)[];
+    const value = (k: string) => ({ buy: 10, gear: 107, aim: 1024 } as Record<string, number>)[k] ?? true;
     for (const k of keys) {
-      const f = { ...EMPTY_INPUT, [k]: k === 'buy' ? 10 : true };
+      const f = { ...EMPTY_INPUT, [k]: value(k) };
       expect(decodeInput(encodeInput(f))).toEqual(f);
     }
-    const all = Object.fromEntries(keys.map((k) => [k, k === 'buy' ? 10 : true])) as unknown as InputFrame;
+    const all = Object.fromEntries(keys.map((k) => [k, value(k)])) as unknown as InputFrame;
     expect(decodeInput(encodeInput(all))).toEqual(all);
   });
 

@@ -8,7 +8,7 @@ import { MESSAGE_KINDS } from '@/services/inbox';
 import { fmtRelative, nowFor } from './format';
 import { useServiceData } from './hooks';
 import { StickFigure } from './StickFigure';
-import { Chip, Loading, Meter, Panel, SampleTag, StatusBadge } from './ui';
+import { Loading, Meter, Panel, SampleTag, StatusBadge } from './ui';
 
 /** Main hub (GDD §16): boss card, quick play, daily rewards, notifications, season, every feature. */
 export default function HubHome() {
@@ -144,9 +144,6 @@ export default function HubHome() {
           </div>
         </section>
       ))}
-      <p className="muted small hub-mt">
-        <Chip tone="good">Live</Chip> works now · <Chip tone="warn">Preview</Chip> real screen on sample data · <Chip>Soon</Chip> planned.
-      </p>
     </div>
   );
 }

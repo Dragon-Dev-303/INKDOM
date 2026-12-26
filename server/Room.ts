@@ -6,11 +6,11 @@ import type { CharacterId } from '../src/game/config/characters';
 import type { StyleId } from '../src/game/config/styles';
 import { EMOTE_GAP_MS } from '../src/game/config/emotes';
 import { buildConfig, cpuSlot, drawFighters, normalizeChoices, slotTeams, validateChoices } from '../src/game/modes/build';
-import { computeRewards } from '../src/game/modes/rewards';
+import { computeRewards, lateReward } from '../src/game/modes/rewards';
 import type { ModeChoices, ModeDef, Reward } from '../src/game/modes/types';
-import type { ServerErrorCode as ErrorCode, RoomSettings, RoomView, SeatView, ServerMsg } from '../src/game/net/protocol';
+import type { ServerErrorCode as ErrorCode, LiveStatus, RoomSettings, RoomView, SeatView, ServerMsg } from '../src/game/net/protocol';
 import type { MatchResults } from '../src/game/sim/match';
-import type { Team, WeaponId } from '../src/game/sim/types';
+import type { PlayerSlot, Team, WeaponId } from '../src/game/sim/types';
 import type { Identity } from './auth';
 import { MatchRunner, type RunnerOptions } from './MatchRunner';
 import type { MatchStore } from './persistence';
@@ -33,22 +33,31 @@ interface Seat {
   ready: boolean;
   wantsRematch: boolean;
   disconnectedAt: number;
+  /** Play time of the match when this player came in (0 = from the start). */
+  joinedAt: number;
   rx: Receiver;
 }
+
+/** `disconnectedAt` of somebody who left on purpose: the seat is free for others. */
+const LEFT = 1;
+/** People who may look on at one match. */
+const MAX_WATCHERS = 40;
 
 export interface RoomOptions extends RunnerOptions { forfeitAfterMs?: number }
 
 export type RoomError = { code: ErrorCode; message: string };
 
 const settingsOf = (c: ModeChoices): RoomSettings => ({
-  map: c.map, objective: c.objective, teamCount: c.teamCount, slotsPerTeam: c.slotsPerTeam, bots: c.bots,
+  arms: c.arms,
+  map: c.map, room: c.room, objective: c.objective, teamCount: c.teamCount, slotsPerTeam: c.slotsPerTeam, bots: c.bots, noBots: c.noBots,
   timerSeconds: c.timerSeconds, scoreLimit: c.scoreLimit, ai: c.ai, dummy: c.dummy,
 });
 
 /**
  * One private or quick-match room for one game mode (INKDOM_Game_Modes_Plan.md §5, §8):
  * lobby (seats, weapons, ready, host settings) → match → results → rematch.
- * Seat index = player slot of the MatchConfig; empty seats are played by the CPU.
+ * Seat index = player slot of the MatchConfig; empty seats are played by the CPU, or stay empty
+ * in rooms without bots.
  */
 export class Room {
   phase: RoomView['phase'] = 'LOBBY';
@@ -61,8 +70,9 @@ export class Room {
   private disconnects = 0;
   /** Players the host removed: they cannot come back. */
   private barred = new Set<string>();
-  /** Player slot of each seat in the running match (-1 = not in it): players-only matches leave empty seats out. */
+  /** Player slot of each seat in the running match (-1 = not in it): matches without bots leave empty seats out. */
   private slots: number[] = [];
+  private watchers = new Map<string, { conn: Conn; rx: Receiver }>();
   readonly name: string;
   readonly open: boolean;
 
@@ -127,15 +137,90 @@ export class Room {
       seat.rx = { own: null };
       if (this.runner) this.runner.setControlled(this.slots[i], true);
     } else {
-      if (this.phase !== 'LOBBY' || this.barred.has(id)) return false;
+      if (this.barred.has(id)) return false;
+      if (this.phase === 'PLAYING') return this.joinMatch(conn);
+      if (this.phase !== 'LOBBY') return false;
       i = seatIndex !== undefined && seatIndex < this.seats.length && !this.seats[seatIndex] ? seatIndex : this.freeSeat();
       if (i < 0) return false;
-      this.seats[i] = { identity: conn.identity, conn, weapon: 'PISTOL', character: null, style: 'street', ready: false, wantsRematch: false, disconnectedAt: 0, rx: { own: null } };
+      this.seats[i] = { identity: conn.identity, conn, weapon: 'PISTOL', character: null, style: 'street', ready: false, wantsRematch: false, disconnectedAt: 0, joinedAt: 0, rx: { own: null } };
     }
     this.lastActive = Date.now();
     this.broadcastRoom();
     if (this.runner) this.sendStart(conn, i);
     return true;
+  }
+
+  /** Seats of the running match a new player can take: played by the CPU, given up, or (no bots) empty. */
+  private openSeats(): number[] {
+    const r = this.runner;
+    if (this.phase !== 'PLAYING' || !r || r.state.phase === 'ENDED' || this.quick) return [];
+    const teams = this.seatTeams();
+    return this.seats.flatMap((s, i) => ((!s || (!s.conn && s.disconnectedAt === LEFT)) && (this.slots[i] >= 0 || (this.settings.noBots && r.state.teams.includes(teams[i]))) ? [i] : []));
+  }
+
+  /** Can somebody new come in now, before or during the match? */
+  canEnter(): boolean {
+    return this.phase === 'LOBBY' ? !this.isFull() : this.openSeats().length > 0;
+  }
+
+  /** Enter the running match on the side with the fewest people. */
+  private joinMatch(conn: Conn): boolean {
+    const teams = this.seatTeams();
+    const people = (i: number) => this.seats.filter((s, j) => s?.conn && teams[j] === teams[i]).length;
+    // An existing fighter before a new one.
+    const i = this.openSeats().sort((a, b) => people(a) - people(b) || (this.slots[b] >= 0 ? 1 : 0) - (this.slots[a] >= 0 ? 1 : 0) || a - b)[0];
+    if (i === undefined) return false;
+    const r = this.runner!;
+    let slot = this.slots[i];
+    if (slot < 0) {
+      slot = r.addPlayer({ team: teams[i], weapon: 'PISTOL', controller: 'HUMAN', bots: 0 });
+      this.slots[i] = slot;
+    } else r.setControlled(slot, true);
+    const p: PlayerSlot = r.state.config.players[slot];
+    this.seats[i] = {
+      identity: conn.identity, conn, weapon: p.weapon, character: p.character ?? null, style: p.style ?? 'street',
+      ready: false, wantsRematch: false, disconnectedAt: 0, joinedAt: Math.max(1, r.state.playTicks), rx: { own: null },
+    };
+    this.keepHost();
+    this.lastActive = Date.now();
+    const joined: ServerMsg = { t: 'joined', slot, name: conn.identity.name, player: structuredClone(p) };
+    for (const s of this.seats) if (s?.conn && s.conn !== conn) s.conn.send(joined);
+    for (const w of this.watchers.values()) w.conn.send(joined);
+    this.broadcastRoom();
+    this.sendStart(conn, i);
+    return true;
+  }
+
+  /** Look on at a public match. */
+  watch(conn: Conn): boolean {
+    const r = this.runner;
+    if (!this.open || this.phase !== 'PLAYING' || !r || r.state.phase === 'ENDED' || this.watchers.size >= MAX_WATCHERS || this.barred.has(conn.identity.userId)) return false;
+    this.watchers.set(conn.identity.userId, { conn, rx: { own: null } });
+    this.sendStart(conn, -1);
+    return true;
+  }
+
+  unwatch(userId: string): void {
+    this.watchers.delete(userId);
+  }
+
+  /** How the running match stands, for the room list. */
+  live(): LiveStatus | undefined {
+    const s = this.runner?.state;
+    if (this.phase !== 'PLAYING' || !s) return undefined;
+    return {
+      score: s.teams.map((team) => ({ team, points: Math.floor(s.score[team]) })),
+      capture: this.settings.objective === 'SIEGE' ? s.capture.progress : null,
+      left: s.config.rules.timerSeconds > 0 ? Math.ceil(s.timeLeftTicks / 60) : null,
+      round: s.rounds?.n ?? null,
+      open: this.openSeats().length,
+      watching: this.watchers.size,
+    };
+  }
+
+  /** People connected right now. */
+  present(): number {
+    return this.seats.filter((s) => s?.conn).length;
   }
 
   /** Explicit leave: frees the seat in the lobby, hands the boss to the AI during a match. */
@@ -144,7 +229,7 @@ export class Room {
     if (i < 0) return;
     if (this.phase === 'PLAYING') {
       this.disconnect(userId);
-      this.seats[i]!.disconnectedAt = 1; // leaving = immediate forfeit to the AI
+      this.seats[i]!.disconnectedAt = LEFT; // leaving = immediate forfeit to the AI
       return;
     }
     this.seats[i] = null;
@@ -249,7 +334,7 @@ export class Room {
     return null;
   }
 
-  /** Host only: start with the CPU in every empty seat. */
+  /** Host only: start with the CPU in every empty seat (without bots: with those who are here). */
   hostStart(userId: string): RoomError | null {
     if (userId !== this.hostId) return { code: 'not_host', message: 'Only the host can start the match.' };
     if (this.phase !== 'LOBBY') return null;
@@ -296,9 +381,16 @@ export class Room {
     this.runner.pushInput(this.slots[i], bits, seq);
   }
 
+  /** One value per player slot; seats and slots differ in rooms without bots. */
+  private bySlot<T>(of: (s: Seat | null, seat: number) => T): T[] {
+    const out: T[] = [];
+    this.slots.forEach((slot, i) => { if (slot >= 0) out[slot] = of(this.seats[i], i); });
+    return out;
+  }
+
   /** Names by player slot. */
   names(): string[] {
-    return this.seats.filter((_, i) => this.slots[i] >= 0).map((s) => s?.identity.name ?? 'CPU');
+    return this.bySlot((s) => s?.identity.name ?? 'CPU');
   }
 
   choices(): ModeChoices {
@@ -317,11 +409,11 @@ export class Room {
     const config = drawFighters(buildConfig(this.mode, choices));
     this.runner?.stop();
     let n = 0;
-    this.slots = this.seats.map((s) => (this.mode.playersOnly && !s ? -1 : n++));
+    this.slots = this.seats.map((s) => (this.settings.noBots && !s ? -1 : n++));
     this.phase = 'PLAYING';
     this.disconnects = 0;
     this.runner = new MatchRunner(config, newSeed(), (enc) => this.sendSnapshot(enc), (r) => this.finish(r), this.opts);
-    for (const s of this.seats) if (s) { s.ready = false; s.rx = { own: null }; }
+    for (const s of this.seats) if (s) { s.ready = false; s.joinedAt = 0; s.rx = { own: null }; }
     this.seats.forEach((s, i) => { if (s && !s.conn) this.runner!.setControlled(this.slots[i], false); });
     this.broadcastRoom();
     this.seats.forEach((s, i) => { if (s?.conn) this.sendStart(s.conn, i); });
@@ -334,24 +426,29 @@ export class Room {
       if (!s?.conn?.raw || !this.runner) return;
       if (!s.conn.raw(enc.packet(s.rx, this.runner.own(this.slots[i])))) s.rx.own = null;
     });
+    for (const w of this.watchers.values()) if (w.conn.raw && !w.conn.raw(enc.packet(w.rx, { v: [], log: [] }))) w.rx.own = null;
   }
 
   private sendStart(conn: Conn, you: number) {
     const r = this.runner!;
     const config = structuredClone(r.state.config);
-    conn.send({ t: 'start', seed: r.state.seed, config, you: this.slots[you], names: this.names(), timeLeftTicks: r.state.timeLeftTicks });
+    conn.send({ t: 'start', seed: r.state.seed, config, you: this.slots[you] ?? -1, names: this.names(), timeLeftTicks: r.state.timeLeftTicks });
   }
 
   private finish(results: MatchResults): void {
     this.phase = 'ENDED';
-    const rewards: (Reward | null)[] = this.seats.map((s, i) => (s ? computeRewards(results, this.mode, this.slots[i], { online: true, ai: this.settings.ai }) : null));
+    const rewards: (Reward | null)[] = this.seats.map((s, i) => (s
+      ? lateReward(computeRewards(results, this.mode, this.slots[i], { online: true, ai: this.settings.ai }), s.joinedAt ? 1 - s.joinedAt / Math.max(1, results.durationSeconds * 60) : 1)
+      : null));
     // The clients look their reward up by player slot.
-    this.broadcast({ t: 'end', results, rewards: this.slots.map((_, i) => i).filter((i) => this.slots[i] >= 0).map((i) => rewards[i]) });
+    this.broadcast({ t: 'end', results, rewards: this.bySlot((_, i) => rewards[i]) });
+    this.watchers.clear();
     const teams = this.seatTeams();
     void this.store.save({
       roomCode: this.code,
       mode: this.mode.id,
-      players: this.seats.map((s, i) => (s ? { userId: s.identity.userId, name: s.identity.name, guest: s.identity.guest, team: teams[i], xp: rewards[i]?.xp ?? 0 } : null)),
+      room: this.settings.room,
+      players: this.bySlot((s, i) => (s ? { userId: s.identity.userId, name: s.identity.name, guest: s.identity.guest, team: teams[i], xp: rewards[i]?.xp ?? 0 } : null)),
       results,
       disconnects: this.disconnects,
     });
@@ -375,6 +472,13 @@ export class Room {
     });
   }
 
+  /** Admin: stop the match now; whoever leads wins (level = draw). The result is saved as usual. */
+  endMatch(): boolean {
+    if (this.phase !== 'PLAYING' || !this.runner) return false;
+    this.runner.endNow();
+    return true;
+  }
+
   /** Everybody has been gone for a minute: no point in simulating the rest. */
   abandoned(now: number): boolean {
     return this.phase === 'PLAYING' && this.seats.every((s) => !s || (!s.conn && now - s.disconnectedAt > 60_000));
@@ -392,11 +496,13 @@ export class Room {
   }
 
   broadcastRoom(): void {
-    this.broadcast({ t: 'room', room: this.view() });
+    const m: ServerMsg = { t: 'room', room: this.view() };
+    for (const s of this.seats) s?.conn?.send(m);
   }
 
   broadcast(m: ServerMsg): void {
     for (const s of this.seats) s?.conn?.send(m);
+    for (const w of this.watchers.values()) w.conn.send(m);
   }
 
   close(reason: string): void {

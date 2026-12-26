@@ -92,6 +92,7 @@ function SettingsForm() {
           <Panel>
             <Toggle label="Show hints" hint="Control hints during matches" checked={s.showHints} onChange={(v) => update('showHints', v)} />
             <Toggle label="Close camera" hint="Follows you; off shows the whole building" checked={s.closeCamera} onChange={(v) => update('closeCamera', v)} />
+            <Toggle label="Mouse aiming" hint="Click in the battle to aim and shoot with the mouse" checked={s.mouseAim} onChange={(v) => update('mouseAim', v)} />
             <Toggle label="Screen shake" hint="Camera shake on heavy hits" checked={s.screenShake} onChange={(v) => update('screenShake', v)} />
             <Toggle label="Show FPS" hint="Frame-rate counter in the corner" checked={s.showFps} onChange={(v) => update('showFps', v)} />
             <Toggle label="Latency indicator" hint="Ping display in online matches" checked={preview.latency} onChange={(v) => setPreview((p) => ({ ...p, latency: v }))} soon />

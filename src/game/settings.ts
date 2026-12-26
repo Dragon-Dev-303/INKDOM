@@ -7,6 +7,8 @@ export interface Settings {
   screenShake: boolean;
   /** Camera follows the player instead of showing the whole level. */
   closeCamera: boolean;
+  /** Clicking in the battle turns mouse aiming on. */
+  mouseAim: boolean;
   colorScheme: 'standard' | 'highContrast';
   showFps: boolean;
   shareStats: boolean;
@@ -19,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showHints: true,
   screenShake: true,
   closeCamera: true,
+  mouseAim: true,
   colorScheme: 'standard',
   showFps: false,
   shareStats: true,

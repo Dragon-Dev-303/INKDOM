@@ -6,9 +6,9 @@
  *   stays smooth. That moment is as short as the connection allows and adapts all the time.
  * The server alone decides hits, damage, KOs and results.
  */
-import { createMatch, predictFighter } from '../sim/match';
-import type { Fighter, GameEvent, InputFrame, MatchPhase, MatchState } from '../sim/types';
-import { applyFighter, applyOwn, applySnapshot, settle } from './codec';
+import { addPlayer, createMatch, predictFighter } from '../sim/match';
+import type { Fighter, GameEvent, InputFrame, MatchPhase, MatchState, PlayerSlot } from '../sim/types';
+import { applyFighter, applyGear, applyOwn, applySnapshot, settle } from './codec';
 import { SIM_HZ, type ServerMsg } from './protocol';
 
 type Start = Extract<ServerMsg, { t: 'start' }>;
@@ -27,7 +27,7 @@ const OWN_EVENTS: readonly GameEvent['type'][] = ['JUMP', 'ATTACK_START', 'DODGE
 
 export class OnlineView {
   readonly state: MatchState;
-  /** Fighter id of this player's boss. */
+  /** Fighter id of this player's boss; -1 = only watching. */
   readonly meId: number;
   private seq = 0;
   private pending: { seq: number; frame: InputFrame }[] = [];
@@ -53,6 +53,11 @@ export class OnlineView {
   get me(): Fighter { return this.state.fighters[this.meId]; }
   /** How far in the past the other fighters are drawn (ms). */
   get delayMs(): number { return this.offset === null ? 0 : this.offset - Math.min(...this.samples); }
+
+  /** Somebody entered the match (the server's `joined`). */
+  joined(slot: number, player: PlayerSlot): void {
+    if (slot === this.state.config.players.length) addPlayer(this.state, player);
+  }
 
   /** One 60 Hz tick of the local keyboard. Returns the input to send and the effects to play now. */
   input(frame: InputFrame): { seq: number; events: GameEvent[] } {
@@ -84,6 +89,7 @@ export class OnlineView {
       const old = this.pose(now);
       applyFighter(me, row);
       applyOwn(me, m.own);
+      applyGear(this.state, m.s, (id) => id === this.meId);
       me.prevPos = { ...me.pos };
       const ack = m.own.v[0] ?? -1;
       this.pending = this.pending.filter((p) => p.seq > ack);
@@ -158,6 +164,7 @@ export class OnlineView {
 
   /** Draw with the own fighter at its smoothed position; `tickAlpha` = progress of the local 60 Hz tick. */
   drawn(now: number, tickAlpha: number, draw: () => void): void {
+    if (this.meId < 0) { draw(); return; }
     const me = this.me;
     const { pos, prevPos } = me;
     const p = this.pose(now);

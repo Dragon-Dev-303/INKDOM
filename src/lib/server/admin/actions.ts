@@ -1,4 +1,7 @@
+import { ROOM_TYPE_IDS } from '@/game/config/rooms';
 import { findItem } from '@/game/config/shop';
+import { MODES } from '@/game/modes/registry';
+import type { ServerRules } from '@/game/net/protocol';
 import {
   MAX_POINT_ADJUST, NOTE_MAX, NOTE_MIN, NOTICE_MAX, PLAYER_ACTIONS, SERVER_ACTIONS, type PaymentActionId, type PlayerActionId, type ServerActionId,
 } from '@/lib/admin/rules';
@@ -63,17 +66,44 @@ export function parsePaymentAction(b: Record<string, unknown>): PaymentActionReq
 
 export type ServerAction =
   | { action: 'close_room'; code: string }
+  | { action: 'end_match'; code: string }
+  | { action: 'message'; code: string; userId: string; message: string; level: 'info' | 'warn' }
   | { action: 'kick'; userId: string }
   | { action: 'broadcast'; message: string; level: 'info' | 'warn' }
   | { action: 'maintenance'; enabled: boolean; message: string };
 
+const roomCode = (v: unknown): string => {
+  const code = str(v, 'code', 6, { required: true, min: 6 }).toUpperCase();
+  if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) throw new ValidationError('Invalid room code');
+  return code;
+};
+
+/** Game settings: only known modes and room types, and at least one of each stays open. */
+export function parseGameSettings(b: Record<string, unknown>): ServerRules {
+  const ids = <T extends string>(v: unknown, name: string, all: readonly T[]): T[] => {
+    if (!Array.isArray(v) || !v.every((x) => all.includes(x as T))) throw new ValidationError(`${name} must be a list of known ids`);
+    const out = all.filter((x) => v.includes(x));
+    if (out.length === all.length) throw new ValidationError(`${name}: at least one must stay open. Use maintenance mode to stop everything.`);
+    return out;
+  };
+  return {
+    closedModes: ids(b.closedModes, 'closedModes', MODES.filter((m) => m.online).map((m) => m.id)),
+    closedRooms: ids(b.closedRooms, 'closedRooms', ROOM_TYPE_IDS),
+    motd: str(b.motd, 'motd', NOTICE_MAX),
+  };
+}
+
 export function parseServerAction(b: Record<string, unknown>): ServerAction {
   const action = oneOf(b.action, 'action', SERVER_ACTIONS) as ServerActionId;
   switch (action) {
-    case 'close_room': {
-      const code = str(b.code, 'code', 6, { required: true, min: 6 }).toUpperCase();
-      if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) throw new ValidationError('Invalid room code');
-      return { action, code };
+    case 'close_room':
+    case 'end_match':
+      return { action, code: roomCode(b.code) };
+    case 'message': {
+      // To a room, or to one player.
+      const code = b.code ? roomCode(b.code) : '';
+      const userId = code ? '' : str(b.userId, 'userId', 80, { required: true });
+      return { action, code, userId, message: str(b.message, 'message', NOTICE_MAX, { required: true, min: 1 }), level: b.level === 'warn' ? 'warn' : 'info' };
     }
     case 'kick':
       return { action, userId: str(b.userId, 'userId', 80, { required: true }) };

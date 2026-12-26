@@ -28,7 +28,7 @@ export function NavList({ activeId, onNavigate, isAdmin = false }: { activeId: s
                   >
                     <span className="hub-nav-icon" aria-hidden="true">{f.icon}</span>
                     <span className="hub-nav-title">{f.title}</span>
-                    {f.status !== 'live' && (
+                    {f.status === 'planned' && (
                       <span className={`hub-badge hub-badge-${f.status}`}>{STATUS_LABELS[f.status]}</span>
                     )}
                   </Link>

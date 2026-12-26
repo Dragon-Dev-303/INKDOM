@@ -7,10 +7,10 @@
 export type Action =
   | 'left' | 'right' | 'up' | 'down'
   | 'punch' | 'kick' | 'heavy' | 'weapon' | 'special'
-  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot' | 'repair' | 'grab' | 'shop' | 'useTool' | 'nextTool';
+  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot' | 'repair' | 'grab' | 'shop' | 'useTool' | 'nextTool' | 'gear';
 
 export const ACTIONS: readonly Action[] = [
-  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot', 'repair', 'grab', 'shop', 'useTool', 'nextTool',
+  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot', 'repair', 'grab', 'shop', 'useTool', 'nextTool', 'gear',
 ];
 
 export type Bindings = Record<Action, string[]>;
@@ -38,6 +38,7 @@ export const ACTION_LABELS: Record<Action, { name: string; hint: string }> = {
   shop: { name: 'Battle shop', hint: 'Opens and closes the shop: up/down choose, punch buys' },
   useTool: { name: 'Use tool', hint: 'Uses the chosen tool from your bag' },
   nextTool: { name: 'Next tool', hint: 'Chooses another tool in your bag' },
+  gear: { name: 'Change gear', hint: 'Fighting method, weapon, gun or bare hands: up/down choose, punch next, kick previous' },
 };
 
 export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
@@ -61,6 +62,7 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     shop: ['KeyB'],
     useTool: ['KeyH'],
     nextTool: ['KeyN'],
+    gear: ['KeyC'],
   },
   localP1: {
     left: ['KeyA'],
@@ -82,6 +84,7 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     shop: ['KeyV'],
     useTool: ['KeyB'],
     nextTool: ['Digit1'],
+    gear: ['Digit2'],
   },
   localP2: {
     left: ['ArrowLeft'],
@@ -103,6 +106,7 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     shop: ['Numpad9', 'Slash'],
     useTool: ['NumpadMultiply', 'Period'],
     nextTool: ['NumpadDivide', 'Comma'],
+    gear: ['NumpadDecimal', 'Minus'],
   },
 };
 
@@ -131,7 +135,7 @@ const KEY_NAMES: Record<string, string> = {
   ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift',
   Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Enter: 'Enter', NumpadEnter: 'Num Enter',
   ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt', Backquote: '`', Minus: '-', Equal: '=',
-  NumpadAdd: 'Num +', NumpadSubtract: 'Num −', NumpadMultiply: 'Num *', NumpadDivide: 'Num /', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Tab: 'Tab',
+  NumpadAdd: 'Num +', NumpadSubtract: 'Num −', NumpadMultiply: 'Num *', NumpadDivide: 'Num /', NumpadDecimal: 'Num .', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Tab: 'Tab',
 };
 
 /** "KeyJ" → "J", "Numpad1" → "Num1", "ArrowLeft" → "←". */
@@ -166,6 +170,7 @@ export function controlLabels(b: Bindings) {
     shop: bindingLabel(b, 'shop'),
     useTool: bindingLabel(b, 'useTool'),
     nextTool: bindingLabel(b, 'nextTool'),
+    gear: bindingLabel(b, 'gear'),
   };
 }
 

@@ -1,8 +1,8 @@
 import { SnapshotEncoder } from '../src/game/net/binary';
 import { decodeInput, encodeOwn, encodeState, heldOnly, PRESS_KEYS } from '../src/game/net/codec';
 import { SIM_HZ, SNAPSHOT_EVERY_TICKS, type OwnState } from '../src/game/net/protocol';
-import { bossForPlayer, computeResults, createMatch, isMatchOverForUi, stepMatch, type MatchResults } from '../src/game/sim/match';
-import { EMPTY_INPUT, type GameEvent, type InputFrame, type MatchConfig, type MatchState } from '../src/game/sim/types';
+import { forfeitMatch, addPlayer, bossForPlayer, computeResults, createMatch, isMatchOverForUi, stepMatch, type MatchResults } from '../src/game/sim/match';
+import { EMPTY_INPUT, type GameEvent, type InputFrame, type MatchConfig, type MatchState, type PlayerSlot } from '../src/game/sim/types';
 
 const MAX_QUEUE = 6;
 /** A queue that never empties for this long is pure delay: one frame of it is folded away. */
@@ -27,6 +27,9 @@ function mergePresses(into: InputFrame, from: InputFrame): InputFrame {
   const out = { ...into };
   for (const k of PRESS_KEYS) if (from[k]) (out as unknown as Record<string, boolean>)[k] = true;
   if (from.buy) out.buy = from.buy;
+  if (from.gear) out.gear = from.gear;
+  // A quick click must not get lost.
+  if (from.fire) { out.fire = true; if (!out.aim) out.aim = from.aim; }
   return out;
 }
 
@@ -101,6 +104,13 @@ export class MatchRunner {
     this.seats[seat] = freshSeat();
   }
 
+  /** One more fighter in the running match (rooms without bots). Returns the player slot. */
+  addPlayer(slot: PlayerSlot): number {
+    addPlayer(this.state, slot, undefined, this.pending);
+    this.seats.push(freshSeat());
+    return this.seats.length - 1;
+  }
+
   /** The private part of a snapshot for one seat. */
   own(seat: number): OwnState {
     return encodeOwn(bossForPlayer(this.state, seat), this.seats[seat].ack);
@@ -153,6 +163,14 @@ export class MatchRunner {
       this.stop();
       this.onEnd(computeResults(this.state));
     }
+  }
+
+  /** End the match as if the time had run out. */
+  endNow(): void {
+    // Matches without a clock have nobody in the lead by time: a draw.
+    if (this.state.config.rules.timerSeconds <= 0) { forfeitMatch(this.state, null, this.pending); return; }
+    this.state.timeLeftTicks = 0;
+    this.state.prep.left = Math.min(1, this.state.prep.left);
   }
 
   private flush() {

@@ -32,6 +32,13 @@ export interface Clip {
   anchor?: boolean;
   /** Fully extend this limb around contact (straight punches and extended kicks). */
   snap?: StrikeLimb;
+  /** Full turns about the vertical axis, done by contact. */
+  spin?: number;
+  /** Somersaults, done by `rollBy` (default: the end of the clip). + = forwards. */
+  roll?: number;
+  rollBy?: number;
+  /** Acrobatics: the clip turns and rolls the body itself, also in the air. */
+  tumble?: boolean;
 }
 
 const EASE: Record<Ease, (t: number) => number> = {
@@ -43,7 +50,7 @@ const EASE: Record<Ease, (t: number) => number> = {
 const smooth = EASE.smooth;
 const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 
-export const POSE_KEYS: readonly (keyof Pose)[] = ['torso', 'neck', 'aF', 'eF', 'aB', 'eB', 'hF', 'kF', 'hB', 'kB', 'wpn', 'lie', 'drop', 'shift'];
+export const POSE_KEYS: readonly (keyof Pose)[] = ['torso', 'neck', 'aF', 'eF', 'aB', 'eB', 'hF', 'kF', 'hB', 'kB', 'wpn', 'lie', 'drop', 'shift', 'hop', 'turn', 'roll'];
 
 export const FLEX: Record<StrikeLimb, 'eF' | 'eB' | 'kF' | 'kB'> = { aF: 'eF', aB: 'eB', hF: 'kF', hB: 'kB' };
 /** Flex at full extension (tiny bend reads better than a locked joint). */
@@ -51,18 +58,42 @@ const SNAP_FLEX = 0.04;
 /** Half-width of the snap window in clip time, outside [contact, release]. */
 const SNAP_RAMP = 0.1;
 
-function rawSample(keys: ClipKey[], tt: number, base: Pose, out: Pose): Pose {
+/**
+ * A blow starts in the feet: legs and hips go first, then the spine, the arms last. Joints that all
+ * arrive together are what makes a figure look like a machine. Clip time each joint is ahead (+)
+ * or behind (−) on the way into the hit, and on the way back.
+ */
+const INTO: Partial<Record<keyof Pose, number>> = { hF: 0.05, kF: 0.05, hB: 0.06, kB: 0.06, drop: 0.06, shift: 0.05, torso: 0.025, neck: -0.02, aF: -0.03, aB: -0.03, eF: -0.045, eB: -0.045, wpn: -0.055 };
+const BACK: Partial<Record<keyof Pose, number>> = { neck: -0.05, aF: -0.05, aB: -0.05, eF: -0.08, eB: -0.08, wpn: -0.09 };
+
+/**
+ * Cartoon timing: on the way into a blow and out of it the body goes further than a real one would.
+ * The contact itself is not touched, so hits still land where the hitbox is.
+ */
+const BIG: readonly (keyof Pose)[] = ['torso', 'neck', 'shift', 'drop', 'hF', 'hB'];
+const MORE = 0.3;
+
+/** 0 at both ends of a phase, 1 in the middle: contact stays exactly on its frame. */
+const bell = (u: number) => (u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2);
+
+function sampleKey(keys: ClipKey[], k: keyof Pose, tt: number, base: Pose): number {
   let i = 0;
   while (i < keys.length - 2 && keys[i + 1].t <= tt) i++;
   const a = keys[i];
   const b = keys[Math.min(i + 1, keys.length - 1)];
   const span = b.t - a.t;
   const u = span > 0 ? EASE[b.ease ?? 'smooth'](clamp01((tt - a.t) / span)) : 0;
-  for (const k of POSE_KEYS) {
-    const va = a.pose[k] ?? base[k];
-    const vb = b.pose[k] ?? base[k];
-    out[k] = va + (vb - va) * u;
-  }
+  const va = a.pose[k] ?? base[k];
+  return va + ((b.pose[k] ?? base[k]) - va) * u;
+}
+
+function rawSample(clip: Clip, tt: number, base: Pose, out: Pose): Pose {
+  // Motion capture has its own timing between the joints.
+  const own = clip.anchor || clip.loop || clip.contact <= 0;
+  const into = own ? 0 : bell(tt / clip.contact);
+  const back = own ? 0 : bell((tt - clip.release) / (1 - clip.release));
+  for (const k of POSE_KEYS) out[k] = sampleKey(clip.keys, k, clamp01(tt + (INTO[k] ?? 0) * into + (BACK[k] ?? 0) * back), base);
+  if (!own && !clip.tumble) for (const k of BIG) out[k] = base[k] + (out[k] - base[k]) * (1 + MORE * Math.max(into, back));
   return out;
 }
 
@@ -70,7 +101,9 @@ function rawSample(keys: ClipKey[], tt: number, base: Pose, out: Pose): Pose {
 export function sampleClip(clip: Clip, t: number, base: Pose): Pose {
   const keys = clip.keys;
   const tt = clip.loop ? t - Math.floor(t) : clamp01(t);
-  const out = rawSample(keys, tt, base, { ...base });
+  const out = rawSample(clip, tt, base, { ...base });
+  if (clip.spin) out.turn += Math.PI * 2 * clip.spin * smooth(clamp01(tt / clip.contact));
+  if (clip.roll) out.roll += Math.PI * 2 * clip.roll * smooth(clamp01(tt / (clip.rollBy ?? 1)));
 
   if (clip.anchor && !clip.loop && keys.length > 1) {
     // Offset blend: fade the (stance − first frame) delta out by contact, and fade the
@@ -123,6 +156,9 @@ export interface StrikeOpts {
   rechamber?: boolean;
   /** Limb to lock straight at contact. */
   snap?: StrikeLimb;
+  /** Where the swing carries the body after the hit. */
+  follow?: Partial<Pose>;
+  spin?: number; roll?: number; rollBy?: number;
 }
 
 /**
@@ -145,7 +181,13 @@ export function strike(id: string, windPose: Partial<Pose>, contactPose: Partial
     { t: releaseT, pose: contact, ease: 'linear' },
   ];
   if (opts.rechamber) keys.push({ t: releaseT + (1 - releaseT) * 0.42, pose: { ...contact, ...wind }, ease: 'out' });
+  else {
+    // Follow-through: the weight goes on past the target before it comes back.
+    const on: Partial<Pose> = { ...contact };
+    for (const k of ['torso', 'neck', 'shift'] as const) if (contact[k] !== undefined && wind[k] !== undefined) on[k] = contact[k]! + (contact[k]! - wind[k]!) * 0.18;
+    keys.push({ t: releaseT + (1 - releaseT) * (opts.follow ? 0.32 : 0.2), pose: { ...on, ...opts.follow }, ease: 'out' });
+  }
   keys.push({ t: 1, pose: {}, ease: 'smooth' });
   keys.sort((x, y) => x.t - y.t);
-  return { id, keys, contact: contactT, release: releaseT, source: opts.source ?? 'authored', snap: opts.snap };
+  return { id, keys, contact: contactT, release: releaseT, source: opts.source ?? 'authored', snap: opts.snap, spin: opts.spin, roll: opts.roll, rollBy: opts.rollBy };
 }

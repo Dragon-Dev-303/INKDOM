@@ -5,7 +5,7 @@ import type { ObjectiveKind, Team } from '../sim/types';
  * it. Coins belong to one match and have nothing to do with the points of the cosmetics shop.
  * The simulation reads this table (sim/tools.ts), so prices are the same for everyone, online too.
  */
-export type ToolId = 'medkit' | 'vest' | 'ammo' | 'grenade' | 'flash' | 'drink' | 'gloves' | 'doorBomb' | 'repairKit' | 'backup' | 'breach';
+export type ToolId = 'medkit' | 'vest' | 'ammo' | 'grenade' | 'flash' | 'drink' | 'gloves' | 'doorBomb' | 'repairKit' | 'backup' | 'breach' | 'shield';
 
 export interface ToolDef {
   id: ToolId;
@@ -35,6 +35,7 @@ export const TOOLS: readonly ToolDef[] = [
   { id: 'repairKit', name: 'Repair kit', icon: '🧰', text: 'Mends your whole floor and half of its door at once.', cost: 50, max: 2, siege: true, team: 'DEFENDER' },
   { id: 'backup', name: 'Backup call', icon: '📻', text: 'One more bot to call in, right now.', cost: 70, max: 2, instant: true },
   { id: 'breach', name: 'Floor bomb', icon: '🕳️', text: 'Blows a weak piece of floor open: attackers the one above, defenders the one next to them.', cost: 45, max: 2, siege: true },
+  { id: 'shield', name: 'Shield', icon: '🛡️', text: 'Hold block: stops hits and bullets from the front until it breaks.', cost: 60, max: 3, instant: true },
 ];
 export const TOOL_IDS: readonly ToolId[] = TOOLS.map((t) => t.id);
 export const toolIndex = (id: ToolId): number => TOOL_IDS.indexOf(id);
@@ -49,7 +50,7 @@ export const SHOP = {
   squadShare: 0.5,
   /** Every attacker when a door breaks; every defender for repairing one is paid by the KOs they get. */
   doorBroken: 30,
-  heal: 0.6, armor: 50, ammoTicks: 1200, hasteTicks: 900, haste: 1.35, gloveTicks: 900, gloves: 1.35,
+  heal: 0.6, armor: 50, shield: 130, ammoTicks: 1200, hasteTicks: 900, haste: 1.35, gloveTicks: 900, gloves: 1.35,
   doorBomb: 0.34, doorBombReach: 3, breachReach: 2.2, repairDoor: 0.5, flashTicks: 90,
 } as const;
 

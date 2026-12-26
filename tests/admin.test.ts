@@ -8,7 +8,9 @@ import { MAX_POINT_ADJUST, paymentActions } from '@/lib/admin/rules';
 import { PROTOCOL_VERSION, type ServerMsg } from '@/game/net/protocol';
 import { FEATURES, featuresByGroup } from '@/features/registry';
 import { isAdminUser, parseAdminEmails } from '@/lib/server/admin/access';
-import { parsePaymentAction, parsePlayerAction, parseServerAction } from '@/lib/server/admin/actions';
+import { toCsv } from '@/lib/server/admin/csv';
+import { ROOM_TYPE_IDS } from '@/game/config/rooms';
+import { parseGameSettings, parsePaymentAction, parsePlayerAction, parseServerAction } from '@/lib/server/admin/actions';
 import { callGameServer, gameServerAdminBase } from '@/lib/server/admin/gameServer';
 import { pageOf, usernameFragment } from '@/lib/server/admin/query';
 
@@ -127,6 +129,26 @@ describe('admin helpers (A-06)', () => {
   });
 });
 
+describe('game settings, messages and export', () => {
+  it('settings: known ids only, and something always stays open', () => {
+    const ok = { closedModes: ['ffa'], closedRooms: ['moon', 'ice'], motd: ' Hi ' };
+    expect(parseGameSettings(ok)).toEqual({ ...ok, motd: 'Hi' });
+    expect(() => parseGameSettings({ ...ok, closedRooms: ['disco'] })).toThrow();
+    expect(() => parseGameSettings({ ...ok, closedModes: undefined })).toThrow();
+    expect(() => parseGameSettings({ ...ok, closedRooms: [...ROOM_TYPE_IDS] })).toThrow(/at least one/);
+    expect(() => parseGameSettings({ ...ok, motd: 'x'.repeat(281) })).toThrow();
+  });
+  it('messages go to a room or a player', () => {
+    expect(parseServerAction({ action: 'end_match', code: 'abcdef' })).toEqual({ action: 'end_match', code: 'ABCDEF' });
+    expect(parseServerAction({ action: 'message', code: 'abcdef', message: 'Hi' })).toMatchObject({ code: 'ABCDEF', userId: '', level: 'info' });
+    expect(parseServerAction({ action: 'message', userId: 'u1', message: 'Hi' })).toMatchObject({ code: '', userId: 'u1' });
+    expect(() => parseServerAction({ action: 'message', message: 'Hi' })).toThrow();
+  });
+  it('CSV quotes text and defuses formulas', () => {
+    expect(toCsv(['a', 'b'], [{ a: '=1+1', b: 'x,"y"' }, { a: -5, b: null }])).toBe('a,b\r\n\'=1+1,"x,""y"""\r\n-5,\r\n');
+  });
+});
+
 // ---------------------------------------------------------------- live game server
 
 class Client {
@@ -139,7 +161,8 @@ class Client {
     this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     this.opened = new Promise<void>((r) => this.ws.once('open', () => r()));
     this.closed = new Promise<number>((r) => this.ws.once('close', (code) => r(code)));
-    this.ws.on('message', (d) => {
+    this.ws.on('message', (d, isBinary) => {
+      if (isBinary) return; // match snapshots
       const m = JSON.parse(d.toString()) as ServerMsg;
       this.msgs.push(m);
       this.waiters = this.waiters.filter((w) => (w.pred(m) ? (w.done(m), false) : true));
@@ -165,6 +188,7 @@ const TOKEN = 'test-admin-token-0123456789abcdef';
 
 describe('game server admin API (A-07 … A-14)', () => {
   let server: GameServer;
+  const store = memoryMatchStore();
   let base: string;
   const clients: Client[] = [];
   const client = (token: string) => { const c = new Client(server.port, token); clients.push(c); return c; };
@@ -178,9 +202,50 @@ describe('game server admin API (A-07 … A-14)', () => {
   };
 
   beforeAll(async () => {
-    server = await startGameServer({ port: 0, auth: tokenIsIdentity(new Set(['villain'])), store: memoryMatchStore(), adminToken: TOKEN, log: () => {} });
+    server = await startGameServer({ port: 0, auth: tokenIsIdentity(new Set(['villain'])), store, adminToken: TOKEN, log: () => {} });
     base = `http://127.0.0.1:${server.port}`;
   });
+  it('ends a match with a result, messages its room, and closes modes and room types', async () => {
+    const [a, b] = [new Client(server.port, 'end-a:Ann'), new Client(server.port, 'end-b:Ben')];
+    await a.hello(); await b.hello();
+    await a.wait('server'); await b.wait('welcome');
+    a.send({ t: 'room.create', mode: 'duel', settings: { room: 'moon' } });
+    const { room } = await a.wait('room');
+    expect(room.settings.room).toBe('moon');
+    expect((await api('/admin/rooms/end', { code: room.code })).status).toBe(409);
+    b.send({ t: 'room.join', code: room.code });
+    await b.wait('room');
+    expect((await api('/admin/message', { code: room.code, message: 'Hello room' })).data).toMatchObject({ delivered: 2 });
+    await a.wait('notice', (m) => m.message === 'Hello room');
+    expect((await api('/admin/message', { userId: 'end-b', message: 'Hello Ben' })).data).toMatchObject({ delivered: 1 });
+    await b.wait('notice', (m) => m.message === 'Hello Ben');
+    a.send({ t: 'room.update', ready: true });
+    b.send({ t: 'room.update', ready: true });
+    const start = await a.wait('start');
+    expect(start.config.rules.room).toBe('moon');
+    expect((await api('/admin/rooms/end', { code: room.code })).status).toBe(200);
+    await a.wait('end', () => true, 15000);
+    expect(store.records.at(-1)).toMatchObject({ roomCode: room.code, room: 'moon' });
+
+    expect((await api('/admin/settings', { closedModes: ['ffa'], closedRooms: ['ice'], motd: 'Welcome' })).status).toBe(200);
+    await b.wait('server', (m) => m.motd === 'Welcome' && m.closedRooms[0] === 'ice');
+    b.send({ t: 'room.leave' });
+    await b.wait('room.closed');
+    b.send({ t: 'room.create', mode: 'duel', settings: { room: 'ice' } });
+    await b.wait('error', (m) => m.code === 'closed');
+    b.msgs.length = 0;
+    b.send({ t: 'queue.join', mode: 'ffa' });
+    await b.wait('error', (m) => m.code === 'closed');
+    b.msgs.length = 0;
+    b.send({ t: 'room.create', mode: 'duel', settings: { room: 'neon' } });
+    await b.wait('room');
+    b.msgs.length = 0;
+    b.send({ t: 'room.settings', settings: { room: 'ice' } });
+    await b.wait('error', (m) => m.code === 'closed');
+    await api('/admin/settings', { closedModes: [], closedRooms: [], motd: '' });
+    a.close(); b.close();
+  }, 30000);
+
   afterAll(async () => {
     for (const c of clients) c.close();
     await server.close();

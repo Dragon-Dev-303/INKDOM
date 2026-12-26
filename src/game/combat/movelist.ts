@@ -13,7 +13,7 @@ export type MoveCategory = 'punch' | 'kick' | 'heavy' | 'weapon' | 'special' | '
 export type HitHeight = 'high' | 'mid' | 'low' | 'overhead';
 
 /** One input step. `dir` is relative to facing (F = forward, B = back, D = down). `with` = pressed together. */
-export interface InputStep { button: 'P' | 'K' | 'H' | 'W' | 'S' | 'BLOCK' | 'DODGE'; dir?: 'F' | 'B' | 'D' | 'U'; with?: 'P' | 'K' | 'H' | 'W' | 'S'; air?: boolean }
+export interface InputStep { button: 'P' | 'K' | 'H' | 'W' | 'S' | 'BLOCK' | 'DODGE'; dir?: 'F' | 'B' | 'D' | 'U'; with?: readonly ('P' | 'K' | 'H' | 'W' | 'S')[]; air?: boolean }
 
 export interface MoveDoc {
   id: string;
@@ -39,13 +39,13 @@ const BUTTON_ACTION: Record<InputStep['button'], Action> = {
 };
 const DIR_LABEL = { F: 'Fwd', B: 'Back', D: 'Down', U: 'Up' } as const;
 
-/** "J → J → K", "Fwd + J", "U + K" for the given bindings. */
+/** "J → J → K", "Fwd + J", "U + K", "J + K + U" for the given bindings. */
 export function formatInputs(steps: InputStep[], b: Bindings): string {
   const key = (btn: InputStep['button']) => keyName(b[BUTTON_ACTION[btn]][0] ?? btn);
   return steps
     .map((s) => {
       let t = key(s.button);
-      if (s.with) t = `${t} + ${key(s.with)}`;
+      if (s.with) t = [t, ...s.with.map(key)].join(' + ');
       if (s.dir) t = `${DIR_LABEL[s.dir]} + ${t}`;
       if (s.air) t = `(air) ${t}`;
       return t;
@@ -88,6 +88,9 @@ function properties(m: MoveDef): string[] {
   if (h.knockdown === true) p.push('Knockdown');
   if (h.knockdown === 'counter') p.push('Knockdown on counter-hit');
   if (h.grab) p.push('Cannot be blocked');
+  if (m.stunt?.land && m.stunt.land > 0) p.push('Ends behind the enemy');
+  if (m.stunt?.evade) p.push('Cannot be hit in mid-move');
+  if (h.around) p.push('Hits on both sides');
   if (h.guardBreak) p.push('Breaks guard');
   if (h.guardCrush) p.push('Guard crush');
   if (m.dash && m.dash > 0.5) p.push('Advancing');
@@ -121,7 +124,7 @@ export function listMoveDocs(): MoveDoc[] {
     startup: m.frames.startup,
     active: m.frames.active,
     recovery: m.frames.recovery,
-    height: m.hit.height,
+    height: m.hit.damage ? m.hit.height : null,
     properties: properties(m),
     requires: requiresText(m),
     description: m.description,

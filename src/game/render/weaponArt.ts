@@ -1,6 +1,8 @@
 import type { WeaponStyle } from '../config/shop';
 import type { WeaponId } from '../sim/types';
-import { getWeapon } from '../config/weapons';
+import type { GunLook, MeleeLook } from '../config/arsenal';
+import { baseOf, getWeapon } from '../config/weapons';
+import { drawGunLook, drawMeleeLook } from './arsenalArt';
 import { BONES, type Joints, type Vec } from './rig';
 
 /** Where the second hand holds a two-handed weapon (share of its length); undefined = one hand. */
@@ -12,7 +14,9 @@ const BEHIND: Partial<Record<WeaponId, number>> = { SPEAR: 0.3, ROCKET: 0.45 };
 
 /** Put the back hand on the weapon (two-bone IK), when it can reach. Rig space or world space. */
 export function gripWithBothHands(j: Joints, id: WeaponId, scale: number, facing: 1 | -1 = 1): void {
-  const at = SECOND_GRIP[id];
+  const def = getWeapon(id);
+  // Long guns with their own shape are held like a shotgun; knives in one hand.
+  const at = SECOND_GRIP[def.gun ? holdOf(id) : def.base];
   if (at === undefined) return;
   const target = { x: j.handF.x + (j.weaponTip.x - j.handF.x) * at, y: j.handF.y + (j.weaponTip.y - j.handF.y) * at };
   const a = BONES.upperArm * scale;
@@ -44,6 +48,13 @@ const GUN_HOLD: Partial<Record<WeaponId, { stock: number; fore: number; foreDrop
 /** The butt sits this far down the torso from the shoulder joint, in front of the body line. */
 const BUTT_DOWN = 0.12;
 const BUTT_FRONT = 0.06;
+
+/** The base gun it is held like: anything with a stock and some length goes to the shoulder. */
+export function holdOf(id: WeaponId): WeaponId {
+  const d = getWeapon(id);
+  const stock = d.look && 'body' in d.look && d.look.stock;
+  return d.cls === 'rifle' || (d.cls === 'heavy' && (d.base === 'SMG' || stock)) ? 'SHOTGUN' : d.base;
+}
 
 export interface GunHold {
   /** Direction of the barrel above level, radians. */
@@ -79,7 +90,8 @@ function reach(shoulder: Vec, target: Vec, scale: number): { elbow: Vec; hand: V
  * the other under the middle. The gun is placed first and both arms reach for it. Rig space.
  */
 export function shoulderGun(j: Joints, id: WeaponId, scale: number, hold: GunHold): void {
-  const g = GUN_HOLD[id];
+  const like = holdOf(id);
+  const g = GUN_HOLD[like];
   const w = hold.weight ?? 1;
   if (!g || w <= 0) return;
   const mix = (a: number, b: number) => a + (b - a) * w;
@@ -93,7 +105,7 @@ export function shoulderGun(j: Joints, id: WeaponId, scale: number, hold: GunHol
     y: j.shoulder.y + ((j.hip.y - j.shoulder.y) / spine) * BUTT_DOWN * scale,
   };
   // The barrel line runs a little above the butt.
-  const lift = id === 'PISTOL' ? -0.06 : id === 'ROCKET' ? 0 : 0.05;
+  const lift = like === 'PISTOL' ? -0.06 : like === 'ROCKET' ? 0 : 0.05;
   const stock = (g.stock - 0.08 * (hold.kick ?? 0)) * scale;
   const grip = { x: butt.x + u.x * stock - down.x * lift * scale, y: butt.y + u.y * stock - down.y * lift * scale };
   const front = reach(j.shoulder, { x: mix(j.handF.x, grip.x), y: mix(j.handF.y, grip.y) }, scale);
@@ -137,15 +149,17 @@ export function drawWeapon(
   ctx: CanvasRenderingContext2D, id: WeaponId, x: number, y: number, dir: number, px: number, up: 1 | -1 = 1, skin: WeaponStyle | null = null,
 ): void {
   if (id === 'FISTS') return;
-  const L = getWeapon(id).length;
-  const back = -L * (BEHIND[id] ?? 0);
+  const def = getWeapon(id);
+  const L = def.length;
+  const back = -L * (BEHIND[baseOf(id)] ?? 0);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(dir);
   ctx.scale(px, px * up);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  if (skin?.glow) { ctx.shadowColor = skin.glow; ctx.shadowBlur = 0.25 * px; }
+  const glow = skin?.glow ?? (def.look && 'glow' in def.look ? def.look.glow : undefined);
+  if (glow) { ctx.shadowColor = glow; ctx.shadowBlur = 0.25 * px; }
   // Local space: +x along the weapon, +y down; one unit = one game unit.
   const line = (w: number, color: string, ...p: number[]) => {
     ctx.strokeStyle = color;
@@ -180,6 +194,12 @@ export function drawWeapon(
   const dark = '#1f2937';
   const wood = skin?.hilt ?? '#8a5a2f';
   const steel = skin?.bar ?? '#aeb6c2';
+  if (def.look) {
+    if (def.gun) drawGunLook(ctx, def.look as GunLook, L, skin?.bar ?? (def.look as GunLook).body);
+    else drawMeleeLook(ctx, def.look as MeleeLook, L, def.base === 'SPEAR' ? back : -0.12, skin?.blade ?? (def.look as MeleeLook).metal);
+    ctx.restore();
+    return;
+  }
   switch (id) {
     case 'SHORT_SWORD':
       line(0.07, wood, -0.08, 0, 0.1, 0);

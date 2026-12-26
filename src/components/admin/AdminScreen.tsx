@@ -8,15 +8,19 @@ import PaymentsTab from './PaymentsTab';
 import PlayersTab from './PlayersTab';
 import { AuditTab, FeedbackTab, MatchesTab } from './RecordsTabs';
 import ServerTab from './ServerTab';
+import SettingsTab from './SettingsTab';
+import StatsTab from './StatsTab';
 
-export type AdminTab = 'overview' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'audit';
+export type AdminTab = 'overview' | 'stats' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'audit';
 const TABS: { id: AdminTab; label: string }[] = [
   { id: 'overview', label: '📊 Overview' },
+  { id: 'stats', label: '📈 Statistics' },
   { id: 'players', label: '👥 Players' },
   { id: 'payments', label: '💳 Payments' },
   { id: 'matches', label: '⚔️ Matches' },
   { id: 'feedback', label: '📝 Feedback' },
   { id: 'server', label: '🌐 Live server' },
+  { id: 'settings', label: '🎛️ Game settings' },
   { id: 'audit', label: '📜 Audit log' },
 ];
 const isTab = (v: string | null): v is AdminTab => TABS.some((t) => t.id === v);
@@ -42,11 +46,13 @@ export default function AdminScreen({ adminEmail }: { adminEmail: string }) {
     <HubPage featureId="admin" lead={<>Signed in as <strong>{adminEmail}</strong>. Every action asks for confirmation and is written to the audit log.</>}>
       <Tabs<AdminTab> label="Admin sections" value={tab} onChange={setTab} tabs={TABS}>
         {tab === 'overview' && <OverviewTab go={setTab} />}
+        {tab === 'stats' && <StatsTab />}
         {tab === 'players' && <PlayersTab />}
         {tab === 'payments' && <PaymentsTab />}
         {tab === 'matches' && <MatchesTab />}
         {tab === 'feedback' && <FeedbackTab />}
         {tab === 'server' && <ServerTab />}
+        {tab === 'settings' && <SettingsTab />}
         {tab === 'audit' && <AuditTab />}
       </Tabs>
     </HubPage>

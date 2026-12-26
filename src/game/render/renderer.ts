@@ -1,5 +1,6 @@
 import { CONTROL_LABELS, type controlLabels } from '../config/controls';
 import { getMove } from '../combat/moves';
+import type { MoveDef } from '../combat/types';
 import { getWeapon, gunOf } from '../config/weapons';
 import { getBotType } from '../config/botTypes';
 import { getCharacter } from '../config/characters';
@@ -24,15 +25,25 @@ import { getStyle } from '../config/styles';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import type { Fighter, MatchState, Team } from '../sim/types';
 import type { Fx } from './fx';
-import { drawFigure, type Mood } from './figure';
+import { drawFigure, type FigureStyle, type Mood } from './figure';
+import { plantFeet, type Feet } from './footwork';
 import { mixJoints, Ragdoll } from './ragdoll';
+import { react, REACT_TICKS } from './reactions';
 import { drawGripHand, drawRocket, drawWeapon, gripWithBothHands, screenDir, shoulderGun } from './weaponArt';
 import { drawBotGear, drawHeadgear, drawShield } from './characterLook';
 import { BattleShop } from '../core/battleShop';
+import { BuyMenu } from '../core/buyMenu';
+import type { MouseInput } from '../core/mouse';
+import type { PlayerPanels } from '../core/playerInput';
+import { ROUNDS } from '../config/rounds';
+import { pelletsOf, TRIGGER_MOVE } from '../sim/arms';
+import { muzzleY } from '../sim/shots';
+import { getRoomType } from '../config/rooms';
+import { drawAir, drawDark, drawScene, type Light, type Stage } from './roomArt';
 import { SHOP, TOOLS } from '../config/tools';
 import { canBuy, shopOpen } from '../sim/tools';
 import { drawHat } from './cosmetics';
-import { baseStance, cheerPose, mixPose, panicArms, poseFor, solveRig, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
+import { baseStance, cheerPose, clipFor, mixPose, panicArms, poseFor, solveRig, turnJoints, WEAPON_LENGTH, type Joints, type Pose, type Vec } from './rig';
 
 /** Drawn width of a siege door leaf (the solid part stays the gate's thin rect). */
 const DOOR_W = 1.05;
@@ -97,8 +108,10 @@ export interface RenderOptions {
   you?: number;
   /** Key hints per player (defaults to the local two-player layouts). */
   controlHints?: readonly (ReturnType<typeof controlLabels> | null)[];
-  /** Shop panels of the players at this screen, per player slot. */
-  shops?: readonly (BattleShop | null)[];
+  /** Shop, gear and buy panels of the players at this screen, per player slot. */
+  panels?: readonly (PlayerPanels | null)[];
+  /** Mouse of the player at this screen, when they may aim with it. */
+  mouse?: MouseInput;
   /** Player names shown in the HUD (online). */
   playerNames?: readonly (string | null)[];
   /** Emotions shown over the bosses' heads. */
@@ -134,6 +147,12 @@ function seeded(seed: number): () => number {
 /** Height of the world shown around one player by the close camera. */
 const CLOSE_VIEW = 9.5;
 const CHEER_TICKS = 70;
+const TURN_TICKS = 7;
+/** After-images stay this long. */
+const GHOST_TICKS = 14;
+/** Middle joint and end of each limb. */
+const LIMBS = [['elbowF', 'handF'], ['elbowB', 'handB'], ['kneeF', 'footF'], ['kneeB', 'footB']] as const;
+const KICK_MOVES = new Set(['cartwheel', 'back_flip', 'flip_heel', 'leapfrog', 'slide_through', 'helicopter', 'head_bounce', 'meteor', 'sweep', 'knee', 'spear_vault', 'gun_boot', 'toe_stomp', 'thai_clinch']);
 
 interface Loose {
   body: Ragdoll | null;
@@ -148,6 +167,23 @@ interface Loose {
   /** Gun at the shoulder: 0 = arms as posed, 1 = shouldered. */
   hold: number;
   holdTick: number;
+  /** Rounds seen last tick and the recoil of free fire, 1 → 0. */
+  ammo: number;
+  recoil: number;
+  feet: Feet | null;
+  /** Ticks spent standing about. */
+  idle: number;
+  /** Squash and stretch on a spring: − = pressed down, + = stretched. */
+  squash: number; squashV: number;
+  /** Falling speed before landing and running speed a moment ago. */
+  fall: number; speed: number;
+  facing: 1 | -1; turnedAt: number;
+  /** The figure of the last few ticks (world), for smears, whipping limbs and after-images. */
+  past: { tick: number; j: Joints; still: boolean }[];
+  /** Jumps so far, and the somersault of this one (rig.ts `Look.flip`). */
+  jumps: number; flip: number;
+  /** Comic reaction under way. */
+  react: { n: number; since: number };
 }
 
 export class Renderer {
@@ -167,7 +203,7 @@ export class Renderer {
   /** Render-only memory per fighter: loose body, swing arcs and celebrations. */
   private loose = new Map<number, Loose>();
   /** Render-side pose memory per fighter for crossfades (never read by the simulation). */
-  private poseMemory = new Map<number, { key: string; from: Pose; since: number; last: Pose; tick: number; vel: Partial<Record<keyof Pose, number>>; soft: Pose }>();
+  private poseMemory = new Map<number, { key: string; from: Pose; since: number; last: Pose; tick: number; vel: Partial<Record<keyof Pose, number>>; soft: Pose; attacks: number }>();
 
   constructor(private canvas: HTMLCanvasElement, private level: LevelDef) {
     const ctx = canvas.getContext('2d');
@@ -198,6 +234,8 @@ export class Renderer {
 
   private sx(x: number) { return this.ox + x * this.scale; }
   private sy(y: number) { return this.oy - y * this.scale; }
+  /** Canvas pixels → game units, as last drawn. */
+  toWorld(px: number, py: number): Vec { return { x: (px - this.ox) / this.scale, y: (this.oy - py) / this.scale }; }
 
   /** Follow the players: near enough to read the moves, wide enough to see the floor around them. */
   private moveCamera(state: MatchState, opt: RenderOptions) {
@@ -205,16 +243,22 @@ export class Renderer {
     const targets = (opt.follow ?? []).flatMap((p) => {
       const d = inPrep(state) ? state.drones[p] : undefined;
       if (d && state.config.players[p]?.team === 'ATTACKER') return [{ x: d.x, y: d.y - 1.5, facing: 0 }];
-      const f = state.fighters.find((o) => o.isBoss && o.playerIndex === p);
+      let f = state.fighters.find((o) => o.isBoss && o.playerIndex === p);
+      // Out for this round: watch a teammate.
+      if (f && state.rounds && !isAlive(f)) f = state.fighters.find((o) => o.isBoss && o.team === f!.team && isAlive(o)) ?? f;
       return f ? [{ x: f.pos.x, y: f.pos.y, facing: f.facing }] : [];
     });
+    // Look a little further towards the crosshair.
+    const m = opt.mouse?.active && targets.length === 1 ? opt.mouse : null;
+    const lookX = m ? Math.max(-1, Math.min(1, (m.x / this.w) * 2 - 1)) * 3.5 : 0;
+    const lookY = m ? Math.max(-1, Math.min(1, 1 - (m.y / this.h) * 2)) * 1.5 : 0;
     const L = this.level.camera;
     const top = 0.15 * this.h;
     const area = this.h * 0.78;
     let goal = { x: (L.x0 + L.x1) / 2, y: (L.y0 + L.y1) / 2, scale: this.fitScale };
     if (targets.length) {
-      const xs = targets.map((f) => f.x + f.facing * 1.2);
-      const ys = targets.map((f) => f.y);
+      const xs = targets.map((f) => f.x + (m ? lookX : f.facing * 1.2));
+      const ys = targets.map((f) => f.y + lookY);
       const spanX = Math.max(...xs) - Math.min(...xs) + 11;
       const spanY = Math.max(...ys) - Math.min(...ys) + CLOSE_VIEW;
       goal = {
@@ -276,11 +320,35 @@ export class Renderer {
     this.drawRepairs(state, opt);
     this.drawGrabHints(state, opt);
     this.drawFx(fx);
+    this.drawRoomFront(state, opt);
     if (opt.debug) this.drawDebug(state);
     ctx.restore();
 
-    if (opt.follow?.length) this.drawOffscreen(state, opt);
+    if (opt.follow?.length && !getRoomType(state.config.rules.room).view.sight) this.drawOffscreen(state, opt);
     this.drawHud(state, opt);
+  }
+
+  // ---------- Room type ----------
+  private stage(now: number): Stage {
+    return { ctx: this.ctx, w: this.w, h: this.h, scale: this.scale, sx: (x) => this.sx(x), sy: (y) => this.sy(y), cam: this.level.camera, now };
+  }
+
+  private cover: HTMLCanvasElement | null = null;
+
+  /** Weather, lamps and darkness of the room type, over the fighters and under the HUD. */
+  private drawRoomFront(state: MatchState, opt: RenderOptions) {
+    const view = getRoomType(state.config.rules.room).view;
+    if (view.air || view.edge || view.scene) drawAir(this.stage(opt.now), view);
+    if (!view.sight || state.phase === 'ENDED') return;
+    // Light around the teams at this screen (everybody when only computers play), shots and blasts.
+    const local = state.config.players.filter((_, i) => opt.controlHints?.[i]).map((p) => p.team);
+    const lights: Light[] = [];
+    const add = (x: number, y: number, r: number) => lights.push({ x: this.sx(x), y: this.sy(y), r: r * this.scale });
+    for (const f of state.fighters) if (!local.length || local.includes(f.team)) add(f.pos.x, f.pos.y + 1, f.isBoss ? view.sight : view.sight * 0.55);
+    for (const s of state.shots) add(s.x, s.y, 1.5);
+    state.drones.forEach((d, i) => { if (d && inPrep(state) && local.includes(state.config.players[i]?.team)) add(d.x, d.y, view.sight!); });
+    this.cover ??= document.createElement('canvas');
+    drawDark(this.ctx, this.cover, this.w, this.h, lights);
   }
 
   // ---------- World ----------
@@ -301,18 +369,28 @@ export class Renderer {
 
   private drawWorld(state: MatchState, now: number) {
     const L = this.level;
-    const C = { ...COLORS, ...L.theme };
+    const view = getRoomType(state.config.rules.room).view;
+    const themed = Object.keys(view.colors).length > 0;
+    const C = { ...COLORS, ...L.theme, ...view.colors };
     const ctx = this.ctx;
     const cam = L.camera;
     const g = ctx.createLinearGradient(0, this.sy(cam.y1), 0, this.sy(0));
-    g.addColorStop(0, COLORS.skyTop);
-    g.addColorStop(1, COLORS.skyBottom);
+    g.addColorStop(0, C.skyTop);
+    g.addColorStop(1, C.skyBottom);
     ctx.fillStyle = g;
     ctx.fillRect(this.sx(cam.x0), this.sy(cam.y1), (cam.x1 - cam.x0) * this.scale, (cam.y1 - cam.y0) * this.scale);
-    for (const [x, hgt] of L.skyline ?? []) if (x < cam.x1) this.rect(x, 0, Math.min(x + 2.2, cam.x1), hgt, COLORS.skyline);
+    if (themed) ctx.fillRect(-9, -9, this.w + 18, this.h + 18); // a room type has no letterbox
+    if (view.scene) drawScene(this.stage(now), view);
+    // The city stays out of the way of a room type's own scenery.
+    if (!view.scene) for (const [x, hgt] of L.skyline ?? []) if (x < cam.x1) this.rect(x, 0, Math.min(x + 2.2, cam.x1), hgt, C.skyline);
 
-    if (L.freeform) { ctx.fillStyle = g; ctx.fillRect(-9, -9, this.w + 18, this.h + 18); this.drawSkyMap(now); return; }
-    this.rect(cam.x0, cam.y0, cam.x1, 0, COLORS.street);
+    if (L.freeform) {
+      if (!themed) { ctx.fillStyle = g; ctx.fillRect(-9, -9, this.w + 18, this.h + 18); }
+      this.drawSkyMap(now, !view.scene, themed ? C.street : '#1a2030');
+      return;
+    }
+    if (themed) { ctx.fillStyle = C.street; ctx.fillRect(-9, this.sy(0), this.w + 18, this.h + 18 - this.sy(0)); }
+    else this.rect(cam.x0, cam.y0, cam.x1, 0, C.street);
     const interiors = L.interiors ?? [{ ...L.building, y0: 0 }, ...(L.housing ? [L.housing] : [])];
     for (const r of interiors) this.rect(r.x0, r.y0, r.x1, r.y1, C.interior);
 
@@ -439,12 +517,12 @@ export class Renderer {
   }
 
   /** Free-form map: night sky, clouds, one tall ladder tower and platforms at every height. */
-  private drawSkyMap(now: number) {
+  private drawSkyMap(now: number, sky: boolean, ground: string) {
     const L = this.level;
     const ctx = this.ctx;
     const cam = L.camera;
     const rnd = seeded(77);
-    for (let i = 0; i < 46; i++) {
+    if (sky) for (let i = 0; i < 46; i++) {
       const x = cam.x0 + rnd() * (cam.x1 - cam.x0);
       const y = 3 + rnd() * (cam.y1 - 3);
       ctx.globalAlpha = 0.35 + 0.35 * Math.sin(now / 700 + i * 1.9);
@@ -452,11 +530,13 @@ export class Renderer {
       this.rect(x, y, x + s, y + s, '#fef9c3');
     }
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#fef3c7';
-    ctx.beginPath();
-    ctx.arc(this.sx(14.5), this.sy(11.7), 1.1 * this.scale, 0.553, 4.65);
-    ctx.arc(this.sx(15), this.sy(12), 0.98 * this.scale, -2.189, 1.109, true);
-    ctx.fill();
+    if (sky) {
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(this.sx(14.5), this.sy(11.7), 1.1 * this.scale, 0.553, 4.65);
+      ctx.arc(this.sx(15), this.sy(12), 0.98 * this.scale, -2.189, 1.109, true);
+      ctx.fill();
+    }
     const span = cam.x1 - cam.x0 + 8;
     for (let i = 0; i < 6; i++) {
       const x = cam.x0 - 4 + ((i * 7.7 + (now / 1000) * (0.12 + (i % 3) * 0.07)) % span);
@@ -470,7 +550,7 @@ export class Renderer {
     }
     // Ground: one long line, hatched below.
     const [gx0, gx1] = [cam.x0 - 9, cam.x1 + 9];
-    ctx.fillStyle = '#1a2030';
+    ctx.fillStyle = ground;
     ctx.fillRect(-9, this.sy(0), this.w + 18, this.h + 18 - this.sy(0));
     for (let x = gx0; x < gx1; x += 0.8) this.line({ x: x + 0.7, y: -0.1 }, { x, y: -0.9 }, 0.05, '#39435a');
     this.rect(gx0, -0.12, gx1, 0, '#94a3b8');
@@ -1033,7 +1113,8 @@ export class Renderer {
     const back = flashing ? '#DDDDDD' : dark;
     let mem = this.loose.get(f.id);
     if (!mem || state.tick < mem.tick) {
-      mem = { body: null, tick: state.tick, last: null, arc: [], move: '', kos: f.stats.kos, cheerUntil: 0, hold: 1, holdTick: state.tick };
+      mem = { body: null, tick: state.tick, last: null, arc: [], move: '', kos: f.stats.kos, cheerUntil: 0, hold: 1, holdTick: state.tick, ammo: f.ammo, recoil: 0,
+        feet: null, idle: 0, squash: 0, squashV: 0, fall: 0, speed: f.vel.x, facing: f.facing, turnedAt: -99, past: [], jumps: f.id, flip: 0, react: { n: this.fx?.reacts.get(f.id)?.n ?? 0, since: -99 } };
       this.loose.set(f.id, mem);
     }
     if (f.stats.kos > mem.kos) mem.cheerUntil = state.tick + CHEER_TICKS;
@@ -1041,15 +1122,26 @@ export class Renderer {
     const resting = f.action === 'NONE' && f.mode === 'GROUND' && !f.crouching && Math.abs(f.vel.x) < 0.3;
     const cheering = resting && state.tick < mem.cheerUntil;
     const weak = isAlive(f) && f.hp < f.maxHp * 0.25;
-    let target = poseFor(f, state.tick);
+    const steps = Math.max(0, Math.min(4, state.tick - mem.holdTick));
+    mem.idle = resting ? mem.idle + steps : 0;
+    const variant = this.variantOf(f, state.tick);
+    if (f.mode === 'AIR' && f.vel.y > 7 && mem.fall <= 0) {
+      // Off from a run: two jumps out of three become a somersault.
+      mem.jumps++;
+      mem.flip = f.action === 'NONE' && Math.abs(f.vel.x) > 3 && !gunOf(f.weapon) && f.carry < 0 && mem.jumps % 3 ? Math.sign(f.vel.x) * f.facing : 0;
+    } else if (f.mode !== 'AIR') mem.flip = 0;
+    let target = poseFor(f, state.tick, { variant, idle: mem.idle, flip: mem.flip });
     if (cheering) target = cheerPose(baseStance(f), state.tick);
     else if (weak && !gunOf(f.weapon) && f.action === 'NONE' && f.mode === 'GROUND' && Math.abs(f.vel.x) > 1.5) target = panicArms(target, state.tick);
     const usingObject = f.carry >= 0 || (f.action === 'ATTACK' && !!getMove(f.moveId)?.prop);
     if (f.carry >= 0 && f.action !== 'ATTACK') target = { ...target, aF: 2.9, eF: 0.35, aB: 2.9, eB: 0.35, wpn: 0 };
-    const pose = this.blendedPose(f, target, state.tick);
+    let pose = this.blendedPose(f, target, state.tick);
+    const body = this.bodyWeight(state, f, mem, pose, steps);
+    pose = body.pose;
     const grounded = f.mode === 'GROUND' || f.mode === 'STAIR';
     let j = solveRig(pose, f.scale, grounded, WEAPON_LENGTH[f.weapon]);
     const down = f.action === 'DEAD' || f.action === 'KNOCKDOWN';
+    const move = f.action === 'ATTACK' ? getMove(f.moveId) : null;
     // Repairing: the weapon is put away for a hammer.
     const holding = f.action !== 'DEAD' && !f.repairing && !usingObject;
     if (!down && f.action !== 'HITSTUN' && !f.repairing && !usingObject && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
@@ -1057,42 +1149,54 @@ export class Renderer {
     if (gun) {
       const m = f.action === 'ATTACK' ? getMove(f.moveId) : null;
       const shooting = !!m?.shot && !m.prop;
-      const ready = holding && f.mode !== 'LADDER' && !cheering && (f.action === 'NONE' || shooting || m?.category === 'kick');
+      const ready = holding && f.mode !== 'LADDER' && !cheering && !body.reacting && (f.aiming || f.action === 'NONE' || (shooting && !m?.shot?.hip) || m?.category === 'kick');
       // Up to the shoulder in a few ticks, never in a jump.
-      mem.hold = Math.max(0, Math.min(1, mem.hold + (ready ? 0.2 : -0.34) * (state.tick - mem.holdTick)));
+      mem.hold = Math.max(0, Math.min(1, mem.hold + (f.aiming ? 0.4 : ready ? 0.2 : -0.34) * (state.tick - mem.holdTick)));
       const loading = f.ammo === 0 && f.action === 'NONE' && state.tick >= f.reloadAt - gun.reloadTicks;
-      const jerk = shooting ? Math.max(0, Math.min(1, j.weaponAngle - Math.PI / 2 - f.aim)) : 0;
+      const since = state.tick - mem.holdTick;
+      mem.recoil = f.aiming && f.ammo < mem.ammo ? 1 : Math.max(0, mem.recoil - 0.16 * since);
+      mem.ammo = f.ammo;
+      const jerk = f.aiming ? mem.recoil : shooting ? Math.max(0, Math.min(1, j.weaponAngle - Math.PI / 2 - f.aim)) : 0;
       const running = f.mode !== 'AIR' && Math.abs(f.vel.x) > 0.3;
       const breath = Math.sin(((state.tick + f.id * 31) / 72) * Math.PI * 2) * 0.012;
       if (holding && !down) {
         shoulderGun(j, f.weapon, f.scale, {
-          aim: shooting ? f.aim + jerk * 0.3 : loading ? -0.4 : running ? -0.16 + Math.sin(f.stride * 4) * 0.04 : -0.03 + breath,
+          aim: f.aiming && !loading ? f.aim + jerk * 0.12 : shooting ? f.aim + jerk * 0.3 : loading ? -0.4 : running ? -0.16 + Math.sin(f.stride * 4) * 0.04 : -0.03 + breath,
           kick: jerk, reload: loading ? state.tick : null, weight: mem.hold,
         });
       }
     }
     mem.holdTick = state.tick;
+    if (pose.turn) j = turnJoints(j, pose.turn);
+    // Feet hold on to the floor, except while running, kicking, turning or leaving it.
+    const planted = f.mode === 'GROUND' && f.grounded && !down && f.action !== 'GETUP' && f.action !== 'DODGE' && !pose.roll && pose.hop < 0.02 && Math.cos(pose.turn) > 0.97
+      && (f.action !== 'NONE' || resting || f.crouching) && !kicks(move);
+    mem.feet = planted ? plantFeet(mem.feet, j, x, f.facing, f.scale, state.tick) : null;
     // Frozen in the blow: both sides tremble during hit-stop.
     const jitter = f.hitstop > 0 ? (state.tick % 2 ? 0.045 : -0.045) : 0;
-    let W = (p: Vec): Vec => ({ x: x + jitter + f.facing * p.x, y: y + p.y });
+    const wide = 1 + (1 - body.tall) * 0.6;
+    let W = (p: Vec): Vec => ({ x: x + jitter + f.facing * (j.hip.x + (p.x - j.hip.x) * wide), y: y + p.y * body.tall });
     const loose = this.looseJoints(state, f, mem, down, () => mapAll(j, W));
     if (loose) { j = loose; W = (p) => p; }
+    const back180 = !loose && Math.cos(pose.turn) < 0;
+    const looks = (back180 ? -f.facing : f.facing) as 1 | -1;
     const cos = f.isBoss && f.playerIndex >= 0 ? opt.cosmetics?.[f.playerIndex] ?? null : null;
     const type = getCharacter(f.character);
     const belt = f.isBoss ? type?.color ?? null : f.botType && f.botType !== 'basic' ? getBotType(f.botType).color : null;
 
+    const drag = this.motion(state, f, mem, mapAll(j, W), !!move?.stunt || f.action === 'DODGE' || mem.flip !== 0, front, a, loose ? 1 : f.facing);
     ctx.save();
     ctx.globalAlpha = a;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     drawFigure(ctx, j, (p) => { const q = W(p); return [this.sx(q.x), this.sy(q.y)]; }, this.scale, {
       front, back, band: f.isBoss || flashing ? null : belt, outline: !!pal.outline, weight: f.isBoss ? 0.105 : 0.092, scale: f.scale,
-      facing: f.facing, mood: moodOf(f, weak, cheering), speed: f.vel.x, time: state.tick + f.id * 31,
+      facing: looks, mood: body.reacting ? 'hurt' : moodOf(f, weak, cheering), speed: f.vel.x, time: state.tick + f.id * 31, strike: this.strikeOf(f, move, variant), drag,
     }, (hx, hy, r) => {
       // A bought hat replaces the type's headgear.
-      if (cos?.hat) drawHat(ctx, hx, hy, r, f.facing, cos.hat);
-      else if (type) drawHeadgear(ctx, hx, hy, r, f.facing, type.id, type.color);
-      else if (!f.isBoss) drawBotGear(ctx, hx, hy, r, f.facing, f.botType ?? 'basic', getBotType(f.botType).color);
+      if (cos?.hat) drawHat(ctx, hx, hy, r, looks, cos.hat);
+      else if (type) drawHeadgear(ctx, hx, hy, r, looks, type.id, type.color);
+      else if (!f.isBoss) drawBotGear(ctx, hx, hy, r, looks, f.botType ?? 'basic', getBotType(f.botType).color);
     }, () => {
       const tip = W(j.weaponTip);
       if (f.carry >= 0) {
@@ -1113,15 +1217,18 @@ export class Renderer {
       if (f.weapon !== 'FISTS' && holding) {
         const hand = W(j.handF);
         const at: [number, number] = [this.sx(hand.x), this.sy(hand.y)];
-        drawWeapon(ctx, f.weapon, at[0], at[1], screenDir(at, [this.sx(tip.x), this.sy(tip.y)]), this.scale * f.scale, f.facing, cos?.weapon ?? null);
+        drawWeapon(ctx, f.weapon, at[0], at[1], screenDir(at, [this.sx(tip.x), this.sy(tip.y)]), this.scale * f.scale, looks, cos?.weapon ?? null);
         if (gunOf(f.weapon) && mem.hold > 0.5) {
           const other = W(j.handB);
           drawGripHand(ctx, this.sx(other.x), this.sy(other.y), 0.058 * f.scale * this.scale, back);
         }
       }
-      if (f.botType === 'riot' && !down && f.mode !== 'LADDER') {
-        const s = W({ x: 0.45 * f.scale, y: (f.crouching ? 0.65 : 0.95) * f.scale });
-        if (!loose) drawShield(ctx, this.sx(s.x), this.sy(s.y), 1.3 * f.scale * this.scale, f.facing);
+      const carried = f.isBoss && (state.wallets[f.playerIndex]?.shield ?? 0) > 0;
+      if ((f.botType === 'riot' || carried) && !down && f.mode !== 'LADDER') {
+        // A bought shield hangs on the back until the player blocks.
+        const up = !carried || f.action === 'BLOCK' || f.action === 'BLOCKSTUN';
+        const s = W({ x: (up ? 0.45 : -0.32) * f.scale, y: (f.crouching ? 0.65 : 0.95) * f.scale });
+        if (!loose) drawShield(ctx, this.sx(s.x), this.sy(s.y), (up ? 1.3 : 0.95) * f.scale * this.scale, up ? f.facing : -f.facing);
       }
       if (cos?.trail && this.fx && isAlive(f) && attackPhase(f) === 'active') {
         const m = getMove(f.moveId);
@@ -1131,7 +1238,7 @@ export class Renderer {
       }
     });
     ctx.restore();
-    if (isAlive(f) && !loose) this.drawArc(state, f, mem, j, W);
+    if (isAlive(f) && !loose) this.drawArc(state, f, mem, j, W, variant);
     if (f.action === 'GUARDBREAK' || (f.action === 'KNOCKDOWN' && f.grounded)) this.drawStars(W(j.head), f.scale, state.tick);
 
     if (isAlive(f)) this.drawMarkers(state, f, x, y, loose ? null : j, opt, a);
@@ -1165,11 +1272,72 @@ export class Renderer {
     }
   }
 
+  /** Which of a move's animations to show: they take turns from one attack to the next. */
+  private variantOf(f: Fighter, tick: number): number {
+    const m = this.poseMemory.get(f.id);
+    if (!m || tick < m.since) return f.id;
+    if (f.action === 'ATTACK' && !m.key.startsWith(`ATTACK:${f.moveId}:`)) m.attacks++;
+    return m.attacks + f.id;
+  }
+
+  /** The limb that is landing a blow right now: its fist or foot grows for an instant. */
+  private strikeOf(f: Fighter, m: MoveDef | null, variant: number): FigureStyle['strike'] {
+    if (!m || m.shot || attackPhase(f) === 'startup') return null;
+    const kick = kicks(m);
+    if (!kick && m.category === 'weapon' && f.weapon !== 'FISTS') return null;
+    const k = Math.max(0, 1 - Math.max(0, f.actionTick - m.frames.startup - m.frames.active) / 6);
+    const snap = clipFor(m, variant)?.snap;
+    if (k <= 0 || (!kick && !snap && m.category !== 'punch' && m.category !== 'heavy')) return null;
+    return { limb: kick ? 'footF' : snap === 'aB' || m.clip === 'lead_hook' ? 'handB' : 'handF', k: k * Math.min(1, m.hit.damage / 11) };
+  }
+
+  /**
+   * What gives a body weight: it leans into a start and back into a stop, sinks when it lands,
+   * turns round instead of flipping over, and comic hits squash or spin it.
+   */
+  private bodyWeight(state: MatchState, f: Fighter, m: Loose, p: Pose, steps: number): { pose: Pose; tall: number; reacting: boolean } {
+    const tick = state.tick;
+    const air = f.mode === 'AIR';
+    if (!air && m.fall < -3) m.squashV += Math.max(-0.2, m.fall * 0.013);
+    if (air && f.vel.y > 7 && m.fall <= 0) m.squashV += 0.05;
+    m.fall = air ? f.vel.y : 0;
+    for (let i = 0; i < steps; i++) {
+      m.squashV = (m.squashV - m.squash * 0.2) * 0.76;
+      m.squash = Math.max(-0.35, Math.min(0.16, m.squash + m.squashV));
+      m.speed += (f.vel.x - m.speed) * 0.16;
+    }
+    let out = { ...p };
+    let tall = 1 + m.squash * 0.55;
+    const free = f.action === 'NONE' && f.mode === 'GROUND';
+    if (free) {
+      const push = Math.max(-0.4, Math.min(0.3, (f.vel.x - m.speed) * f.facing * 0.1));
+      out.torso += push;
+      out.neck -= push * 0.6;
+    }
+    if (!air) out.drop += Math.max(0, -m.squash) * 0.8;
+    // Acrobatics have the twist in their own motion.
+    if (m.facing !== f.facing) { m.facing = f.facing; m.turnedAt = getMove(f.moveId)?.stunt ? -99 : tick; }
+    const turned = (tick - m.turnedAt + 1) / TURN_TICKS;
+    if (turned < 1 && (free || air) && f.action !== 'ATTACK') out.turn += Math.PI * (1 - turned * turned * (3 - 2 * turned));
+    // Comic reaction: during the hit and on, until the fighter does something.
+    const r = this.fx?.reacts.get(f.id);
+    if (r && r.n !== m.react.n) m.react = { n: r.n, since: tick };
+    const t = tick - m.react.since;
+    let reacting = false;
+    if (r && t >= 0 && t < REACT_TICKS[r.kind] && (f.action === 'HITSTUN' || (free && Math.abs(f.vel.x) < 1.2 && !f.crouching))) {
+      const q = react(r.kind, out, t);
+      out = q.pose;
+      tall *= q.tall;
+      reacting = true;
+    } else if (t > 1 && !air) m.react.since = -99;
+    return { pose: out, tall, reacting };
+  }
+
   private blendedPose(f: Fighter, target: Pose, tick: number): Pose {
     const key = `${f.action}:${f.moveId ?? ''}:${f.mode === 'AIR' ? 'air' : ''}${f.crouching ? 'c' : ''}`;
     let m = this.poseMemory.get(f.id);
     if (!m || tick < m.since) {
-      m = { key, from: target, since: tick, last: target, tick, vel: {}, soft: target };
+      m = { key, from: target, since: tick, last: target, tick, vel: {}, soft: target, attacks: 0 };
       this.poseMemory.set(f.id, m);
     } else if (m.key !== key) {
       m.key = key;
@@ -1179,7 +1347,8 @@ export class Renderer {
     const t = Math.min(1, (tick - m.since) / (FAST_BLEND[f.action] ?? BLEND_TICKS));
     const out = t >= 1 || f.action === 'DEAD' ? target : mixPose(m.from, target, t * t * (3 - 2 * t));
     m.last = out;
-    return this.softBody(m, out, tick, f.action === 'ATTACK' || f.action === 'BLOCK');
+    // Only the blow itself is exact; afterwards the limbs swing on with what speed they have.
+    return this.softBody(m, out, tick, f.action === 'BLOCK' || (f.action === 'ATTACK' && attackPhase(f) !== 'recovery'));
   }
 
   /**
@@ -1190,7 +1359,11 @@ export class Renderer {
   private softBody(m: { tick: number; vel: Partial<Record<keyof Pose, number>>; soft: Pose }, target: Pose, tick: number, exact: boolean): Pose {
     const steps = Math.max(0, Math.min(4, tick - m.tick));
     m.tick = tick;
-    if (exact) { m.soft = { ...target }; m.vel = {}; return target; }
+    if (exact) {
+      if (steps) for (const k of SOFT) m.vel[k] = Math.max(-0.16, Math.min(0.16, ((target[k] - m.soft[k]) / steps) * 0.5));
+      m.soft = { ...target };
+      return target;
+    }
     const out = { ...target };
     for (const k of SOFT) {
       let v = m.vel[k] ?? 0;
@@ -1226,17 +1399,92 @@ export class Renderer {
     return mixJoints(m.last, posed(), t * t * (3 - 2 * t));
   }
 
+  /**
+   * Drawn motion, as in the hand-made stick fights: a limb that covers a lot of ground between two
+   * ticks leaves a smear over the area it swept, acrobatics leave fading copies of the whole
+   * figure. Returns how far each limb has to bend back.
+   */
+  private motion(state: MatchState, f: Fighter, mem: Loose, now: Joints, ghosts: boolean, color: string, alpha: number, side: 1 | -1): FigureStyle['drag'] {
+    const tick = state.tick;
+    const past = mem.past;
+    if (past[past.length - 1]?.tick !== tick) past.push({ tick, j: now, still: f.hitstop > 0 });
+    // Paused or respawned elsewhere: nothing to connect.
+    while (past.length && (tick - past[0].tick > GHOST_TICKS || Math.abs(past[0].j.hip.x - now.hip.x) > 5 || Math.abs(past[0].j.hip.y - now.hip.y) > 5)) past.shift();
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (ghosts) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.5, 0.085 * this.scale);
+      for (const p of past) {
+        const age = tick - p.tick;
+        if (age < 3 || p.tick % 4) continue;
+        ctx.globalAlpha = 0.3 * alpha * (1 - age / (GHOST_TICKS + 1));
+        for (const line of [[p.j.handB, p.j.elbowB, p.j.shoulder, p.j.elbowF, p.j.handF], [p.j.neckTop, p.j.shoulder, p.j.hip], [p.j.footB, p.j.kneeB, p.j.hip, p.j.kneeF, p.j.footF]]) {
+          ctx.beginPath();
+          line.forEach((v, i) => (i ? ctx.lineTo(this.sx(v.x), this.sy(v.y)) : ctx.moveTo(this.sx(v.x), this.sy(v.y))));
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(this.sx(p.j.head.x), this.sy(p.j.head.y), 0.2 * f.scale * this.scale, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    const drag: FigureStyle['drag'] = {};
+    ctx.fillStyle = color;
+    for (const [joint, tip] of LIMBS) {
+      for (let i = Math.max(1, past.length - 3); i < past.length; i++) {
+        const p = past[i - 1];
+        const q = past[i];
+        // How the limb moves against its own body; running along is no smear.
+        const dx = q.j[tip].x - p.j[tip].x - (q.j.hip.x - p.j.hip.x);
+        const dy = q.j[tip].y - p.j[tip].y - (q.j.hip.y - p.j.hip.y);
+        const d = Math.hypot(dx, dy) / Math.max(1, q.tick - p.tick);
+        if (q === past[past.length - 1] && !q.still) {
+          const k = -Math.min(0.55, 0.16 / Math.max(0.01, d));
+          drag[tip] = d < 0.03 ? undefined : { x: dx * k * side, y: dy * k };
+        }
+        if (d < 0.17 * f.scale || q.still) continue;
+        ctx.globalAlpha = Math.min(0.34, d * 0.9) * alpha * (1 - (tick - q.tick) / 3.5);
+        ctx.beginPath();
+        ctx.moveTo(this.sx(p.j[joint].x), this.sy(p.j[joint].y));
+        ctx.lineTo(this.sx(p.j[tip].x), this.sy(p.j[tip].y));
+        // The tip swings in an arc: the outer edge bulges away from the joint.
+        const mx = (p.j[tip].x + q.j[tip].x) / 2;
+        const my = (p.j[tip].y + q.j[tip].y) / 2;
+        const ox = mx - (p.j[joint].x + q.j[joint].x) / 2;
+        const oy = my - (p.j[joint].y + q.j[joint].y) / 2;
+        const out = (d * 0.4) / (Math.hypot(ox, oy) || 1);
+        ctx.quadraticCurveTo(this.sx(mx + ox * out), this.sy(my + oy * out), this.sx(q.j[tip].x), this.sy(q.j[tip].y));
+        ctx.lineTo(this.sx(q.j[joint].x), this.sy(q.j[joint].y));
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return drag;
+  }
+
   /** White-to-colour smear behind a fast strike. */
-  private drawArc(state: MatchState, f: Fighter, mem: Loose, j: Joints, W: (p: Vec) => Vec) {
+  private drawArc(state: MatchState, f: Fighter, mem: Loose, j: Joints, W: (p: Vec) => Vec, variant: number) {
     const m = getMove(f.moveId);
     const phase = attackPhase(f);
     if (m && !m.shot && (phase === 'active' || (phase === 'startup' && f.actionTick >= m.frames.startup - 3))) {
-      const kick = m.category === 'kick' || m.clip.includes('kick') || m.id === 'sweep' || m.id === 'knee';
-      const armed = m.category === 'weapon' && f.weapon !== 'FISTS' && m.id !== 'gun_butt';
+      const kick = kicks(m);
+      const armed = m.category === 'weapon' && f.weapon !== 'FISTS' && m.id !== 'gun_butt' && !kick;
       const back = m.clip === 'jab' || m.clip === 'lead_hook' || m.clip === 'spin_backfist';
-      const p = W(armed ? j.weaponTip : kick ? j.footF : back ? j.handB : j.handF);
+      const end = (q: Joints) => W(armed ? q.weaponTip : kick ? q.footF : back ? q.handB : q.handF);
       if (mem.move !== m.id) { mem.move = m.id; mem.arc = []; }
-      if (mem.arc[mem.arc.length - 1]?.tick !== state.tick) mem.arc.push({ ...p, tick: state.tick });
+      if (mem.arc[mem.arc.length - 1]?.tick !== state.tick && f.hitstop <= 0) {
+        // A fast swing covers a lot of ground in one tick: fill in the curve between two of them.
+        if (mem.arc.length) for (const u of [0.25, 0.5, 0.75]) {
+          const p = poseFor({ ...f, actionTick: f.actionTick - 1 + u }, state.tick, { variant });
+          const q = turnJoints(solveRig(p, f.scale, f.mode === 'GROUND' || f.mode === 'STAIR', WEAPON_LENGTH[f.weapon]), p.turn);
+          mem.arc.push({ ...end(q), tick: state.tick - 1 + u });
+        }
+        mem.arc.push({ ...end(j), tick: state.tick });
+      }
     }
     mem.arc = mem.arc.filter((q) => state.tick - q.tick < 9);
     const arc = mem.arc;
@@ -1306,9 +1554,10 @@ export class Renderer {
         this.line({ x, y }, { x: x + Math.cos(state.tick * 0.4) * 0.2, y: y + Math.sin(state.tick * 0.4) * 0.2 }, 0.07, flash ? '#38bdf8' : '#facc15');
         continue;
       }
-      const muzzle = owner ? ((owner.weapon === 'PISTOL' ? 0.62 : 0.4) + getWeapon(owner.weapon).length) * owner.scale : 0;
+      const muzzle = owner ? ((getWeapon(owner.weapon).cls === 'pistol' ? 0.62 : 0.4) + getWeapon(owner.weapon).length) * owner.scale : 0;
       // Still inside the barrel.
-      if (owner && Math.abs(x - owner.pos.x) < muzzle) continue;
+      const gone = owner ? Math.hypot(x - owner.pos.x, y - muzzleY(owner)) : 0;
+      if (owner && gone < muzzle) continue;
       if (s.move === 'rocket_shot') {
         drawRocket(ctx, this.sx(x), this.sy(y), Math.atan2(-s.vy, s.vx), this.scale);
         this.fx?.rocketSmoke(x - s.vx * 0.03, y - s.vy * 0.03);
@@ -1317,7 +1566,7 @@ export class Renderer {
       const sniper = s.move === 'sniper_shot';
       const tail = sniper ? 0.06 : 0.028;
       // The trail starts at the muzzle, never behind the shooter.
-      const flown = owner ? (Math.abs(x - owner.pos.x) - muzzle) / Math.max(1, Math.abs(s.vx)) : tail;
+      const flown = owner ? (gone - muzzle) / Math.max(1, Math.hypot(s.vx, s.vy)) : tail;
       const back = Math.min(tail, flown);
       const from = { x: x - s.vx * back, y: y - s.vy * back };
       ctx.globalAlpha = 0.45;
@@ -1393,7 +1642,8 @@ export class Renderer {
       ctx.lineTo(cx, crY - r * 0.5); ctx.lineTo(cx + r * 0.5, crY + r * 0.1); ctx.lineTo(cx + r, crY - r * 0.3);
       ctx.lineTo(cx + r, crY + r * 0.5); ctx.closePath(); ctx.fill();
       const full = playerLabel(state, f.playerIndex, this.names);
-      const tag = full.length > 10 ? `${full.slice(0, 9)}…` : full;
+      // In a crowd only people carry their name.
+      const tag = full === 'CPU' && state.config.players.length > 8 ? '' : full.length > 10 ? `${full.slice(0, 9)}…` : full;
       ctx.fillStyle = COLORS.text;
       ctx.fillText(tag, cx + r * 2.3, cy);
     } else {
@@ -1410,6 +1660,7 @@ export class Renderer {
       const loading = f.ammo === 0 ? 1 - Math.max(0, Math.min(1, (f.reloadAt - state.tick) / gun.reloadTicks)) : 0;
       ctx.fillStyle = '#F4D35E';
       if (f.ammo === 0) ctx.fillRect(cx - gw / 2, gy, gw * loading, 2);
+      else if (n > 12) ctx.fillRect(cx - gw / 2, gy, gw * (f.ammo / n), 2.5);
       else for (let i = 0; i < f.ammo; i++) ctx.fillRect(cx - gw / 2 + (gw / n) * i, gy, Math.max(1, gw / n - 1.5), 2.5);
     }
     // Health bar.
@@ -1424,6 +1675,10 @@ export class Renderer {
     if (w && w.armor > 0) {
       ctx.fillStyle = '#93c5fd';
       ctx.fillRect(cx - bw / 2, by - bh * 0.8, bw * (w.armor / SHOP.armor), bh * 0.6);
+    }
+    if (w && w.shield > 0) {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(cx - bw / 2, by - bh * (w.armor > 0 ? 1.7 : 0.8), bw * (w.shield / SHOP.shield), bh * 0.6);
     }
     ctx.restore();
   }
@@ -1543,6 +1798,15 @@ export class Renderer {
     const fs = Math.max(11, Math.min(18, h / 48));
     const pal = opt.palette;
     ctx.textBaseline = 'middle';
+    if (getRoomType(state.config.rules.room).view.scene) {
+      // Room types can have a light floor: the lines at the bottom need a dark ground.
+      const g = ctx.createLinearGradient(0, h - fs * 8, 0, h);
+      g.addColorStop(0, 'rgba(6,8,14,0)');
+      g.addColorStop(0.45, 'rgba(6,8,14,0.72)');
+      g.addColorStop(1, 'rgba(6,8,14,0.88)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, h - fs * 8, w, fs * 8);
+    }
 
     const classic = state.config.rules.objective === 'SIEGE' && state.config.players.length === 2;
     if (classic) {
@@ -1550,7 +1814,7 @@ export class Renderer {
       this.teamPanel(state, 'ATTACKER', 10, 8, panelW, fs, pal.attacker);
       this.teamPanel(state, 'DEFENDER', w - panelW - 10, 8, panelW, fs, pal.defender);
     } else {
-      this.squadPanels(state, fs, pal);
+      this.squadPanels(state, fs, pal, opt);
     }
 
     // Timer.
@@ -1622,9 +1886,9 @@ export class Renderer {
 
     // Player footers: online only this player's; both slots in two-player matches, otherwise the (up to two) humans.
     const players = state.config.players;
-    const footers = opt.you !== undefined ? [opt.you]
+    const footers = opt.you !== undefined ? (opt.you < 0 ? [] : [opt.you])
       : players.length <= 2 ? players.map((_, i) => i) : players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0).slice(0, 2);
-    footers.forEach((p, side) => { this.playerFooter(state, p, side as 0 | 1, fs, opt); this.toolBar(state, p, side as 0 | 1, fs, opt); });
+    footers.forEach((p, side) => { this.playerFooter(state, p, side as 0 | 1, fs, opt); this.toolBar(state, p, side as 0 | 1, fs, opt); this.gearPanel(state, p, side as 0 | 1, fs, opt); this.buyPanel(state, p, side as 0 | 1, footers.length > 1, fs, opt); });
 
     // Banners.
     for (const b of opt.banners) {
@@ -1647,6 +1911,8 @@ export class Renderer {
       }
       ctx.globalAlpha = 1;
     }
+
+    if (opt.mouse) this.crosshair(state, opt, fs);
 
     if (opt.showFps || opt.debug) {
       ctx.font = `12px monospace`;
@@ -1686,7 +1952,7 @@ export class Renderer {
     ctx.fillRect(barX, barY, barW * (boss.hp / boss.maxHp), fs * 0.9);
     ctx.font = `700 ${fs * 0.75}px system-ui, sans-serif`;
     ctx.fillStyle = COLORS.text;
-    const bossText = isAlive(boss) ? `${Math.ceil(boss.hp)}/${boss.maxHp}` : `KO — respawn ${Math.max(0, Math.ceil((boss.respawnAt - state.tick) / 60))}`;
+    const bossText = isAlive(boss) ? `${Math.ceil(boss.hp)}/${boss.maxHp}` : downText(state, boss);
     ctx.fillText(bossText, barX + 6, barY + fs * 0.47);
 
     // Stamina (green) and energy (violet) gauges.
@@ -1722,7 +1988,7 @@ export class Renderer {
   }
 
   /** Generic team panels: teams alternate left/right; each boss gets a health row and squad pips. */
-  private squadPanels(state: MatchState, fs: number, pal: Palette) {
+  private squadPanels(state: MatchState, fs: number, pal: Palette, opt: RenderOptions) {
     const ctx = this.ctx;
     const w = this.w;
     const pw = Math.min(w * 0.3, 380);
@@ -1733,8 +1999,10 @@ export class Renderer {
       const y = colY[side];
       const color = teamColor(pal, team);
       const bosses = state.fighters.filter((f) => f.isBoss && f.team === team);
-      const rowH = fs * 1.55;
-      const ph = fs * 1.6 + bosses.length * rowH + fs * 0.3;
+      const big = bosses.length > 4;
+      const perRow = 8;
+      const rowH = big ? fs * 1.05 : fs * 1.55;
+      const ph = fs * 1.6 + (big ? Math.ceil(bosses.length / perRow) : bosses.length) * rowH + fs * 0.3;
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
       roundRect(ctx, x, y, pw, ph, 8);
       ctx.fill();
@@ -1746,7 +2014,26 @@ export class Renderer {
       ctx.textAlign = 'right';
       ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
       ctx.fillText(String(Math.floor(state.score[team])), x + pw - 10, y + fs * 0.85);
-      bosses.forEach((b, i) => {
+      if (big) {
+        // Large teams: one small cell per player, filled by health.
+        ctx.textAlign = 'left';
+        ctx.font = `700 ${fs * 0.7}px system-ui, sans-serif`;
+        ctx.fillStyle = COLORS.text;
+        ctx.fillText(`${bosses.filter((b) => isAlive(b)).length}/${bosses.length} standing`, x + pw * 0.42, y + fs * 0.85);
+        const cw = (pw - 20 - (perRow - 1) * 4) / perRow;
+        bosses.forEach((b, i) => {
+          const cx = x + 10 + (i % perRow) * (cw + 4);
+          const cy = y + fs * 1.6 + Math.floor(i / perRow) * rowH;
+          ctx.fillStyle = '#1f2937';
+          ctx.fillRect(cx, cy, cw, fs * 0.75);
+          ctx.fillStyle = color;
+          if (isAlive(b)) ctx.fillRect(cx, cy, cw * (b.hp / b.maxHp), fs * 0.75);
+          if (b.playerIndex === opt.you) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(cx, cy, cw, fs * 0.75); }
+          ctx.fillStyle = isAlive(b) ? COLORS.text : '#9ca3af';
+          ctx.font = `700 ${fs * 0.5}px system-ui, sans-serif`;
+          ctx.fillText(isAlive(b) ? playerLabel(state, b.playerIndex, this.names) : '✕', cx + 3, cy + fs * 0.4, cw - 6);
+        });
+      } else bosses.forEach((b, i) => {
         const ry = y + fs * 1.6 + i * rowH;
         const barX = x + 10;
         const barW = pw - 20;
@@ -1764,7 +2051,7 @@ export class Renderer {
         if (!isAlive(b)) {
           ctx.fillStyle = COLORS.text;
           ctx.font = `700 ${fs * 0.5}px system-ui, sans-serif`;
-          ctx.fillText(`KO — respawn ${Math.max(0, Math.ceil((b.respawnAt - state.tick) / 60))}`, barX + 4, ry + fs * 0.93);
+          ctx.fillText(downText(state, b), barX + 4, ry + fs * 0.93);
         }
       });
       colY[side] += ph + 6;
@@ -1780,6 +2067,7 @@ export class Renderer {
     if (rules.objective === 'TRAINING') line2 = '';
     else if (rules.scoreLimit > 0) line2 = `FIRST TO ${rules.scoreLimit}`;
     else line2 = 'MOST POINTS WINS';
+    if (state.rounds) line2 = `ROUND ${state.rounds.n} · FIRST TO ${rules.scoreLimit} · ${state.rounds.phase === 'BUY' ? (rules.arms === 'RANDOM' ? 'GET READY' : 'BUY TIME') : state.rounds.phase === 'LIVE' ? 'FIGHT' : 'ROUND OVER'}`;
     if (rules.objective === 'CTF') line2 = `CAPTURE ${rules.scoreLimit}`;
     const items = state.teams.map((t) => ({ text: `${TEAM_SHAPE[t]} ${Math.floor(state.score[t])}`, color: teamColor(pal, t) }));
     if (rules.objective === 'TRAINING') {
@@ -1790,7 +2078,7 @@ export class Renderer {
     const gap = fs * 1.2;
     const widths = items.map((it) => ctx.measureText(it.text).width);
     const total = widths.reduce((a, b) => a + b, 0) + gap * (items.length - 1);
-    const bw = Math.max(total + fs * 1.6, fs * 9);
+    const bw = Math.max(total + fs * 1.6, fs * (state.rounds ? 16 : 9));
     const extraRow = rules.objective === 'CTF' || (rules.objective === 'TERRITORY' && zones.length > 0);
     const bh = fs * (line2 ? 2.2 : 1.5) + (extraRow ? fs * 1.1 : 0);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -1836,6 +2124,7 @@ export class Renderer {
   private toolBar(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {
     const L = opt.controlHints ? opt.controlHints[player] : null;
     const w = state.wallets[player];
+    if (L && state.rounds) { this.roundBar(state, player, side, fs, opt); return; }
     if (!L || !w || !shopOpen(state)) return;
     const ctx = this.ctx;
     const x = side === 0 ? 12 : this.w - 12;
@@ -1846,14 +2135,14 @@ export class Renderer {
     const others = TOOLS.filter((o, i) => i !== w.pick && !o.instant && w.bag[i] > 0).length;
     const secs = (until: number, icon: string) => (until > state.tick ? ` ${icon}${Math.ceil((until - state.tick) / 60)}s` : '');
     const text = `🪙 ${w.coins} · [${L.shop}] shop${inPrep(state) ? '' : ' · '}${has ? `[${L.useTool}] ${t.icon} ${t.name} ×${w.bag[w.pick]}${others ? ` · [${L.nextTool}] next tool` : ''}` : inPrep(state) ? '' : 'bag empty'}`
-      + secs(w.hasteUntil, '🥤') + secs(w.glovesUntil, '🥊') + secs(w.ammoUntil, '🔋') + (w.armor > 0 ? ` · 🦺 ${Math.ceil(w.armor)}` : '');
+      + secs(w.hasteUntil, '🥤') + secs(w.glovesUntil, '🥊') + secs(w.ammoUntil, '🔋') + (w.armor > 0 ? ` · 🦺 ${Math.ceil(w.armor)}` : '') + (w.shield > 0 ? ` · 🛡️ ${Math.ceil(w.shield)}` : '');
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.textBaseline = 'middle';
     ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
     ctx.fillStyle = '#fde68a';
     ctx.fillText(text, x, y);
 
-    const shop = opt.shops?.[player];
+    const shop = opt.panels?.[player]?.shop;
     if (!shop?.open) return;
     const items = BattleShop.items(state, player);
     const row = fs * 1.75;
@@ -1884,7 +2173,7 @@ export class Renderer {
       ctx.fillStyle = can === 'yes' ? COLORS.text : '#6b7280';
       ctx.textAlign = 'left';
       ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
-      ctx.fillText(`${(n + 1) % 10}  ${it.icon} ${it.name}${w.bag[i] ? ` ×${w.bag[i]}` : ''}`, px + fs, ry);
+      ctx.fillText(`${n < 10 ? (n + 1) % 10 : ' '}  ${it.icon} ${it.name}${w.bag[i] ? ` ×${w.bag[i]}` : ''}`, px + fs, ry);
       ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
       ctx.fillText(it.text, px + fs * 11, ry, pw - fs * 15);
       ctx.textAlign = 'right';
@@ -1895,6 +2184,209 @@ export class Renderer {
     ctx.fillStyle = COLORS.muted;
     ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
     ctx.fillText(`${L.jumpClimb.split(' / ')[0]}/${L.down.split(' / ')[0]} choose · ${L.punch} buy · ${L.shop} close. The fight goes on!`, px + fs, py + ph - fs * 0.6);
+  }
+
+  /** Round matches: money, the weapons in the pockets and the tool. */
+  private roundBar(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {
+    const ctx = this.ctx;
+    const L = opt.controlHints![player]!;
+    const w = state.wallets[player];
+    const own = state.rounds!.own[player] ?? [];
+    const held = state.fighters.find((f) => f.isBoss && f.playerIndex === player)?.weapon;
+    const x = side === 0 ? 12 : this.w - 12;
+    const y = this.h - fs * (opt.showHints ? 3.6 : 2.5);
+    const t = TOOLS[w.pick];
+    const parts = own.flatMap((id, i) => (id ? [{ text: `${i + 1} ${getWeapon(id).name}`, on: id === held }] : []));
+    const text = [
+      ...(state.config.rules.arms === 'RANDOM' ? [] : [{ text: `$${w.coins}`, on: true }]), ...parts, { text: '4 Fists', on: held === 'FISTS' },
+      ...(w.bag[w.pick] > 0 && !t.instant ? [{ text: `[${L.useTool}] ${t.icon} ×${w.bag[w.pick]}`, on: false }] : []),
+      ...(w.armor > 0 ? [{ text: `🦺 ${Math.ceil(w.armor)}`, on: false }] : []),
+      ...(w.shield > 0 ? [{ text: `🛡️ ${Math.ceil(w.shield)} [${L.block}]`, on: false }] : []),
+    ];
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = `800 ${fs * 0.9}px system-ui, sans-serif`;
+    const gap = fs * 0.6;
+    const wide = text.map((p) => ctx.measureText(p.text).width + fs);
+    let px = side === 0 ? x : x - wide.reduce((a, b) => a + b + gap, -gap);
+    text.forEach((p, i) => {
+      ctx.fillStyle = p.on ? 'rgba(251,191,36,0.9)' : 'rgba(0,0,0,0.6)';
+      roundRect(ctx, px, y - fs * 0.75, wide[i], fs * 1.5, 5);
+      ctx.fill();
+      ctx.fillStyle = p.on ? '#111827' : COLORS.text;
+      ctx.fillText(p.text, px + fs / 2, y);
+      px += wide[i] + gap;
+    });
+  }
+
+  /** The buy menu of a round match. */
+  private buyPanel(state: MatchState, player: number, side: 0 | 1, half: boolean, fs: number, opt: RenderOptions) {
+    const L = opt.controlHints?.[player];
+    const menu = opt.panels?.[player]?.menu;
+    if (!L || !menu) return;
+    menu.hits = [];
+    if (!menu.open || !state.rounds) return;
+    const ctx = this.ctx;
+    const pages = BuyMenu.pages(state);
+    const items = BuyMenu.items(state, player, menu.page);
+    const pw = Math.min(this.w * (half ? 0.48 : 0.8), fs * 50);
+    const row = Math.min(fs * 2, (this.h * 0.66 - fs * 5) / Math.max(pages.length, 12));
+    const ph = row * Math.max(pages.length, 12) + fs * 5;
+    const px = half ? (side === 0 ? 8 : this.w - pw - 8) : (this.w - pw) / 2;
+    const py = Math.max(8 + fs * 7, (this.h - ph) * 0.55);
+    const tabW = Math.min(pw * 0.32, fs * 12);
+    const coins = state.wallets[player].coins;
+    ctx.fillStyle = 'rgba(10,13,22,0.93)';
+    roundRect(ctx, px, py, pw, ph, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = `900 ${fs * 1.15}px system-ui, sans-serif`;
+    ctx.fillText(`BUY · ${Math.ceil(state.rounds.left / 60)}s`, px + fs, py + fs * 1.3);
+    ctx.textAlign = 'right';
+    ctx.fillText(`$${coins}`, px + pw - fs, py + fs * 1.3);
+    const top = py + fs * 2.6;
+    const over = (x: number, y: number, w: number) => !!opt.mouse && opt.mouse.x >= x && opt.mouse.x < x + w && opt.mouse.y >= y && opt.mouse.y < y + row;
+    ctx.textAlign = 'left';
+    pages.forEach((p, i) => {
+      const y = top + i * row;
+      menu.hits.push({ x: px + 4, y, w: tabW - 4, h: row, page: i, item: -1 });
+      if (i === menu.page || over(px + 4, y, tabW - 4)) {
+        ctx.fillStyle = i === menu.page ? 'rgba(251,191,36,0.3)' : 'rgba(255,255,255,0.1)';
+        ctx.fillRect(px + 4, y, tabW - 4, row - 2);
+      }
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `700 ${fs * 0.82}px system-ui, sans-serif`;
+      ctx.fillText(`${i < 10 ? (i + 1) % 10 : ' '}  ${p.icon} ${p.name}`, px + fs * 0.8, y + row / 2, tabW - fs);
+    });
+    const ix = px + tabW + fs * 0.5;
+    const iw = pw - tabW - fs;
+    const slots = Math.max(pages.length, 12);
+    // More fighting methods than fit: show the part around the chosen one.
+    const first = Math.max(0, Math.min(items.length - slots, menu.item - Math.floor(slots / 2)));
+    items.slice(first, first + slots).forEach((it, k) => {
+      const i = first + k;
+      const y = top + k * row;
+      menu.hits.push({ x: ix, y, w: iw, h: row, page: menu.page, item: i });
+      if (i === menu.item || over(ix, y, iw)) {
+        ctx.fillStyle = i === menu.item ? 'rgba(56,189,248,0.28)' : 'rgba(255,255,255,0.1)';
+        ctx.fillRect(ix, y, iw, row - 2);
+      }
+      const can = it.state === 'yes';
+      ctx.globalAlpha = can || it.state === 'own' ? 1 : 0.45;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillText(`${i < 10 ? (i + 1) % 10 : ' '}  ${it.weapon ? '' : `${it.icon} `}${it.name}`, ix + fs * 0.5, y + row / 2, iw * 0.42);
+      if (it.weapon) {
+        const def = getWeapon(it.weapon);
+        const size = Math.min((iw * 0.26) / (def.length + 0.1), row * 1.9);
+        // Dark metal needs a light ground.
+        ctx.fillStyle = '#7b869c';
+        roundRect(ctx, ix + iw * 0.44, y + 1, iw * 0.36, row - 4, 4);
+        ctx.fill();
+        drawWeapon(ctx, it.weapon, ix + iw * 0.52, y + row * 0.42, 0, size, 1, null);
+      } else if (it.text) {
+        ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
+        ctx.fillText(it.text, ix + iw * 0.36, y + row / 2, iw * 0.46);
+      }
+      ctx.textAlign = 'right';
+      ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillStyle = it.state === 'own' ? '#4ade80' : can ? '#fde68a' : '#f87171';
+      ctx.fillText(it.state === 'own' ? 'YOURS' : it.price ? `$${it.price}` : 'FREE', ix + iw - fs * 0.5, y + row / 2);
+      ctx.globalAlpha = 1;
+    });
+    ctx.textAlign = 'left';
+    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    const w = items[menu.item]?.weapon;
+    const d = w ? getWeapon(w) : null;
+    const shot = d && getMove(TRIGGER_MOVE[d.base] ?? '');
+    const pellets = w && shot ? pelletsOf(w, shot) : 1;
+    ctx.fillStyle = COLORS.text;
+    const kos = d ? ` · KO bonus $${d.cls === 'knife' ? ROUNDS.knifeKo : ROUNDS.ko}` : '';
+    ctx.fillText(d ? (d.gun ? `Damage ${Math.round(d.gun.damage)}${pellets > 1 ? ` × ${pellets}` : ''} · ${Math.round(3600 / d.gun.rate)} shots a minute · ${d.gun.mag} rounds · reload ${(d.gun.reloadTicks / 60).toFixed(1)} s${kos}` : `Damage ×${(d.melee?.damage ?? 1).toFixed(2)} · length ${d.length.toFixed(2)}${kos}`) : items[menu.item]?.text ?? '', px + fs, py + ph - fs * 1.75, pw - fs * 2);
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText(`Mouse: click to buy · Keys: ${L.move} class · ${L.jumpClimb.split(' / ')[0]}/${L.down.split(' / ')[0]} choose · ${L.punch} buy${half ? '' : ' · or two number keys'} · ${L.shop} close`, px + fs, py + ph - fs * 0.75, pw - fs * 2);
+  }
+
+  /** Crosshair at the mouse, wider while the shot is less exact; before the first click a hint. */
+  private crosshair(state: MatchState, opt: RenderOptions, fs: number) {
+    const m = opt.mouse!;
+    const ctx = this.ctx;
+    const p = opt.you ?? opt.follow?.[0] ?? state.config.players.findIndex((o) => o.controller === 'HUMAN');
+    const f = state.fighters.find((o) => o.isBoss && o.playerIndex === p);
+    if (!f || state.phase === 'ENDED' || opt.panels?.[p]?.menu.hovers(m)) return;
+    const gun = gunOf(f.weapon);
+    if (!m.active) {
+      if (!gun || !opt.showHints || !isAlive(f)) return;
+      ctx.textAlign = 'center';
+      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('🖱 Click to aim and shoot with the mouse', this.w / 2, this.h - fs * 5.6);
+      return;
+    }
+    const wide = gun ? fs * 0.45 + Math.min(1.2, Math.abs(f.vel.x) * 0.1 + (f.grounded ? 0 : 0.5) + (this.loose.get(f.id)?.recoil ?? 0) * 0.6) * fs * 0.6 : fs * 0.35;
+    const empty = !!gun && f.ammo <= 0;
+    for (const [color, width] of [['rgba(0,0,0,0.8)', 4.5], [empty ? '#f87171' : '#a7f3d0', 2]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(m.x + dx * wide, m.y + dy * wide); ctx.lineTo(m.x + dx * (wide + fs * 0.6), m.y + dy * (wide + fs * 0.6)); }
+      if (empty) { ctx.moveTo(m.x + fs * 1.5, m.y); ctx.arc(m.x, m.y, fs * 1.5, 0, Math.PI * 2 * (1 - Math.max(0, Math.min(1, (f.reloadAt - state.tick) / gun!.reloadTicks)))); }
+      ctx.stroke();
+    }
+    ctx.fillStyle = empty ? '#f87171' : '#a7f3d0';
+    ctx.fillRect(m.x - 1, m.y - 1, 2, 2);
+  }
+
+  /** The open gear panel: method, weapon, gun or bare hands. */
+  private gearPanel(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {
+    const L = opt.controlHints?.[player];
+    const gear = opt.panels?.[player]?.gear;
+    if (!L || !gear?.open) return;
+    const ctx = this.ctx;
+    const rows = gear.view(state, player);
+    const row = fs * 1.9;
+    const pw = Math.min(this.w * 0.44, fs * 25);
+    const ph = row * rows.length + fs * 3.8;
+    const px = side === 0 ? 72 : this.w - pw - 72;
+    const py = Math.max(this.h * 0.19, 8 + fs * 9.5); // under the team panel: the fighters stay visible
+    ctx.fillStyle = 'rgba(10,13,22,0.9)';
+    roundRect(ctx, px, py, pw, ph, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+    ctx.fillText('GEAR', px + fs, py + fs * 1.1);
+    rows.forEach((r, n) => {
+      const ry = py + fs * 2.9 + n * row;
+      if (n === gear.cursor) {
+        ctx.fillStyle = 'rgba(56,189,248,0.2)';
+        ctx.fillRect(px + 4, ry - row / 2, pw - 8, row);
+      }
+      ctx.textAlign = 'left';
+      ctx.fillStyle = r.active ? COLORS.text : COLORS.muted;
+      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.fillText(`${n + 1}  ${r.name}`, px + fs, ry);
+      ctx.fillText(`‹ ${r.icon} ${r.item} ›`, px + fs * 9, ry, pw - fs * 14);
+      if (r.active) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#4ade80';
+        ctx.fillText('IN USE', px + pw - fs, ry);
+      }
+    });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.fillText(`${L.jumpClimb.split(' / ')[0]}/${L.down.split(' / ')[0]} choose · ${L.punch} next · ${L.kick} previous · ${L.gear} close. The fight goes on!`, px + fs, py + ph - fs * 0.7, pw - fs * 2);
   }
 
   /** Trap time: the trap shelf of a defender, or how to fly the drone. */
@@ -1970,8 +2462,8 @@ export class Renderer {
       : r.left > 0 ? `[${L.addBot}] add ${getBotType(r.pick).icon} ${getBotType(r.pick).name}${wait > 0 ? ` in ${wait}s` : ''} (${r.left} left) · [${L.nextBot}] change type` : 'No reinforcements left';
     const main = ctrl === 'CPU'
       ? `CPU · ${teamLabel(state, boss.team, this.names)}${squadText} · ${weapon}`
-      : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''}${boss.style && boss.style !== 'street' ? ` · ${getStyle(boss.style).name.toUpperCase()}` : ''} · ${weapon}`;
-    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.block} block · ${L.dodge} dodge${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
+      : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''}${boss.style && boss.style !== 'street' ? ` · ${getStyle(boss.style).name.toUpperCase()}` : ''} · ${weapon}${L ? ` · [${L.gear}] ${state.rounds ? 'next weapon' : 'change gear'}` : ''}`;
+    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.punch}+${L.kick} flip over · ${L.block} block · ${L.dodge} dodge${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
     const x = side === 0 ? 12 : this.w - 12;
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
@@ -1991,11 +2483,18 @@ export class Renderer {
   }
 }
 
+const downText = (state: MatchState, f: Fighter) => (state.rounds ? 'OUT' : `KO — respawn ${Math.max(0, Math.ceil((f.respawnAt - state.tick) / 60))}`);
+
 /** World joints from rig joints. */
 function mapAll(j: Joints, fn: (p: Vec) => Vec): Joints {
   const out = { weaponAngle: j.weaponAngle } as Joints;
   for (const k of Object.keys(j) as (keyof Joints)[]) if (k !== 'weaponAngle') out[k] = fn(j[k]);
   return out;
+}
+
+/** Moves that strike with a leg. */
+function kicks(m: MoveDef | null): boolean {
+  return !!m && (m.category === 'kick' || m.clip.includes('kick') || KICK_MOVES.has(m.id));
 }
 
 function moodOf(f: Fighter, weak: boolean, cheering: boolean): Mood {

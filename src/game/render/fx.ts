@@ -1,3 +1,4 @@
+import type { React } from '../combat/types';
 import { TUNING } from '../config/tuning';
 import type { AABB, WeaponId } from '../sim/types';
 
@@ -21,6 +22,8 @@ export class Fx {
   markers: Marker[] = [];
   bursts: Burst[] = [];
   props: Prop[] = [];
+  /** Last comic reaction per fighter; `n` tells the renderer that a new one began. */
+  readonly reacts = new Map<number, { kind: React; n: number }>();
   private shakePower = 1;
   shakeTime = 0;
   shakeEnabled = true;
@@ -43,6 +46,15 @@ export class Fx {
     if (heavy) this.shake(1);
   }
 
+  react(fighter: number, kind: React) {
+    this.reacts.set(fighter, { kind, n: (this.reacts.get(fighter)?.n ?? 0) + 1 });
+  }
+
+  /** Teeth, seen leaving. */
+  teeth(x: number, y: number, dir: number) {
+    for (let i = 0; i < 3; i++) this.spawn(x, y, dir * (2 + Math.random() * 5), 3 + Math.random() * 4, 0.8, '#f8fafc', 0.075);
+  }
+
   private shake(power: number) {
     if (!this.shakeEnabled) return;
     this.shakePower = this.shakeTime > 0 ? Math.max(this.shakePower, power) : power;
@@ -56,14 +68,18 @@ export class Fx {
     this.marker(x + (Math.random() - 0.5) * 0.5, y, blocked ? 'BLOCK' : `-${n}`, blocked ? '#7dd3fc' : n >= 12 ? '#ff5533' : '#ffd166', 0.7, blocked ? 0.3 : 0.34 + Math.min(0.3, n / 60));
   }
 
+  /** Words and numbers at once; crowded battles show fewer. */
+  maxMarkers = 28;
+
   /** Comic-book word on a big hit. */
   word(x: number, y: number, text?: string, color = '#fde047') {
-    this.marker(x, y, text ?? pick(HIT_WORDS), color, 0.65, 0.62, (Math.random() - 0.5) * 0.5);
+    const say = text ?? pick(HIT_WORDS);
+    this.marker(x, y, say, color, 0.65, 0.62 * Math.min(1, 9 / say.length) ** 0.7, (Math.random() - 0.5) * 0.5);
   }
 
   private marker(x: number, y: number, text: string, color: string, life: number, size: number, tilt = 0) {
     this.markers.push({ x, y, text, color, life, max: life, size, tilt });
-    if (this.markers.length > 28) this.markers.shift();
+    if (this.markers.length > this.maxMarkers) this.markers.shift();
   }
 
   /** Muzzle flash, smoke and a spent case. */
@@ -206,6 +222,7 @@ export class Fx {
 
   clear() {
     for (const p of this.pool) p.active = false;
+    this.reacts.clear();
     this.markers = [];
     this.bursts = [];
     this.props = [];

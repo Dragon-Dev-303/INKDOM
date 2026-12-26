@@ -49,7 +49,15 @@ The game works fully without Supabase. Only saving match stats and feedback need
 | Squad command FOLLOW → HOLD → ATTACK | Q | Num Enter (or P) |
 | Pause / Mute | Esc / M | Esc / M |
 
+**Attacks.** Every weapon and gun has at least five attacks: plain, forward, down, in the air and heavy (`src/game/combat/armedMoves.ts`, table in [docs/CONTROLS.md](docs/CONTROLS.md)). `npx tsx scripts/weapon-balance.ts 8 1` measures them.
+
+**Movement.** Poses and timing: `src/game/anim/` (stances and strikes in `authored.ts` and `armed.ts`, idle rhythm in `idle.ts`); planted feet: `render/footwork.ts`; comic reactions: `render/reactions.ts`.
+
 **Weapons.** Six melee weapons (sword, iron bar, baseball bat, sledgehammer, spear, frying pan) and five guns (pistol, SMG, shotgun, sniper rifle, rocket launcher), all on the weapon button. Bullets are ducked by crouching, blocked by guarding and stopped by closed doors; an empty gun is a club until it reloads by itself. Items: `src/game/config/weapons.ts`; strikes and shots: `src/game/combat/moves.ts`; bullets: `src/game/sim/shots.ts`.
+
+**Changing gear.** Every player can change fighting method, weapon or gun, or go bare-handed, at any time in a battle: C (solo and online), 2 (player 1) or Num . (player 2). Rules: `src/game/sim/gear.ts`.
+
+**Room types.** Ten special rooms (Fight Club, Moon, Ice, Blackout, Titans…) with their own rules and scenery: `src/game/config/rooms.ts`, `src/game/render/roomArt.ts`.
 
 **Battle shop.** Coins are for one battle only and have nothing to do with the points shop. Each player starts with 100, spends them before the fight or during it, and earns more from knockouts, broken doors and time. Solo keys: B shop, H use tool, N next tool. Prices and effects: `src/game/config/tools.ts`; rules: `src/game/sim/tools.ts`.
 
@@ -59,7 +67,7 @@ The game works fully without Supabase. Only saving match stats and feedback need
 
 **Emotions.** Avatars at the screen edge open a picker with eight animated emoticons (T, then 1 to 8, when alone at the keyboard). List: `src/game/config/emotes.ts`; art: `src/game/render/emoteArt.ts`.
 
-**Sky Flag.** Capture the flag for real players only (`playersOnly` in the mode registry), on a free-form map without floors (`src/game/level/skyflag.ts`): two on one keyboard, or up to 4 v 4 on the home network or online.
+**Sky Flag.** Capture the flag for real players only (`playersOnly` in the mode registry), on a free-form map without floors (`src/game/level/skyflag.ts`): two on one keyboard, or up to 16 v 16 on the home network or online.
 
 **Ropes and ladders.** Every floor has one through a hatch to the floor above (`src/game/level/ropes.ts`). Only bosses and bots with `climbs` (Special Forces) can take it past a locked door. The rooftop flag stays chained until the last door is broken. Bot types: `src/game/config/botTypes.ts`.
 
@@ -157,7 +165,7 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 
 | Category | Modes | Objective |
 |---|---|---|
-| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All | Deathmatch: KOs score, score limit or leader at time-out |
+| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Showdown | Deathmatch: KOs score, score limit or leader at time-out. Showdown: rounds with one life, money and weapons |
 | Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War | Rooftop flag hold; flag runs; zone control; big-squad war score |
 | Practice & Custom | Player vs AI, Training Mode, Custom Battle Room | Difficulty choice; dummies with no timer; every setting open |
 
@@ -165,6 +173,7 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 |---|---|
 | Mode data (rules, layouts, battlefields, durations, score limits, AI, matchmaking, rewards) | `src/game/modes/registry.ts` |
 | Choices → `MatchConfig`, validation (shared by client and server) | `src/game/modes/build.ts` |
+| Arsenal: 9 types with 11 weapons each; round mode rules | `src/game/config/arsenal.ts`, `src/game/config/rounds.ts`, `src/game/sim/rounds.ts` |
 | XP rewards (pure; server computes online XP) and local career | `src/game/modes/rewards.ts`, `src/game/career.ts` |
 | Objective rules (siege, deathmatch, CTF, territory, training) | `src/game/sim/objectives.ts` |
 | Battlefields: Tower, Ink Pit, Foundry Yard, Market District | `src/game/level/building.ts`, `src/game/level/maps.ts` |

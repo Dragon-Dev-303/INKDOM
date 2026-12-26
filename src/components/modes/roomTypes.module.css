@@ -1,0 +1,95 @@
+/* Room types: every type has its own scene (.art) and lettering (.name), keyed by data-room. */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 10px; }
+.card {
+  appearance: none; display: flex; flex-direction: column; padding: 0; overflow: hidden; text-align: left; cursor: pointer;
+  background: #10141d; border: 2px solid #2b3242; border-radius: 12px; color: var(--text); font: inherit;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.card:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--room); }
+.card:focus-visible { outline: 2px solid var(--room); outline-offset: 2px; }
+.card[aria-pressed='true'] { border-color: var(--room); box-shadow: 0 0 0 1px var(--room), 0 6px 22px -8px var(--room); }
+.card:disabled { cursor: not-allowed; }
+.card:disabled:not([aria-pressed='true']) { opacity: 0.45; }
+.art { position: relative; display: block; height: 84px; overflow: hidden; background-size: cover; }
+.icon { position: absolute; right: 8px; bottom: 4px; font-size: 30px; line-height: 1.2; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6)); }
+.body { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 11px; }
+.name { font-size: 15px; font-weight: 900; color: var(--room); line-height: 1.2; }
+.tag { font-size: 12px; line-height: 1.35; color: var(--muted); }
+.rules { margin-top: 10px; padding: 10px 14px; border-left: 3px solid var(--room); background: #10141d; border-radius: 0 10px 10px 0; font-size: 13px; }
+.rules ul { margin: 4px 0 0; padding-left: 18px; color: #d1d5db; }
+.tagChip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--room); color: var(--room); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.banner { position: relative; overflow: hidden; border-radius: 12px; border: 1px solid var(--room); margin: 0 0 14px; }
+.banner .art { position: absolute; inset: 0; height: auto; }
+.bannerText { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 26px 18px 14px; background: linear-gradient(180deg, transparent, rgba(5, 7, 12, 0.88) 55%); }
+.banner .name { font-size: 26px; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8); }
+.bannerRules { font-size: 13px; color: #f3f4f6; }
+
+/* ---------- lettering ---------- */
+[data-room='fightclub'] .name { font-family: Impact, 'Arial Narrow', sans-serif; font-weight: 400; letter-spacing: 0.06em; text-transform: uppercase; }
+[data-room='dojo'] .name { font-family: Georgia, 'Times New Roman', serif; font-style: italic; }
+[data-room='western'] .name { font-family: Rockwell, 'Courier New', serif; letter-spacing: 0.08em; text-transform: uppercase; }
+[data-room='moon'] .name { font-family: 'Trebuchet MS', sans-serif; font-weight: 400; letter-spacing: 0.2em; text-transform: uppercase; }
+[data-room='ice'] .name { font-weight: 300; letter-spacing: 0.1em; }
+[data-room='neon'] .name { font-family: 'Trebuchet MS', sans-serif; font-style: italic; text-shadow: 0 0 10px var(--room); }
+[data-room='blackout'] .name { font-family: Consolas, 'Courier New', monospace; letter-spacing: 0.12em; }
+[data-room='inferno'] .name { font-family: Impact, 'Arial Narrow', sans-serif; font-weight: 400; font-style: italic; letter-spacing: 0.04em; }
+[data-room='titans'] .name { font-family: Georgia, serif; text-transform: uppercase; letter-spacing: 0.1em; }
+
+/* ---------- scenes ---------- */
+[data-room='classic'] .art {
+  background:
+    linear-gradient(#20263a, #20263a) 6% 100% / 16% 52% no-repeat, linear-gradient(#2a3150, #2a3150) 26% 100% / 14% 74% no-repeat,
+    linear-gradient(#20263a, #20263a) 50% 100% / 20% 44% no-repeat, linear-gradient(#2a3150, #2a3150) 74% 100% / 13% 64% no-repeat,
+    radial-gradient(circle at 84% 24%, #fef3c7 0 9px, transparent 10px), linear-gradient(#1b1f2a, #39425e);
+}
+[data-room='fightclub'] .art {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 15px, rgba(239, 68, 68, 0.65) 15px 17px) 0 100% / 100% 54px no-repeat,
+    conic-gradient(from 160deg at 25% -10%, transparent 0 8deg, rgba(255, 240, 200, 0.4) 14deg 24deg, transparent 32deg),
+    conic-gradient(from 170deg at 72% -10%, transparent 0 8deg, rgba(255, 240, 200, 0.35) 14deg 24deg, transparent 32deg), linear-gradient(#160a0d, #4b1a21);
+}
+[data-room='dojo'] .art {
+  background:
+    radial-gradient(circle, #f9a8d4 0 3px, transparent 4px) 0 0 / 41px 33px, radial-gradient(circle, #fff1f5 0 2px, transparent 3px) 12px 9px / 53px 29px,
+    linear-gradient(#a83246, #a83246) 50% 34% / 84px 6px no-repeat, linear-gradient(#a83246, #a83246) 50% 52% / 66px 4px no-repeat,
+    linear-gradient(90deg, #a83246 7px, transparent 7px 49px, #a83246 49px) 50% 100% / 56px 56px no-repeat,
+    radial-gradient(circle at 50% 62%, #ffe4d6 0 30px, transparent 31px), linear-gradient(#6a3560, #e08f9f);
+}
+[data-room='western'] .art {
+  background:
+    linear-gradient(#8f6238, #8f6238) 0 100% / 100% 16px no-repeat,
+    linear-gradient(100deg, transparent 12%, #b5623a 13% 80%, transparent 81%) 8% 76% / 62px 34px no-repeat,
+    linear-gradient(80deg, transparent 12%, #9a4e2c 13% 84%, transparent 85%) 62% 76% / 74px 44px no-repeat,
+    radial-gradient(circle at 42% 44%, #fff4d6 0 17px, rgba(255, 236, 190, 0.4) 18px 25px, transparent 26px), linear-gradient(#a4552f, #f2b56b);
+}
+[data-room='moon'] .art {
+  background:
+    radial-gradient(ellipse at 26% 100%, rgba(0, 0, 0, 0.35) 0 13px, transparent 14px), radial-gradient(ellipse 80% 40% at 50% 112%, #9aa3b8 0 98%, transparent),
+    radial-gradient(circle at calc(74% + 6px) calc(34% - 4px), #22a06b 0 6px, transparent 7px), radial-gradient(circle at 74% 34%, #2563eb 0 17px, rgba(96, 165, 250, 0.3) 18px 21px, transparent 22px),
+    radial-gradient(circle, #fff 0 1px, transparent 1.6px) 0 0 / 23px 19px, linear-gradient(#02030a, #131a3c);
+}
+[data-room='ice'] .art {
+  background:
+    linear-gradient(135deg, transparent 50%, #cfeef7 50.5%) 10% 100% / 46px 40px no-repeat, linear-gradient(225deg, transparent 50%, #7cc3dc 50.5%) 44% 100% / 46px 40px no-repeat,
+    linear-gradient(135deg, transparent 50%, #a5dff0 50.5%) 78% 100% / 40px 28px no-repeat,
+    linear-gradient(172deg, transparent 28%, rgba(74, 222, 128, 0.5) 38%, rgba(45, 212, 191, 0.35) 48%, transparent 60%), linear-gradient(#071a33, #1f5a7a);
+}
+[data-room='neon'] .art {
+  background:
+    repeating-linear-gradient(90deg, rgba(232, 121, 249, 0.7) 0 1px, transparent 1px 17px) 0 100% / 100% 26px no-repeat, repeating-linear-gradient(0deg, rgba(232, 121, 249, 0.7) 0 1px, transparent 1px 8px) 0 100% / 100% 26px no-repeat,
+    linear-gradient(#1a0836, #1a0836) 0 100% / 100% 26px no-repeat, repeating-linear-gradient(0deg, transparent 0 6px, #3b0b5e 6px 8px) 50% 50% / 60px 40px no-repeat,
+    radial-gradient(circle at 50% 66%, #fb923c 0 14px, #f472b6 30px, transparent 31px), linear-gradient(#0d0221, #5b1487);
+}
+[data-room='blackout'] .art { background: radial-gradient(circle at 34% 58%, rgba(255, 247, 214, 0.75) 0, rgba(190, 180, 140, 0.35) 20px, transparent 40px), #050608; }
+[data-room='inferno'] .art {
+  background:
+    radial-gradient(circle, #fde047 0 1.5px, transparent 2.5px) 0 0 / 37px 27px,
+    linear-gradient(#f97316, #f97316) 50% 100% / 9px 56px no-repeat, linear-gradient(115deg, transparent 49%, #2b0a05 50%) 0 100% / 50% 62px no-repeat,
+    linear-gradient(245deg, transparent 49%, #2b0a05 50%) 100% 100% / 50% 62px no-repeat, radial-gradient(circle at 50% 32%, #fb923c 0 8px, rgba(251, 146, 60, 0.4) 22px, transparent 44px), linear-gradient(#1a0503, #a32c0d);
+}
+[data-room='titans'] .art {
+  background:
+    linear-gradient(#a3e635, #a3e635) 41% 34% / 8px 3px no-repeat, linear-gradient(#a3e635, #a3e635) 52% 34% / 8px 3px no-repeat,
+    linear-gradient(#64745a, #64745a) 46% 26% / 38px 32px no-repeat, linear-gradient(#56654a, #56654a) 46% 100% / 84px 40px no-repeat, linear-gradient(#16251b, #6d8f55);
+}
+@media (prefers-reduced-motion: reduce) { .card { transition: none; } .card:hover:not(:disabled) { transform: none; } }

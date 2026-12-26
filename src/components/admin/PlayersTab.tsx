@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { fmtNum } from '../hub/format';
 import { Chip, Empty, ErrorNote, Loading } from '../hub/ui';
 import { adminUrl, type Paged, type PlayerRow } from './api';
-import { fmtWhen, Pager, useAdminData } from './shared';
+import { ExportLink, fmtWhen, Pager, useAdminData } from './shared';
 
 export default function PlayersTab() {
   const [input, setInput] = useState('');
@@ -19,6 +19,7 @@ export default function PlayersTab() {
       <form className="adm-toolbar hub-row" onSubmit={(e) => { e.preventDefault(); setQ(input.trim()); setPage(0); }}>
         <input className="input" type="search" placeholder="Username, email or user id" aria-label="Search players" value={input} onChange={(e) => setInput(e.target.value)} />
         <button className="btn primary" type="submit">Search</button>
+        <ExportLink what="players" />
         <label className="small"><input type="checkbox" checked={banned} onChange={(e) => { setBanned(e.target.checked); setPage(0); }} /> Suspended only</label>
         {q && <button type="button" className="btn small" onClick={() => { setInput(''); setQ(''); setPage(0); }}>Clear</button>}
       </form>

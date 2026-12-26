@@ -94,6 +94,11 @@ export class KeyboardInput {
     return this.tapped(b.shop);
   }
 
+  /** Was the gear key pressed this tick? */
+  gearTapped(b: Bindings): boolean {
+    return this.tapped(b.gear);
+  }
+
   /** Number key pressed this tick: 1…9, 10 for 0; 0 = none. */
   number(): number {
     for (let n = 1; n <= 10; n++) if (this.pressed.has(`Digit${n % 10}`)) return n;

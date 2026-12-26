@@ -46,6 +46,8 @@ export const TUNING = {
     /** Combo engine (INKDOM_v2_Plan.md §2.3–§2.4). */
     pressBufferTicks: 8,
     chordTicks: 3,
+    /** Three buttons at once are harder to hit together. */
+    chord3Ticks: 6,
     /** A chain can be entered from the first active frame until this many frames before the end. */
     chainCloseBeforeEnd: 4,
     /** A chord partner pressed this early in the startup upgrades the move. */

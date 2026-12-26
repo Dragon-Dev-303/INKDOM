@@ -103,7 +103,7 @@ const PERSONALITIES: readonly Omit<Personality, 'isSample'>[] = [
 
 /** The weapons in the game (config/weapons.ts) in the hub's shape; damage = the opening strike or bullet. */
 const WEAPONS: readonly Omit<BotWeapon, 'isSample'>[] = GAME_WEAPONS.map((w) => {
-  const m = MOVES.find((x) => x.trigger?.button === 'W' && x.requires?.weapons?.includes(w.id));
+  const m = MOVES.find((x) => x.trigger?.button === 'W' && x.requires?.weapons?.includes(w.base));
   const reach = m?.hit.reach ?? 0;
   return {
     id: w.id, name: w.name, kind: w.kind === 'gun' ? 'ranged' as const : 'melee' as const, damage: (m?.hit.damage ?? 0) * (m?.shot?.pellets ?? 1),

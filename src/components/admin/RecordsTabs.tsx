@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
-import { getMode } from '@/game/modes/registry';
+import { Fragment, useState } from 'react';
+import { MAPS } from '@/game/level/maps';
+import { getMode, MODES } from '@/game/modes/registry';
 import { UUID_RE } from '@/lib/admin/rules';
-import { fmtDuration } from '../hub/format';
+import { fmtDuration, fmtNum } from '../hub/format';
+import { RoomTypeTag } from '../modes/RoomTypePicker';
 import { Chip, Empty, ErrorNote, Loading, Pips } from '../hub/ui';
 import { adminUrl, type AuditRow, type FeedbackRow, type OnlineMatchRow, type Paged, type PlaytestMatchRow } from './api';
-import { fmtWhen, Pager, shortId, useAdminData } from './shared';
+import { ExportLink, fmtWhen, Pager, shortId, useAdminData } from './shared';
 
 const TEAM_LABEL: Record<string, string> = { ATTACKER: 'Attacker', DEFENDER: 'Defender', EMERALD: 'Green', AMBER: 'Gold' };
 const Side = ({ team }: { team: string | null }) => (team
@@ -18,14 +20,41 @@ const REASON: Record<string, string> = { CAPTURE: 'flag capture', TIMEOUT: 'time
 const PlayerLink = ({ id, name }: { id: string | null; name: string | null }) =>
   id ? <Link href={`/admin/players/${id}`}>{name ?? shortId(id)}</Link> : <span className="muted">{name ?? 'guest'}</span>;
 
+/** Every seat of a match, its score and settings. */
+function MatchDetail({ m }: { m: OnlineMatchRow }) {
+  const d = m.details ?? {};
+  return (
+    <div className="adm-match small">
+      <div><RoomTypeTag id={d.room} /> {d.map && <>Battlefield: {MAPS[d.map as keyof typeof MAPS]?.name ?? d.map} · </>}build {m.build_version} · ended by {REASON[m.reason] ?? m.reason}
+        {d.score && d.teams && <> · score {d.teams.map((t) => `${TEAM_LABEL[t]} ${d.score?.[t] ?? 0}`).join(' : ')}</>}</div>
+      {d.players?.length ? (
+        <table className="hub-table">
+          <thead><tr><th>Team</th><th>Player</th><th className="num">KOs</th><th className="num">Deaths</th><th className="num">Damage</th><th className="num">XP</th></tr></thead>
+          <tbody>
+            {d.players.map((p) => (
+              <tr key={p.seat}>
+                <td>{p.team ? <Side team={p.team} /> : '—'}</td>
+                <td>{p.human ? <PlayerLink id={p.user} name={p.name} /> : <span className="muted">CPU</span>}</td>
+                <td className="num">{p.kos}</td><td className="num">{p.deaths}</td><td className="num">{fmtNum(p.damage)}</td><td className="num">{p.xp || ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <span className="muted">No player details were saved for this match.</span>}
+    </div>
+  );
+}
+
 export function OnlineMatchTable({ rows }: { rows: OnlineMatchRow[] }) {
+  const [open, setOpen] = useState<string | null>(null);
   return (
     <div className="hub-table-wrap">
       <table className="hub-table">
-        <thead><tr><th>When</th><th>Mode</th><th>Team 1</th><th>Team 2</th><th>Winner</th><th className="hub-hide-sm">Ended by</th><th className="num">Length</th><th className="num hub-hide-sm">KOs 1–2</th><th className="num hub-hide-sm">Drops</th></tr></thead>
+        <thead><tr><th>When</th><th>Mode</th><th>Team 1</th><th>Team 2</th><th>Winner</th><th className="hub-hide-sm">Ended by</th><th className="num">Length</th><th className="num hub-hide-sm">KOs 1–2</th><th className="num hub-hide-sm">Drops</th><th /></tr></thead>
         <tbody>
           {rows.map((m) => (
-            <tr key={m.id}>
+            <Fragment key={m.id}>
+            <tr>
               <td className="small">{fmtWhen(m.created_at)}{m.room_code && <div className="muted adm-mono">{m.room_code}</div>}</td>
               <td className="small">{getMode(m.mode ?? 'siege')?.title ?? m.mode}</td>
               <td><PlayerLink id={m.attacker_user} name={m.attacker_name} /></td>
@@ -35,7 +64,10 @@ export function OnlineMatchTable({ rows }: { rows: OnlineMatchRow[] }) {
               <td className="num">{fmtDuration(Number(m.duration_seconds))}</td>
               <td className="num hub-hide-sm">{m.attacker_kos}–{m.defender_kos}</td>
               <td className="num hub-hide-sm">{m.disconnects || ''}</td>
+              <td><button className="btn small" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}>{open === m.id ? 'Hide' : 'Details'}</button></td>
             </tr>
+            {open === m.id && <tr><td colSpan={10}><MatchDetail m={m} /></td></tr>}
+            </Fragment>
           ))}
         </tbody>
       </table>
@@ -45,13 +77,23 @@ export function OnlineMatchTable({ rows }: { rows: OnlineMatchRow[] }) {
 
 export function MatchesTab() {
   const [kind, setKind] = useState<'online' | 'playtest'>('online');
+  const [mode, setMode] = useState('');
   const [page, setPage] = useState(0);
-  const [res] = useAdminData<Paged & { kind: string; matches: (OnlineMatchRow | PlaytestMatchRow)[] }>(adminUrl('/api/admin/matches', { kind, page }));
+  const [res] = useAdminData<Paged & { kind: string; matches: (OnlineMatchRow | PlaytestMatchRow)[] }>(adminUrl('/api/admin/matches', { kind, mode: kind === 'online' ? mode : '', page }));
   return (
     <div className="hub-grid">
       <div className="hub-row adm-toolbar" role="group" aria-label="Match source">
-        <button className={`btn small ${kind === 'online' ? 'primary' : ''}`} aria-pressed={kind === 'online'} onClick={() => { setKind('online'); setPage(0); }}>Online 1v1</button>
+        <button className={`btn small ${kind === 'online' ? 'primary' : ''}`} aria-pressed={kind === 'online'} onClick={() => { setKind('online'); setPage(0); }}>Online matches</button>
         <button className={`btn small ${kind === 'playtest' ? 'primary' : ''}`} aria-pressed={kind === 'playtest'} onClick={() => { setKind('playtest'); setPage(0); }}>Local playtest logs</button>
+        {kind === 'online' && (
+          <>
+            <select className="input" aria-label="Game mode" value={mode} onChange={(e) => { setMode(e.target.value); setPage(0); }}>
+              <option value="">All modes</option>
+              {MODES.filter((m) => m.online).map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+            </select>
+            <ExportLink what="matches" />
+          </>
+        )}
       </div>
       {res.status === 'loading' && <Loading />}
       {res.status === 'error' && <ErrorNote error={res.error} />}
@@ -141,7 +183,7 @@ export const ACTION_LABELS: Record<string, string> = {
   adjust_points: 'Adjusted points', grant_item: 'Granted item', revoke_item: 'Revoked item', ban: 'Suspended', unban: 'Lifted suspension',
   rename: 'Renamed', kick: 'Kicked', payment_refund: 'Refunded payment', payment_credit: 'Credited payment', payment_failed: 'Marked payment failed',
   payment_expired: 'Marked payment expired', server_close_room: 'Closed room', server_kick: 'Kicked from server', server_broadcast: 'Broadcast notice',
-  server_maintenance: 'Maintenance mode',
+  server_maintenance: 'Maintenance mode', server_end_match: 'Ended match', server_message: 'Sent message', game_settings: 'Changed game settings', export: 'Exported data',
 };
 
 function detailText(d: Record<string, unknown>): string {
@@ -192,6 +234,7 @@ export function AuditTab() {
           <option value="room">Rooms</option>
           <option value="server">Server</option>
         </select>
+        <ExportLink what="audit" />
         <span className="muted small">Every admin action is recorded here. Entries cannot be edited or deleted from the panel.</span>
       </div>
       {res.status === 'loading' && <Loading />}

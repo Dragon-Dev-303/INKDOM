@@ -9,6 +9,7 @@ import type { Faction } from '@/services';
 import type { Rarity } from '@/services/boss';
 
 export function StatusBadge({ status, className = '' }: { status: FeatureStatus; className?: string }) {
+  if (status === 'preview') return null;
   return <span className={`hub-badge hub-badge-${status} ${className}`}>{STATUS_LABELS[status]}</span>;
 }
 
@@ -20,7 +21,7 @@ export function SampleTag() {
 export function PreviewRibbon({ gdd, status }: { gdd: string; status: FeatureStatus }) {
   return (
     <div className="hub-ribbon" role="note">
-      <strong>{status === 'planned' ? 'Coming soon' : 'Preview · sample data'}</strong>
+      <strong>{status === 'planned' ? 'Coming soon' : 'Sample data'}</strong>
       <span>
         This screen is real UI on sample data. Numbers, names and buttons marked “coming soon” are placeholders until the
         feature ships ({gdd}).
