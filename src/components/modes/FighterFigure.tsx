@@ -11,7 +11,7 @@ import { drawFigure } from '@/game/render/figure';
 import { drawGripHand, drawWeapon, gripWithBothHands, screenDir, shoulderGun } from '@/game/render/weaponArt';
 import { drawBotGear, drawHeadgear, drawShield } from '@/game/render/characterLook';
 import { PALETTES, teamColor, teamDark } from '@/game/render/renderer';
-import { mixPose, poseFor, solveRig, WEAPON_LENGTH, type Vec } from '@/game/render/rig';
+import { mixPose, poseFor, solveRig, turnJoints, WEAPON_LENGTH, type Vec } from '@/game/render/rig';
 import type { Fighter, Team, WeaponId } from '@/game/sim/types';
 
 /** Ticks of idle stance between two demonstrations of the signature move. */
@@ -21,9 +21,9 @@ const BLEND = 8;
 const VIEW_H = 3;
 
 /** The fields `poseFor` reads. */
-function pose(weapon: WeaponId, move: string | null, t: number, tick: number) {
+function pose(weapon: WeaponId, move: string | null, t: number, tick: number, style?: StyleId) {
   const f = {
-    weapon, action: move ? 'ATTACK' : 'NONE', moveId: move, actionTick: t, actionDuration: 0,
+    id: 0, comboHits: 0, style, weapon, action: move ? 'ATTACK' : 'NONE', moveId: move, actionTick: t, actionDuration: 0,
     mode: 'GROUND', crouching: false, vel: { x: 0, y: 0 }, stride: 0, reaction: 'high',
   } satisfies Partial<Fighter>;
   return poseFor(f as unknown as Fighter, tick);
@@ -59,23 +59,24 @@ export default function FighterFigure({ id, bot, team, weapon = 'FISTS', style, 
       ctx.clearRect(0, 0, w, h);
       const px = h / VIEW_H;
       const c = tick % (REST + total + BLEND);
-      const idle = pose(weapon, null, 0, tick);
+      const idle = pose(weapon, null, 0, tick, style);
       let p = idle;
       let raw = 0; // how much of the pose comes from a move that is not a shot
       let shot = false;
       if (move && c >= REST) {
         const t = c - REST;
-        const strike = pose(weapon, move.id, Math.min(t, total - 1), tick);
+        const strike = pose(weapon, move.id, Math.min(t, total - 1), tick, style);
         p = t < 4 ? mixPose(idle, strike, t / 4) : t < total ? strike : mixPose(strike, idle, (t - total) / BLEND);
         shot = !!move.shot;
         if (!shot) raw = t < 4 ? t / 4 : t < total ? 1 : 1 - (t - total) / BLEND;
       }
-      const j = solveRig(p, size, true, WEAPON_LENGTH[weapon]);
+      let j = solveRig(p, size, true, WEAPON_LENGTH[weapon]);
       gripWithBothHands(j, weapon, size);
       if (gunOf(weapon)) {
         const jerk = shot ? Math.max(0, Math.min(1, j.weaponAngle - Math.PI / 2)) : 0;
         shoulderGun(j, weapon, size, { aim: jerk * 0.3 - (shot ? 0 : 0.03), kick: jerk, weight: 1 - raw });
       }
+      j = turnJoints(j, p.turn);
       const X = (v: Vec) => w * (animate ? 0.42 : 0.5) + v.x * px;
       const Y = (v: Vec) => h - (v.y + 0.12) * px;
       const at = (v: Vec) => [X(v), Y(v)] as const;

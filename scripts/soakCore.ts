@@ -1,3 +1,4 @@
+import type { RoomTypeId } from '../src/game/config/rooms';
 import { getLevel } from '../src/game/level/maps';
 import { defaultConfig } from '../src/game/modes/build';
 import { getMode } from '../src/game/modes/registry';
@@ -25,9 +26,9 @@ export interface SoakReport {
  * Run CPU-vs-CPU matches headlessly and check invariants every tick (plan §8.3).
  * Any failure reports its seed and tick so the match can be replayed exactly.
  * `mode` = a mode registry id ('siege' keeps the classic legacy config); training sessions
- * never end, so they run for `trainingSeconds` instead.
+ * never end, so they run for `trainingSeconds` instead. `room` = room type (house rules).
  */
-export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingSeconds = 120): SoakReport {
+export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingSeconds = 120, room: RoomTypeId = 'classic'): SoakReport {
   const failures: string[] = [];
   const wins: Record<Team, number> = teamRecord(0);
   let draws = 0;
@@ -43,7 +44,7 @@ export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingS
   for (let m = 0; m < matches; m++) {
     const seed = seedBase + m * 7919;
     let config: MatchConfig | LegacyMatchConfig;
-    if (mode === 'siege') {
+    if (mode === 'siege' && room === 'classic') {
       config = {
         p1Team: m % 2 === 0 ? 'ATTACKER' : 'DEFENDER',
         weapons: m % 3 === 0 ? ['IRON_BAR', 'SHORT_SWORD'] : ['SHORT_SWORD', 'IRON_BAR'],
@@ -52,7 +53,7 @@ export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingS
     } else {
       const base = defaultConfig(mode);
 
-      config = { ...base, players: base.players.map((p, i) => ({ ...p, controller: 'CPU', weapon: WEAPON_IDS[(i + m * 5) % WEAPON_IDS.length] })) };
+      config = { ...base, rules: { ...base.rules, room }, players: base.players.map((p, i) => ({ ...p, controller: 'CPU', weapon: WEAPON_IDS[(i + m * 5) % WEAPON_IDS.length] })) };
     }
     const s = createMatch(config, seed);
     const level = getLevel(s.config.map);
@@ -60,7 +61,7 @@ export function runSoak(matches: number, seedBase = 1, mode = 'siege', trainingS
     const fighterCount = s.fighters.length;
     const maxTicks = training
       ? trainingSeconds * 60
-      : (s.config.rules.timerSeconds + TUNING.match.countdownSeconds + 5) * 60;
+      : (s.config.rules.timerSeconds + (s.config.rules.prepSeconds ?? 0) + TUNING.match.countdownSeconds + 5) * 60;
     const teams = s.fighters.map((f) => f.team);
     let lastTimer = s.timeLeftTicks;
     let ended = false;

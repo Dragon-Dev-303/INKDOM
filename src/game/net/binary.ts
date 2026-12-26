@@ -1,6 +1,6 @@
 /**
  * Binary packets for the two message kinds sent many times a second (docs/ONLINE.md):
- * - input (browser → server): one frame of key bits, 4 to 6 bytes;
+ * - input (browser → server): one frame of key bits and the mouse direction, 4 to 11 bytes;
  * - snapshot (server → browser): only what changed since the previous snapshot, as small integers.
  * A WebSocket delivers in order, so both ends keep the last snapshot and a packet is a difference
  * against it. A "key" packet stands alone: for a new connection, or one that skipped a snapshot.
@@ -24,10 +24,10 @@ class Writer {
     this.buf = next;
   }
   byte(v: number) { this.room(1); this.buf[this.n++] = v; }
-  /** Unsigned integer below 2^32, 7 bits per byte. */
+  /** Unsigned integer below 2^49, 7 bits per byte. */
   uint(v: number) {
-    this.room(5);
-    while (v > 127) { this.buf[this.n++] = (v & 127) | 128; v >>>= 7; }
+    this.room(7);
+    while (v > 127) { this.buf[this.n++] = (v % 128) | 128; v = Math.floor(v / 128); }
     this.buf[this.n++] = v;
   }
   /** Signed integer: small values of either sign stay short. */
@@ -45,7 +45,7 @@ class Reader {
   }
   uint(): number {
     let v = 0;
-    for (let k = 1, i = 0; i < 5; i++, k *= 128) {
+    for (let k = 1, i = 0; i < 7; i++, k *= 128) {
       const c = this.byte();
       v += (c & 127) * k;
       if (c < 128) return v;
@@ -100,10 +100,14 @@ const BODY: readonly GroupSpec[] = [
   { scale: 1 }, // reserves
   { scale: 1 }, // added bots
   { scale: 1 }, // building damage
-  { scale: [1, 1, 10] }, // wallets
+  { scale: [1, 1, 10, 10] }, // wallets
   { scale: 1, rate: { 0: -1 } }, // trap time
+  { scale: 1 }, // trap points and choice per player
   { scale: [1, 1, 1000, 1000, 10, 1, 1, 1] }, // traps
   { scale: [1000, 1000, 1] }, // drones
+  { scale: 1 }, // gear
+  { scale: 1, rate: { 2: -1 } }, // rounds
+  { scale: 1 }, // weapons per player in round matches
   { scale: FIGHTER_SCALE, rate: { 9: 1 }, first: [0, 23, 2, 9, 19, 1, 3] }, // fighters
 ];
 const OWN: readonly GroupSpec[] = [
@@ -183,14 +187,14 @@ function readGroups(r: Reader, specs: readonly GroupSpec[], was: readonly number
 const bodyRows = (s: EncodedState): number[][][] => {
   const o = s.o ?? { sc: [], sq: [] };
   const one = (r: number[] | undefined) => (r?.length ? [r] : []);
-  return [[s.m], one(o.sc), one(o.sq), o.fl ?? [], o.zn ?? [], o.dr ?? [], o.sh ?? [], o.rs ?? [], o.ad ?? [], o.pt ?? [], o.wl ?? [], one(o.pp), o.tr ?? [], o.dn ?? [], s.f]
+  return [[s.m], one(o.sc), one(o.sq), o.fl ?? [], o.zn ?? [], o.dr ?? [], o.sh ?? [], o.rs ?? [], o.ad ?? [], o.pt ?? [], o.wl ?? [], one(o.pp), o.pq ?? [], o.tr ?? [], o.dn ?? [], o.gr ?? [], one(o.rd), o.rw ?? [], s.f]
     .map((rows, i) => quantize(BODY[i], rows));
 };
 const real = (g: GroupSpec, rows: number[][]) => rows.map((r) => r.map((v, i) => v / scaleOf(g, i)));
 
 function toState(rows: number[][][]): EncodedState {
-  const [m, sc, sq, fl, zn, dr, sh, rs, ad, pt, wl, pp, tr, dn, f] = rows.map((r, i) => real(BODY[i], r));
-  return { m: m[0] ?? [], f, o: { sc: sc[0] ?? [], sq: sq[0] ?? [], fl, zn, dr, sh, rs, ad, pt, wl, pp: pp[0], tr, dn } };
+  const [m, sc, sq, fl, zn, dr, sh, rs, ad, pt, wl, pp, pq, tr, dn, gr, rd, rw, f] = rows.map((r, i) => real(BODY[i], r));
+  return { m: m[0] ?? [], f, o: { sc: sc[0] ?? [], sq: sq[0] ?? [], fl, zn, dr, sh, rs, ad, pt, wl, pp: pp[0], pq, tr, dn, gr, rd: rd[0], rw } };
 }
 
 const short = (_: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);

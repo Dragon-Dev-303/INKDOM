@@ -1,6 +1,7 @@
 'use client';
 
 import type { PaymentProvider } from '@/lib/admin/rules';
+import type { ServerRules } from '@/game/net/protocol';
 import type { Team } from '@/game/sim/types';
 
 /** Browser wrapper for /api/admin/* (same-origin cookies carry the session). */
@@ -51,9 +52,9 @@ export interface Maintenance { enabled: boolean; message: string; since: number 
 export interface SeatInfo { userId: string; name: string; side: Team; weapon: string; ready: boolean; connected: boolean; wantsRematch: boolean }
 
 export interface ServerState {
-  ok: boolean; now: number; uptimeSeconds: number; maintenance: Maintenance;
+  ok: boolean; now: number; uptimeSeconds: number; maintenance: Maintenance; rules?: ServerRules;
   stats: { rooms: number; playing: number; queued: number; connections: number };
-  rooms: { code: string; phase: 'LOBBY' | 'PLAYING' | 'ENDED'; hostId: string; quick: boolean; mode: string; seatTeams: Team[]; seats: (SeatInfo | null)[]; createdAt: number; lastActive: number; timeLeftSeconds: number | null; tick: number | null }[];
+  rooms: { name: string; settings: { map: string; room?: string }; score?: Partial<Record<Team, number>> | null; code: string; phase: 'LOBBY' | 'PLAYING' | 'ENDED'; hostId: string; quick: boolean; mode: string; seatTeams: Team[]; seats: (SeatInfo | null)[]; createdAt: number; lastActive: number; timeLeftSeconds: number | null; tick: number | null }[];
   connections: { userId: string; name: string; guest: boolean; connectedAt: number; room: string | null }[];
   queue: { userId: string; name: string; guest: boolean }[];
   base?: string | null;
@@ -88,6 +89,21 @@ export interface OnlineMatchRow {
   disconnects: number; build_version: string; created_at: string;
   /** Present after migration 20261209000000_game_modes.sql. */
   mode?: string;
+  details?: MatchDetails;
+}
+
+/** What the game server saved about a match; every field may be missing in old rows. */
+export interface MatchDetails {
+  objective?: string; map?: string; room?: string; score?: Partial<Record<Team, number>>; teams?: Team[];
+  players?: { seat: number; team: Team | null; human: boolean; name: string; user: string | null; xp: number; kos: number; deaths: number; damage: number }[];
+}
+
+export interface StatsResponse {
+  range: number;
+  days: { day: string; matches: number; players: number; revenue_cents: number }[];
+  modes: { id: string; matches: number }[];
+  rooms: { id: string; matches: number }[];
+  avg_seconds: number | null;
 }
 
 export interface PlaytestMatchRow {

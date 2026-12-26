@@ -1,10 +1,13 @@
-import { getMove, moveTotal } from '../combat/moves';
+import { getRoomType } from '../config/rooms';
+import { getMove } from '../combat/moves';
 import type { MoveDef } from '../combat/types';
 import { botKit, fighterKit } from '../config/botTypes';
 import { kitOf, type CharacterKit } from '../config/characters';
 import { getStyle } from '../config/styles';
+import { getWeapon } from '../config/weapons';
 import { SHOP } from '../config/tools';
 import { TUNING } from '../config/tuning';
+import { inRounds, moveTicks, powerOf, reachOf } from './arms';
 import { overlaps } from './physics';
 import type { LevelDef } from '../level/building';
 import { getLevel } from '../level/maps';
@@ -70,9 +73,9 @@ export function hurtbox(f: Fighter): AABB {
 
 export function hitbox(f: Fighter): AABB | null {
   const m = currentMove(f);
-  if (!m || m.shot || attackPhase(f) !== 'active') return null;
-  const front = f.pos.x + f.facing * HW;
-  const far = front + f.facing * m.hit.reach * f.scale * fighterKit(f).reach;
+  if (!m || m.shot || !m.hit.damage || attackPhase(f) !== 'active') return null;
+  const front = f.pos.x + f.facing * (m.hit.around ? -HW - m.hit.reach * f.scale : HW);
+  const far = f.pos.x + f.facing * (HW + m.hit.reach * reachOf(f.weapon, m) * f.scale * fighterKit(f).reach);
   return {
     x0: Math.min(front, far),
     x1: Math.max(front, far),
@@ -88,7 +91,7 @@ export function hitbox(f: Fighter): AABB | null {
 export function holdStrikes(state: MatchState, who: readonly Fighter[] = state.fighters): void {
   for (const a of who) {
     const phase = attackPhase(a);
-    if ((phase !== 'startup' && phase !== 'active') || currentMove(a)?.shot || a.mode === 'STAIR' || a.mode === 'LADDER') continue;
+    if ((phase !== 'startup' && phase !== 'active') || currentMove(a)?.shot || currentMove(a)?.stunt || a.mode === 'STAIR' || a.mode === 'LADDER') continue;
     const moved = (a.pos.x - a.prevPos.x) * a.facing;
     if (moved <= 0) continue;
     let room = moved;
@@ -116,7 +119,7 @@ export function startMove(state: MatchState, f: Fighter, m: MoveDef, events: Gam
   f.action = 'ATTACK';
   f.moveId = m.id;
   f.actionTick = 0;
-  f.actionDuration = moveTotal(m);
+  f.actionDuration = moveTicks(f.weapon, m);
   f.attackHitIds = [];
   beginShot(state, f, m);
   f.dashTicks = m.dash ? m.frames.startup + 1 : 0;
@@ -145,10 +148,11 @@ export function killFighter(state: MatchState, v: Fighter, killerId: number, eve
   v.hp = 0;
   v.crouching = false;
   v.deathTick = state.tick;
-  v.respawnAt = state.tick + Math.round(respawnSeconds * 60);
+  // Round matches: out until the next round.
+  v.respawnAt = inRounds(state) ? -1 : state.tick + Math.round(respawnSeconds * 60);
   v.stats.deaths++;
   const lost = v.isBoss ? state.wallets[v.playerIndex] : undefined;
-  if (lost) lost.armor = 0;
+  if (lost) lost.armor = lost.shield = 0;
   if (v.mode === 'STAIR' || v.mode === 'LADDER') v.mode = 'AIR';
   v.grounded = false;
   const killer = state.fighters[killerId];
@@ -179,15 +183,33 @@ export function blocksHeight(v: Fighter, height: MoveDef['hit']['height']): bool
   return height !== 'low';
 }
 
+/** Is this fighter holding a shield (from the shop) towards the attack? It covers head to feet. */
+export function shielded(state: MatchState, v: Fighter, a: Fighter, dir?: 1 | -1): boolean {
+  return v.isBoss && (state.wallets[v.playerIndex]?.shield ?? 0) > 0 && (v.action === 'BLOCK' || v.action === 'BLOCKSTUN') && facesAttacker(v, a, dir);
+}
+
+/** The shield takes the whole hit; no stamina, no broken guard. The last hit it takes breaks it. */
+function hitShield(state: MatchState, a: Fighter, v: Fighter, m: MoveDef, damage: number, away: 1 | -1, melee: boolean, events: GameEvent[]): void {
+  const w = state.wallets[v.playerIndex];
+  w.shield = Math.max(0, w.shield - damage);
+  const broken = w.shield === 0;
+  if (broken) setAction(v, 'BLOCKSTUN', SHIELD_BREAK_TICKS);
+  else if (melee) setAction(v, 'BLOCKSTUN', Math.round(m.hit.hitstun * C.block.stunFactor * 0.6));
+  if (melee) { v.vel.x = m.hit.knockback * C.block.knockbackFactor * 0.5 * away; a.hitstop = m.hit.hitstop; }
+  v.lastHitTick = state.tick;
+  events.push({ type: 'SHIELD', victim: v.id, broken, x: v.pos.x - away * 0.45 * v.scale, y: v.pos.y + 1.1 * v.scale });
+}
+const SHIELD_BREAK_TICKS = 24;
+
 /** Is the victim still inside a combo (has not recovered since the last hit)? */
 const inCombo = (v: Fighter) => v.action === 'HITSTUN' || v.action === 'KNOCKDOWN' || (!v.grounded && v.comboHits > 0);
 
 /** `dir` = flight direction of a bullet or blast (melee hits push away from the attacker); `power` scales damage. */
-interface PendingHit { a: Fighter; v: Fighter; m: MoveDef; dir?: 1 | -1; power?: number }
+interface PendingHit { a: Fighter; v: Fighter; m: MoveDef; dir?: 1 | -1; power?: number; light?: boolean }
 
 /** A bullet or blast reaching a fighter. */
-export function applyShotHit(state: MatchState, a: Fighter, v: Fighter, m: MoveDef, dir: 1 | -1, power: number, events: GameEvent[]): void {
-  applyHit(state, { a, v, m, dir, power }, events);
+export function applyShotHit(state: MatchState, a: Fighter, v: Fighter, m: MoveDef, dir: 1 | -1, power: number, events: GameEvent[], light = false): void {
+  applyHit(state, { a, v, m, dir, power, light }, events);
 }
 
 /** A strike or bullet landing on a siege door. */
@@ -195,13 +217,18 @@ export function resolveDoorHit(state: MatchState, level: LevelDef, door: number,
   hitDoor(state, level, door, a, m.hit.damage * baseDamage(state, a) * (fighterKit(a).category[m.category] ?? 1), events);
 }
 
-function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, events: GameEvent[]): void {
+function applyHit(state: MatchState, { a, v, m, dir, power = 1, light = false }: PendingHit, events: GameEvent[]): void {
   const tick = state.tick;
   const hit = m.hit;
   const ak = fighterKit(a);
   const vk = fighterKit(v);
-  const mult = baseDamage(state, a)
+  const room = getRoomType(state.config.rules.room);
+  const mult = baseDamage(state, a) * room.damage
     * (ak.category[m.category] ?? 1) * (getStyle(a.style).category[m.category] ?? 1) * (facesAttacker(v, a, dir) ? (m.shot && !v.isBoss ? botKit(v.botType).shotTaken : 1) : ak.backstab) * power;
+  if (!hit.grab && shielded(state, v, a, dir)) {
+    hitShield(state, a, v, m, hit.damage * mult * defenderDamage(state, v), (dir ?? (Math.sign(v.pos.x - a.pos.x) || a.facing)) as 1 | -1, !dir, events);
+    return;
+  }
   const blocking = !hit.grab && v.action === 'BLOCK' && v.actionTick >= C.block.activationTicks && facesAttacker(v, a, dir);
   const blocked = blocking && blocksHeight(v, hit.height);
   const counter = !blocked && v.action === 'ATTACK' && attackPhase(v) === 'startup';
@@ -220,6 +247,11 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
     } else {
       setAction(v, 'BLOCKSTUN', Math.round(hit.hitstun * C.block.stunFactor));
     }
+  } else if (light) {
+    // Free fire: it hurts and shoves, but nobody is held in place by a stream of bullets.
+    kb *= 0.35;
+    combo = 1;
+    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt * 0.3 * room.energy);
   } else {
     combo = inCombo(v) ? v.comboHits + 1 : 1;
     v.comboHits = combo;
@@ -245,8 +277,8 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
     const reaction: HitReaction = hit.launch ? 'launch' : hit.height === 'low' ? 'low' : hit.height === 'mid' ? 'mid' : 'high';
     v.reaction = reaction;
     v.crouching = false;
-    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt * vk.energyGain);
-    a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit * ak.energyGain);
+    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt * vk.energyGain * room.energy);
+    a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit * ak.energyGain * room.energy);
   }
 
   // A vest from the shop takes the damage first.
@@ -254,16 +286,17 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
   const soaked = Math.min(vest?.armor ?? 0, damage);
   if (vest) vest.armor -= soaked;
   a.stats.damage += Math.min(v.hp, damage - soaked);
+  if (room.lifesteal && isAlive(a)) a.hp = Math.min(a.maxHp, a.hp + Math.min(v.hp, damage - soaked) * room.lifesteal);
   v.hp = Math.max(0, v.hp - (damage - soaked));
   v.lastHitTick = tick;
   v.lastHitterId = a.id;
   v.flashUntil = tick + TUNING.fx.hitFlashTicks;
   const away = (dir ?? (hit.behind ? -a.facing : Math.sign(v.pos.x - a.pos.x) || a.facing)) as 1 | -1;
-  v.vel.x = kb * away;
+  if (light && !blocked) v.vel.x += kb * away; else v.vel.x = kb * away;
   if (v.mode === 'LADDER') {
     v.mode = 'AIR';
     v.grounded = false;
-  } else if (!blocked && v.mode !== 'STAIR') {
+  } else if (!blocked && !light && v.mode !== 'STAIR') {
     if (hit.launch && v.juggleHits <= C.juggleLimit) {
       v.vel.y = hit.launch;
       v.grounded = false;
@@ -274,7 +307,12 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1 }: PendingHit, ev
     }
   }
   if (!dir) a.hitstop = hit.hitstop;
-  v.hitstop = hit.hitstop;
+  if (hit.bounce && !dir && a.mode === 'AIR') {
+    // Off their head and free again: the next one may be close.
+    a.vel.y = hit.bounce;
+    a.actionTick = Math.max(a.actionTick, m.frames.startup + m.frames.active);
+  }
+  if (!light) v.hitstop = hit.hitstop;
 
   events.push({
     type: 'HIT', attacker: a.id, victim: v.id, attack: m.id, blocked, guardBreak, counter, combo,
@@ -304,7 +342,9 @@ export function resolveHits(state: MatchState, events: GameEvent[], level: Level
       if (m.hit.grab && (v.mode !== 'GROUND' || !v.grounded || v.action === 'KNOCKDOWN' || v.action === 'GETUP')) continue; // nobody to hold on to
       if (doorBetween(state, level, a.pos, v.pos)) continue;
       a.attackHitIds.push(v.id);
-      pending.push({ a, v, m });
+      // A knife in the back ends most round matches early.
+      const back = inRounds(state) && getWeapon(a.weapon).cls === 'knife' && m.category === 'weapon' && !facesAttacker(v, a) ? 2.5 : 1;
+      pending.push({ a, v, m, power: powerOf(state, a.weapon, m) * back });
     }
   }
   // Attackers strike the closed door in front of them (once per swing; ids below -1 mark doors).

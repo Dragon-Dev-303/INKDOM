@@ -1,13 +1,11 @@
 import type { WeaponId } from '../sim/types';
+import { ARSENAL, CLASSES, type ArsenalRow, type BaseWeapon, type GunLook, type GunSpec, type MeleeLook, type MeleeSpec, type WeaponClass } from './arsenal';
 
 /**
- * Every weapon a fighter or bot can carry. The strikes and shots themselves are moves
- * (combat/moves.ts, `requires.weapons`); this table holds what belongs to the item.
+ * Every weapon a fighter or bot can carry, made from config/arsenal.ts. The strikes and shots
+ * themselves are moves (combat/moves.ts, `requires.weapons` = base weapons).
  */
-export interface GunDef {
-  /** Trigger pulls before reloading. */
-  mag: number;
-  reloadTicks: number;
+export interface GunDef extends GunSpec {
   /** Distance the AI likes to shoot from. */
   idealRange: number;
 }
@@ -17,31 +15,39 @@ export interface WeaponDef {
   name: string;
   icon: string;
   kind: 'unarmed' | 'melee' | 'gun';
+  /** The weapon whose attacks and animations it uses. */
+  base: BaseWeapon;
+  cls: WeaponClass | null;
   /** Drawn length from the hand, game units at scale 1. */
   length: number;
+  /** Price in round matches. */
+  price: number;
   /** One line for the menus. */
   blurb: string;
   gun?: GunDef;
+  melee?: MeleeSpec;
+  /** Own shape; omitted = drawn as the base weapon. */
+  look?: GunLook | MeleeLook;
 }
 
-export const WEAPONS: readonly WeaponDef[] = [
-  { id: 'FISTS', name: 'Fists', icon: '👊', kind: 'unarmed', length: 0, blurb: 'Fast punches, kicks and elbows.' },
-  { id: 'SHORT_SWORD', name: 'Sword', icon: '🗡', kind: 'melee', length: 0.85, blurb: 'Slash, backslash and a lunging thrust.' },
-  { id: 'IRON_BAR', name: 'Iron bar', icon: '🔩', kind: 'melee', length: 0.9, blurb: 'The smash breaks any block.' },
-  { id: 'BASEBALL_BAT', name: 'Baseball bat', icon: '⚾', kind: 'melee', length: 0.9, blurb: 'The second swing is a home run.' },
-  { id: 'HAMMER', name: 'Sledgehammer', icon: '🔨', kind: 'melee', length: 1.05, blurb: 'Slow. Sends people to the ceiling.' },
-  { id: 'SPEAR', name: 'Spear', icon: '🔱', kind: 'melee', length: 1.45, blurb: 'Longest reach without a trigger.' },
-  { id: 'FRYING_PAN', name: 'Frying pan', icon: '🍳', kind: 'melee', length: 0.7, blurb: 'Quick, loud and embarrassing. BONK.' },
-  { id: 'PISTOL', name: 'Pistol', icon: '🔫', kind: 'gun', length: 0.42, blurb: 'Accurate single shots.', gun: { mag: 8, reloadTicks: 80, idealRange: 5 } },
-  { id: 'SMG', name: 'SMG', icon: '💨', kind: 'gun', length: 0.62, blurb: 'Bursts of four. Sprays a little.', gun: { mag: 6, reloadTicks: 100, idealRange: 4 } },
-  { id: 'SHOTGUN', name: 'Shotgun', icon: '💥', kind: 'gun', length: 0.95, blurb: 'Knocks people over up close.', gun: { mag: 4, reloadTicks: 120, idealRange: 2.2 } },
-  { id: 'SNIPER', name: 'Sniper rifle', icon: '🎯', kind: 'gun', length: 1.25, blurb: 'One slow, heavy shot across the room.', gun: { mag: 3, reloadTicks: 140, idealRange: 9 } },
-  { id: 'ROCKET', name: 'Rocket launcher', icon: '🚀', kind: 'gun', length: 1.1, blurb: 'Everyone near the blast flies. You too.', gun: { mag: 1, reloadTicks: 170, idealRange: 6 } },
-];
+/** Distance the AI likes to shoot from, per base weapon. */
+const IDEAL: Partial<Record<BaseWeapon, number>> = { PISTOL: 5, SMG: 4, SHOTGUN: 2.2, SNIPER: 9, ROCKET: 6 };
+
+const FISTS: WeaponDef = { id: 'FISTS', name: 'Fists', icon: '👊', kind: 'unarmed', base: 'FISTS', cls: null, length: 0, price: 0, blurb: 'Fast punches, kicks and elbows.' };
+const define = (r: ArsenalRow<WeaponId>): WeaponDef => {
+  const { gun, ...rest } = r;
+  return { ...rest, kind: gun ? 'gun' : 'melee', ...(gun ? { gun: { ...gun, idealRange: (IDEAL[r.base] ?? 4) * Math.max(0.7, Math.min(1.4, gun.range)) } } : {}) };
+};
+export const WEAPONS: readonly WeaponDef[] = [FISTS, ...ARSENAL.map(define)];
 
 const BY_ID = new Map(WEAPONS.map((w) => [w.id, w]));
 export const getWeapon = (id: WeaponId): WeaponDef => BY_ID.get(id) ?? WEAPONS[0];
+export const baseOf = (id: WeaponId): BaseWeapon => getWeapon(id).base;
 export const gunOf = (id: WeaponId): GunDef | null => getWeapon(id).gun ?? null;
 export const magOf = (id: WeaponId): number => gunOf(id)?.mag ?? 0;
 export const MELEE_IDS: readonly WeaponId[] = WEAPONS.filter((w) => w.kind === 'melee').map((w) => w.id);
 export const GUN_IDS: readonly WeaponId[] = WEAPONS.filter((w) => w.kind === 'gun').map((w) => w.id);
+export const weaponsOf = (cls: WeaponClass): readonly WeaponDef[] => WEAPONS.filter((w) => w.cls === cls);
+/** For menus: the classes with their weapons, after the bare hands. */
+export const WEAPON_GROUPS: readonly { id: WeaponClass; name: string; icon: string; kind: 'gun' | 'melee'; weapons: readonly WeaponDef[] }[] =
+  CLASSES.map((c) => ({ ...c, weapons: weaponsOf(c.id) }));

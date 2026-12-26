@@ -1,6 +1,6 @@
 /**
  * Numeric encodings for the online protocol (INKDOM_v2_Plan.md §4.2, T-N01), packed by binary.ts:
- * InputFrame ⇄ 23-bit mask, MatchState → compact numeric snapshot → applied onto a client
+ * InputFrame ⇄ one whole number below 2^41, MatchState → compact numeric snapshot → applied onto a client
  * MatchState. Only render-relevant fields travel; AI memory, RNG and input logs stay on the server.
  */
 import { MOVES, OBJECT_MOVES, TOOL_MOVES } from '../combat/moves';
@@ -8,7 +8,8 @@ import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
   ActionState, CaptureState, DoorState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
 } from '../sim/types';
-import { EMPTY_INPUT, TEAMS } from '../sim/types';
+import { AIM_STEPS, EMPTY_INPUT, TEAMS, WEAPON_IDS, type RoundPhase } from '../sim/types';
+import { STYLE_IDS } from '../config/styles';
 import { getLevel } from '../level/maps';
 import { partsOf } from '../sim/damage';
 import { GONE } from '../sim/objects';
@@ -19,30 +20,38 @@ import type { EncodedState, OwnState } from './protocol';
 // ---------------- input bitmask ----------------
 const INPUT_KEYS: readonly (keyof InputFrame)[] = [
   'left', 'right', 'up', 'down', 'jumpPressed', 'punchPressed', 'kickPressed', 'heavyPressed',
-  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed', 'repair', 'grabPressed', 'useToolPressed', 'nextToolPressed',
+  'weaponPressed', 'specialPressed', 'block', 'dodgePressed', 'commandPressed', 'addBotPressed', 'nextBotPressed', 'repair', 'grabPressed', 'useToolPressed', 'nextToolPressed', 'fire',
 ];
 /** The shop order (a small number) sits above the key bits. */
 const BUY_SHIFT = INPUT_KEYS.length;
-export const INPUT_LIMIT = 1 << (BUY_SHIFT + 4);
+/** Above it the gear order (sim/gear.ts). */
+const GEAR_UNIT = 2 ** (BUY_SHIFT + 4);
+const GEAR_SIZE = 128;
+/** On top the mouse direction. These two lie above 32 bits: plain arithmetic instead of bit operators. */
+const AIM_UNIT = GEAR_UNIT * GEAR_SIZE;
+export const INPUT_LIMIT = AIM_UNIT * (AIM_STEPS + 1);
 /** Edge-triggered fields (must never be dropped; merged when frames are coalesced). */
 export const PRESS_KEYS: readonly (keyof InputFrame)[] = INPUT_KEYS.filter((k) => k.endsWith('Pressed'));
 
 export function encodeInput(i: InputFrame): number {
   let bits = 0;
   INPUT_KEYS.forEach((k, n) => { if (i[k]) bits |= 1 << n; });
-  return bits | ((i.buy & 15) << BUY_SHIFT);
+  return (bits | ((i.buy & 15) << BUY_SHIFT)) + (i.gear % GEAR_SIZE) * GEAR_UNIT + Math.min(AIM_STEPS, i.aim) * AIM_UNIT;
 }
 
-export function decodeInput(bits: number): InputFrame {
+export function decodeInput(all: number): InputFrame {
+  const bits = all % GEAR_UNIT;
   const out = { ...EMPTY_INPUT } as InputFrame;
   INPUT_KEYS.forEach((k, n) => { (out[k] as boolean) = (bits & (1 << n)) !== 0; });
   out.buy = (bits >> BUY_SHIFT) & 15;
+  out.gear = Math.floor(all / GEAR_UNIT) % GEAR_SIZE;
+  out.aim = Math.floor(all / AIM_UNIT);
   return out;
 }
 
 /** Keep only held keys (used when the server repeats the last frame). */
 export function heldOnly(i: InputFrame): InputFrame {
-  const out = { ...i, buy: 0 };
+  const out = { ...i, buy: 0, gear: 0 };
   for (const k of PRESS_KEYS) (out[k] as boolean) = false;
   return out;
 }
@@ -55,6 +64,9 @@ const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
 const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES].map((m) => m.id);
+const ROUND_PHASES: readonly RoundPhase[] = ['BUY', 'LIVE', 'OVER'];
+/** Added to the aim angle while the gun follows the mouse. */
+const AIMING = 10;
 const REASONS: readonly EndReason[] = ['CAPTURE', 'TIMEOUT', 'SCORE'];
 
 const DOORS: readonly DoorState['state'][] = ['LOCKED', 'UNLOCKED', 'BROKEN'];
@@ -81,13 +93,13 @@ export const FIGHTER_SCALE: readonly number[] = FIGHTER_FIELDS.map((k) => ({
 const BUTTONS: readonly Button[] = ['P', 'K', 'H', 'W', 'S'];
 const DIRS: readonly RelDir[] = ['N', 'F', 'B', 'D', 'U'];
 /** Scales of OwnState.v, in the order written by encodeOwn. */
-export const OWN_SCALE: readonly number[] = [1, 1000, 1000, 100, 100, 1, 1, 1, 10000, 1, 1, 1, 1, 1, 1, 1];
+export const OWN_SCALE: readonly number[] = [1, 1000, 1000, 100, 100, 1, 1, 1, 10000, 1, 1, 1, 1, 1, 1, 1, 1];
 
 /** The fields only the owner needs, to continue their own fighter ahead of the server. */
 export function encodeOwn(f: Fighter, ack: number): OwnState {
   return {
     v: [ack, f.vel.x, f.vel.y, f.stamina, f.energy, f.hitstop, f.dashTicks, f.stairId, f.stairS, f.ladderId, f.buffer.jump,
-      f.staminaRegenAt, f.dodgeReadyAt, f.lastGroundedTick, f.lastHitTick, f.attackHitIds.length],
+      f.staminaRegenAt, f.dodgeReadyAt, f.lastGroundedTick, f.lastHitTick, f.attackHitIds.length, f.shotAt],
     log: f.inputLog.map((p) => [BUTTONS.indexOf(p.b), DIRS.indexOf(p.dir), p.air ? 1 : 0, p.tick, p.used ? 1 : 0]),
   };
 }
@@ -99,16 +111,17 @@ export function applyOwn(f: Fighter, own: OwnState): void {
   f.stamina = v[3]; f.energy = v[4]; f.hitstop = v[5]; f.dashTicks = v[6];
   f.stairId = v[7]; f.stairS = v[8]; f.ladderId = v[9]; f.buffer.jump = v[10];
   f.staminaRegenAt = v[11]; f.dodgeReadyAt = v[12]; f.lastGroundedTick = v[13]; f.lastHitTick = v[14];
+  f.shotAt = v[16];
   f.attackHitIds = Array.from({ length: Math.min(64, v[15]) }, () => -1); // only "did it land" matters here
   f.inputLog = own.log.map(([b, dir, air, tick, used]) => ({ b: BUTTONS[b] ?? 'P', dir: DIRS[dir] ?? DIRS[0], air: air === 1, tick, used: used === 1 }));
 }
 
 export function encodeState(s: MatchState): EncodedState {
-  const cpuBits = s.config.players.reduce((bits, p, i) => (p.controller === 'CPU' ? bits | (1 << i) : bits), 0);
+  const cpuBits = s.config.players.reduce((bits, p, i) => { if (p.controller === 'CPU') bits[i >> 4] |= 1 << (i & 15); return bits; }, [0, 0]);
   const m = [
     s.tick, PHASES.indexOf(s.phase), s.phaseTick, s.playTicks, s.timeLeftTicks,
     r3(s.capture.progress), CAPTURE.indexOf(s.capture.state), r3(s.capture.peak),
-    s.winner ? TEAMS.indexOf(s.winner) : -1, s.endReason ? REASONS.indexOf(s.endReason) : -1, cpuBits,
+    s.winner ? TEAMS.indexOf(s.winner) : -1, s.endReason ? REASONS.indexOf(s.endReason) : -1, ...cpuBits,
   ];
   const o: NonNullable<EncodedState['o']> = {
     sc: TEAMS.map((t) => r1(s.score[t])),
@@ -126,9 +139,17 @@ export function encodeState(s: MatchState): EncodedState {
   }
   if (s.shots.length) o.sh = s.shots.map((b) => [b.id, b.owner, MOVE_IDS.indexOf(b.move), r3(b.x), r3(b.y), r1(b.vx), r1(b.vy), b.prop]);
   o.rs = s.reserves.map((r) => [r.left, r.readyTick, BOT_TYPE_IDS.indexOf(r.pick)]);
-  o.wl = s.wallets.map((w) => [w.coins, w.pick, r1(w.armor), w.hasteUntil, w.glovesUntil, w.ammoUntil, ...w.bag]);
+  o.wl = s.wallets.map((w) => [w.coins, w.pick, r1(w.armor), r1(w.shield), w.hasteUntil, w.glovesUntil, w.ammoUntil, ...w.bag]);
+  // What every boss holds and how they fight: both can change during the battle.
+  o.gr = s.fighters.filter((x) => x.isBoss).map((x) => [x.id, WEAPON_IDS.indexOf(x.weapon), STYLE_IDS.indexOf(x.style ?? 'street')]);
+  if (s.rounds) {
+    const r = s.rounds;
+    o.rd = [r.n, ROUND_PHASES.indexOf(r.phase), r.left, r.winner ? TEAMS.indexOf(r.winner) : -1];
+    o.rw = r.own.map((own) => own.map((w) => (w ? WEAPON_IDS.indexOf(w) : -1)));
+  }
   if (s.prep.left > 0) {
-    o.pp = [s.prep.left, ...s.prep.points, ...s.prep.pick];
+    o.pp = [s.prep.left];
+    o.pq = s.prep.points.map((n, i) => [n, s.prep.pick[i]]);
     o.dn = s.drones.map((d) => [r3(d.x), r3(d.y), d.up ? 1 : 0]);
   }
   if (s.traps.length) o.tr = s.traps.map((t) => [t.kind, t.owner, r3(t.x), r3(t.y), r1(t.hp), t.seen ? 1 : 0, t.uses, t.readyAt]);
@@ -139,7 +160,7 @@ export function encodeState(s: MatchState): EncodedState {
     ACTIONS.indexOf(x.action), x.actionTick, x.actionDuration, x.moveId ? MOVE_IDS.indexOf(x.moveId) : -1,
     r1(x.hp), x.invulnUntil, x.spawnProtected ? 1 : 0, x.flashUntil, x.deathTick, x.respawnAt, x.crouching ? 1 : 0,
     Math.round(x.stamina), Math.round(x.energy), x.comboHits, REACTIONS.indexOf(x.reaction), r3(x.stride),
-    x.stats.kos, x.stats.deaths, r1(x.stagger), x.ammo, x.reloadAt, r3(x.aim), x.repairing ? 1 : 0, x.carry,
+    x.stats.kos, x.stats.deaths, r1(x.stagger), x.ammo, x.reloadAt, r3(x.aim + (x.aiming ? AIMING : 0)), x.repairing ? 1 : 0, x.carry,
   ]);
   return { m, f, o };
 }
@@ -161,7 +182,7 @@ export function applySnapshot(s: MatchState, e: EncodedState, skip = -1): void {
   s.capture.peak = m[7];
   s.winner = m[8] >= 0 ? TEAMS[m[8]] ?? null : null;
   s.endReason = REASONS[m[9]] ?? null;
-  s.config.players.forEach((p, i) => { p.controller = m[10] & (1 << i) ? 'CPU' : 'HUMAN'; });
+  s.config.players.forEach((p, i) => { p.controller = m[10 + (i >> 4)] & (1 << (i & 15)) ? 'CPU' : 'HUMAN'; });
   const o = e.o;
   if (o) {
     TEAMS.forEach((t, i) => { s.score[t] = o.sc[i] ?? 0; });
@@ -199,11 +220,17 @@ export function applySnapshot(s: MatchState, e: EncodedState, skip = -1): void {
       const r = s.reserves[i];
       if (r) { r.left = v[0]; r.readyTick = v[1]; r.pick = BOT_TYPE_IDS[v[2]] ?? 'basic'; }
     });
-    o.wl?.forEach(([coins, pick, armor, hasteUntil, glovesUntil, ammoUntil, ...bag], i) => {
-      if (s.wallets[i]) s.wallets[i] = { coins, pick, armor, hasteUntil, glovesUntil, ammoUntil, bag };
+    o.wl?.forEach(([coins, pick, armor, shield, hasteUntil, glovesUntil, ammoUntil, ...bag], i) => {
+      if (s.wallets[i]) s.wallets[i] = { coins, pick, armor, shield, hasteUntil, glovesUntil, ammoUntil, bag };
     });
-    const n = s.config.players.length;
-    s.prep = o.pp?.length ? { left: o.pp[0], points: o.pp.slice(1, 1 + n), pick: o.pp.slice(1 + n) } : { left: 0, points: s.prep.points, pick: s.prep.pick };
+    s.prep = o.pp?.length ? { left: o.pp[0], points: (o.pq ?? []).map((r) => r[0]), pick: (o.pq ?? []).map((r) => r[1]) } : { left: 0, points: s.prep.points, pick: s.prep.pick };
+    if (o.rd?.length && s.rounds) {
+      const [n, phase, left, winner] = o.rd;
+      s.rounds = {
+        ...s.rounds, n, phase: ROUND_PHASES[phase] ?? 'LIVE', left, winner: TEAMS[winner] ?? null,
+        own: s.config.players.map((_, i) => (o.rw?.[i] ?? [-1, -1, -1]).map((w) => WEAPON_IDS[w] ?? null)),
+      };
+    }
     s.drones = (o.dn ?? []).map(([x, y, up]) => ({ x, y, up: up === 1 }));
     s.traps = (o.tr ?? []).map(([kind, owner, x, y, hp, seen, uses, readyAt]) => ({ kind, owner, x, y, hp, seen: seen === 1, uses, readyAt }));
     // Reinforcements called since the last snapshot (also after a reconnect).
@@ -214,9 +241,20 @@ export function applySnapshot(s: MatchState, e: EncodedState, skip = -1): void {
       if (v) x.pos = { x: v[0], y: v[1] };
     }
   }
+  applyGear(s, e, (id) => id !== skip);
   e.f.forEach((v, i) => {
     if (s.fighters[i] && i !== skip) applyFighter(s.fighters[i], v);
   });
+}
+
+/** Weapons and fighting methods of the bosses `who` accepts. */
+export function applyGear(s: MatchState, e: EncodedState, who: (id: number) => boolean): void {
+  for (const [id, weapon, style] of e.o?.gr ?? []) {
+    const x = s.fighters[id];
+    if (!x || !who(id)) continue;
+    x.weapon = WEAPON_IDS[weapon] ?? x.weapon;
+    x.style = STYLE_IDS[style] ?? x.style;
+  }
 }
 
 /** One fighter row of a snapshot. */
@@ -250,7 +288,8 @@ export function applyFighter(x: Fighter, v: readonly number[]): void {
   x.stagger = v[26];
   x.ammo = v[27];
   x.reloadAt = v[28];
-  x.aim = v[29];
+  x.aiming = v[29] > AIMING / 2;
+  x.aim = v[29] - (x.aiming ? AIMING : 0);
   x.repairing = v[30] === 1;
   x.carry = v[31];
 }

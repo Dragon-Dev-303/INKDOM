@@ -49,6 +49,9 @@ function EmotePicker({ side, onPick }: { side: 'left' | 'right' | 'below'; onPic
   );
 }
 
+/** Avatars per side of the screen. */
+const MAX_FACES = 5;
+
 export interface AvatarPlayer { slot: number; name: string; team: Team; character?: CharacterId | null; /** Controlled at this screen: click to choose an emotion */ mine: boolean }
 
 /** One player's avatar. */
@@ -104,9 +107,11 @@ export default function AvatarBar({ players, board, isDown, onEmote }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [solo]);
   const teams = [...new Set(players.map((p) => p.team))];
+  // Big teams: only the first few faces fit, your own always among them.
+  const faces = (k: 0 | 1) => players.filter((p) => teams.indexOf(p.team) % 2 === k).sort((a, b) => Number(b.mine) - Number(a.mine)).slice(0, MAX_FACES);
   const column = (k: 0 | 1) => (
     <div className={`${css.column} ${k ? css.colRight : ''}`}>
-      {players.filter((p) => teams.indexOf(p.team) % 2 === k).map((p) => (
+      {faces(k).map((p) => (
         <Avatar key={p.slot} player={p} board={board} isDown={isDown} side={k ? 'right' : 'left'} open={open === p.slot} hint={keyed && p.slot === solo ? 'T' : undefined}
           onToggle={() => setOpen((o) => (o === p.slot ? null : p.slot))} onPick={(id) => { onEmote(p.slot, id); setOpen(null); }} />
       ))}

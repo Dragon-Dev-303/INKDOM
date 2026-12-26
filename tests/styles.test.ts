@@ -33,6 +33,7 @@ describe('fighting methods', () => {
 
   it('replaces the common move on the same button only for that method', () => {
     const f = P1(duelState());
+    f.weapon = 'FISTS';
     expect(neutralStarter(f, 'H')!.id).toBe('overhand');
     f.style = 'judo';
     expect(neutralStarter(f, 'H')!.id).toBe('judo_seoi');

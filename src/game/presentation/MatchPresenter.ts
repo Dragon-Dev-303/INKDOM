@@ -1,6 +1,8 @@
 import type { Sfx, SfxName } from '../audio/sfx';
 import { getMove } from '../combat/moves';
-import { getWeapon } from '../config/weapons';
+import { baseOf, getWeapon } from '../config/weapons';
+import { getStyle } from '../config/styles';
+import { gearItem } from '../sim/gear';
 import { getBotType } from '../config/botTypes';
 import { TOOLS } from '../config/tools';
 import { TRAPS } from '../config/traps';
@@ -11,7 +13,7 @@ import { REPAIR_SWING } from '../render/rig';
 import { teamColor, type Banner, type Palette, type Toast } from '../render/renderer';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
 import { getLevel } from '../level/maps';
-import type { GameEvent, MatchState } from '../sim/types';
+import type { GameEvent, MatchState, WeaponId } from '../sim/types';
 
 /** What certain weapons sound like in a comic. */
 const WORDS: Record<string, string> = {
@@ -20,6 +22,7 @@ const WORDS: Record<string, string> = {
   karate_shuto: 'HAI-YA!', karate_yoko: 'KIAI!', boxing_dempsey: 'LIGHTS OUT!', thai_clinch: 'CRACK!', tkd_naeryeo: 'TIMBER!', object_throw: 'SMASH!', object_push: 'SQUASH!',
   trap_banana: 'WHOOPS!', trap_spring: 'BOING!', trap_shock: 'BZZZT!',
 };
+const BASE_SHOT: Partial<Record<WeaponId, string>> = { PISTOL: 'pistol_shot', SMG: 'smg_burst', SHOTGUN: 'shotgun_blast', SNIPER: 'sniper_shot', ROCKET: 'rocket_shot' };
 const SHOT_SOUND: Record<string, SfxName> = {
   pistol_shot: 'gunLight', smg_burst: 'gunRapid', shotgun_blast: 'gunHeavy', sniper_shot: 'gunSniper', rocket_shot: 'rocket',
 };
@@ -93,11 +96,13 @@ export class MatchPresenter {
   }
 
   handle(state: MatchState, events: readonly GameEvent[], pal: Palette): void {
+    this.fx.maxMarkers = state.config.players.length > 8 ? 9 : 28;
     for (const e of events) {
       switch (e.type) {
         case 'COUNTDOWN': this.banner(String(e.value), '#F3F4F6', 900); this.sfx.play('countdown'); break;
         case 'MATCH_START':
           if (state.prep.left > 0) { this.banner('TRAP TIME', '#F4D35E', 1500, `${Math.ceil(state.prep.left / 60)} seconds to get ready`); this.sfx.play('horn'); break; }
+          if (state.rounds) { this.banner('ROUND 1', '#F3F4F6', 1400, state.config.rules.arms === 'RANDOM' ? 'Random weapons for everybody' : 'Buy your weapons'); this.sfx.play('countdown'); break; }
           this.banner('FIGHT!', '#F4D35E', 900); this.sfx.play('horn'); break;
         case 'ATTACK_START': {
           const m = getMove(e.attack);
@@ -111,7 +116,13 @@ export class MatchPresenter {
           this.fx.hit(e.x, e.y, e.heavy || e.guardBreak, e.blocked);
           this.sfx.play(e.guardBreak ? 'guardBreak' : e.blocked ? 'block' : e.heavy ? 'hitHeavy' : 'hitLight');
           this.fx.damage(e.x, e.y + 0.55, e.damage, e.blocked);
-          if (!e.blocked && WORDS[e.attack]) { this.fx.word(e.x, e.y + 1.1, WORDS[e.attack]); this.sfx.play(e.attack.startsWith('pan') ? 'bonk' : 'boing'); }
+          const how = getMove(e.attack)?.hit;
+          const word = how?.word ?? WORDS[e.attack];
+          const victim = state.fighters[e.victim];
+          if (!e.blocked && how?.react) this.fx.react(e.victim, how.react);
+          if (!e.blocked && e.heavy && how?.height === 'high' && victim) this.fx.teeth(e.x, victim.pos.y + 1.5 * victim.scale, Math.sign(victim.vel.x) || 1);
+          // Rapid fire says its word once.
+          if (!e.blocked && word && (e.combo <= 1 || !getMove(e.attack)?.shot)) { this.fx.word(e.x, e.y + 1.1, word); this.sfx.play(how?.react === 'flat' || how?.react === 'shake' || e.attack.startsWith('pan') ? 'bonk' : 'boing'); }
           else if (e.heavy && !e.blocked && !getMove(e.attack)?.shot && Math.random() < 0.6) this.fx.word(e.x, e.y + 1.1);
           if (e.counter) this.fx.text(e.x, e.y + 0.9, 'COUNTER', '#F97316');
           else if (e.guardBreak) this.fx.text(e.x, e.y + 0.9, 'GUARD BREAK', '#FDE047');
@@ -121,10 +132,28 @@ export class MatchPresenter {
           const f = state.fighters[e.fighter];
           if (!f) break;
           if (getMove(e.move)?.prop) { this.sfx.play('swingHeavy'); break; }
-          const reach = ((f.weapon === 'PISTOL' ? 0.62 : 0.4) + getWeapon(f.weapon).length) * f.scale;
-          this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, e.move !== 'pistol_shot' && e.move !== 'smg_burst');
-          this.sfx.play(SHOT_SOUND[e.move] ?? 'gunLight');
-          if (f.ammo === 0 && f.isBoss && e.move !== 'smg_burst') this.fx.text(f.pos.x, f.pos.y + 2.9, 'RELOADING', '#cbd5e1');
+          const reach = ((baseOf(f.weapon) === 'PISTOL' ? 0.62 : 0.4) + getWeapon(f.weapon).length) * f.scale;
+          this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, !/^(pistol|smg)/.test(e.move));
+          this.sfx.play((getWeapon(f.weapon).cls === 'rifle' && !f.aiming ? 'gunRapid' : undefined) ?? SHOT_SOUND[e.move] ?? SHOT_SOUND[BASE_SHOT[baseOf(f.weapon)] ?? ''] ?? 'gunLight');
+          if (f.ammo === 0 && f.isBoss && !getMove(e.move)?.shot?.every) this.fx.text(f.pos.x, f.pos.y + 2.9, 'RELOADING', '#cbd5e1');
+          break;
+        }
+        case 'SHIELD':
+          this.fx.hit(e.x, e.y, e.broken, true);
+          this.sfx.play(e.broken ? 'guardBreak' : 'block');
+          if (e.broken) { this.fx.word(e.x, e.y + 0.9, 'SHIELD BROKEN!', '#93c5fd'); this.fx.splinters(e.x, e.y, state.fighters[e.victim]?.facing ?? 1, 10); }
+          break;
+        case 'HEADSHOT': this.fx.word(e.x, e.y + 0.9, 'HEADSHOT!', '#f87171'); this.sfx.play('bonk'); break;
+        case 'ROUND': {
+          const human = state.config.players[e.player]?.controller === 'HUMAN';
+          if (e.action === 'DENIED') { if (human) this.sfx.play('doorLocked'); }
+          else if (e.action === 'BOUGHT') { if (human) this.sfx.play('command'); }
+          else if (e.action === 'START') { this.banner(`ROUND ${e.n}`, '#F3F4F6', 1400, state.config.rules.arms === 'RANDOM' ? 'Random weapons for everybody' : 'Buy your weapons'); this.sfx.play('countdown'); }
+          else if (e.action === 'LIVE') { this.banner('GO!', '#F4D35E', 900); this.sfx.play('horn'); }
+          else {
+            this.banner(e.winner ? `${teamLabel(state, e.winner, this.names())} WINS THE ROUND` : 'NOBODY WINS THE ROUND', e.winner ? teamColor(pal, e.winner) : '#F3F4F6', 2600);
+            this.sfx.play(e.winner ? 'captured' : 'held');
+          }
           break;
         }
         case 'IMPACT': this.fx.impact(e.x, e.y); break;
@@ -235,6 +264,15 @@ export class MatchPresenter {
           if (human) this.sfx.play('respawn');
           break;
         }
+        case 'GEAR': {
+          const f = state.fighters[e.fighter];
+          const it = gearItem(e.gear);
+          if (!f || !it) break;
+          const def = it.weapon !== undefined ? getWeapon(it.weapon) : getStyle(it.style);
+          this.fx.text(f.pos.x, f.pos.y + 2.9, `${def.icon} ${def.name}`, '#e2e8f0');
+          if (state.config.players[f.playerIndex]?.controller === 'HUMAN') this.sfx.play('command');
+          break;
+        }
         case 'REINFORCE': {
           const f = state.fighters[e.fighter];
           if (!f) break;
@@ -267,7 +305,7 @@ export class MatchPresenter {
           } else {
             const label = teamLabel(state, e.winner, this.names());
             this.banner(`${label} WINS`, teamColor(pal, e.winner), ms,
-              e.reason === 'SCORE' ? 'SCORE LIMIT REACHED' : 'TIME UP');
+              e.reason === 'SCORE' ? (state.rounds ? `${state.score[e.winner]} ROUNDS WON` : 'SCORE LIMIT REACHED') : 'TIME UP');
             this.sfx.play('captured');
           }
           break;

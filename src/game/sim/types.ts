@@ -1,8 +1,10 @@
 import type { Button, RelDir } from '../combat/types';
+import { ARSENAL, type WeaponId } from '../config/arsenal';
 import type { BotTypeId } from '../config/botTypes';
 import type { StyleId } from '../config/styles';
 import type { ToolId } from '../config/tools';
 import type { CharacterId } from '../config/characters';
+import type { RoomTypeId } from '../config/rooms';
 
 /**
  * Teams. Siege uses ATTACKER (red) vs DEFENDER (blue); other modes reuse the same ids as
@@ -12,12 +14,8 @@ export type Team = 'ATTACKER' | 'DEFENDER' | 'EMERALD' | 'AMBER';
 export const TEAMS: readonly Team[] = ['ATTACKER', 'DEFENDER', 'EMERALD', 'AMBER'];
 export const teamRecord = <T>(v: T): Record<Team, T> => ({ ATTACKER: v, DEFENDER: v, EMERALD: v, AMBER: v });
 /** FISTS = unarmed (boxing / kickboxing / karate move set). */
-export type WeaponId =
-  | 'FISTS' | 'SHORT_SWORD' | 'IRON_BAR' | 'BASEBALL_BAT' | 'HAMMER' | 'SPEAR' | 'FRYING_PAN'
-  | 'PISTOL' | 'SMG' | 'SHOTGUN' | 'SNIPER' | 'ROCKET';
-export const WEAPON_IDS: readonly WeaponId[] = [
-  'FISTS', 'SHORT_SWORD', 'IRON_BAR', 'BASEBALL_BAT', 'HAMMER', 'SPEAR', 'FRYING_PAN', 'PISTOL', 'SMG', 'SHOTGUN', 'SNIPER', 'ROCKET',
-];
+export type { WeaponId };
+export const WEAPON_IDS: readonly WeaponId[] = ['FISTS', ...ARSENAL.map((w) => w.id)];
 export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK';
 export type FloorId = number; // index into level.floors: 0 = F1, last = the roof of a siege building
 
@@ -51,13 +49,20 @@ export interface InputFrame {
   nextToolPressed: boolean;
   /** Battle shop: buy tool number n (index + 1); 0 = nothing. */
   buy: number;
+  /** Change gear: item number (sim/gear.ts); 0 = nothing. In round matches also buys it. */
+  gear: number;
+  /** Trigger held: a gun aimed with the mouse keeps firing (sim/shots.ts). */
+  fire: boolean;
+  /** Direction of the mouse from the fighter: 1…AIM_STEPS counter-clockwise from the right; 0 = no mouse. */
+  aim: number;
 }
+export const AIM_STEPS = 1024;
 
 export const EMPTY_INPUT: Readonly<InputFrame> = Object.freeze({
   left: false, right: false, up: false, down: false, jumpPressed: false,
   punchPressed: false, kickPressed: false, heavyPressed: false, weaponPressed: false, specialPressed: false,
   block: false, dodgePressed: false, commandPressed: false, addBotPressed: false, nextBotPressed: false, repair: false, grabPressed: false,
-  useToolPressed: false, nextToolPressed: false, buy: 0,
+  useToolPressed: false, nextToolPressed: false, buy: 0, gear: 0, fire: false, aim: 0,
 });
 
 /** Locomotion mode. */
@@ -90,6 +95,14 @@ export interface Fighter {
   ammo: number;
   reloadAt: number;
   aim: number;
+  /** Mouse aiming: `aim` follows the mouse; earliest tick of the next shot. */
+  aiming: boolean;
+  shotAt: number;
+  /** Rounds left in the guns put away (sim/gear.ts). */
+  rounds: Partial<Record<WeaponId, number>>;
+  /** Gear order waiting for a free hand, and when it is forgotten. */
+  wantGear: number;
+  wantUntil: number;
   /** Fighter type of a boss (config/characters.ts); null for bots and untyped bosses. */
   character: CharacterId | null;
   /** Fighting method of a boss (config/styles.ts); null = street. */
@@ -196,8 +209,11 @@ export type MatchPhase = 'COUNTDOWN' | 'PLAYING' | 'ENDED';
 export type Controller = 'HUMAN' | 'CPU';
 
 /** Win rules a match runs under (INKDOM_Game_Modes_Plan.md §4.3). */
-export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING';
-export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING'];
+export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING' | 'ROUNDS';
+export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING', 'ROUNDS'];
+/** Round matches: weapons are bought with money, or drawn at random every round. */
+export type ArmsRule = 'BUY' | 'RANDOM';
+export const ARMS_RULES: readonly ArmsRule[] = ['BUY', 'RANDOM'];
 /** Skill of AI fighters on teams that have no human player. */
 export type AiLevel = 'EASY' | 'NORMAL' | 'HARD';
 export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
@@ -223,6 +239,8 @@ export interface PlayerSlot {
   squad?: BotTypeId[];
   /** Tools bought before the battle with the starting coins (config/tools.ts). */
   tools?: ToolId[];
+  /** Joined after the match had started: their fighter comes after all others (sim/match.ts addPlayer). */
+  late?: boolean;
 }
 
 export interface MatchRules {
@@ -238,6 +256,12 @@ export interface MatchRules {
   dummy: DummyBehavior;
   /** Siege: seconds of trap time before the fight (sim/traps.ts); omitted = none. */
   prepSeconds?: number;
+  /** Real players only: nobody calls in bots, and the CPU never takes over a boss. */
+  noBots?: boolean;
+  /** Room type: look and house rules (config/rooms.ts); omitted = classic. */
+  room?: RoomTypeId;
+  /** Round matches (sim/rounds.ts): where the weapons come from. `timerSeconds` = length of one round. */
+  arms?: ArmsRule;
 }
 
 export interface MatchConfig {
@@ -295,6 +319,22 @@ export interface Shot {
   left: number;
   /** Thrown room object (index into partsOf(level)); -1 = a bullet or rocket. */
   prop: number;
+  /** Damage relative to the move, and whether it was aimed freely (server only). */
+  power?: number;
+  free?: boolean;
+}
+
+export type RoundPhase = 'BUY' | 'LIVE' | 'OVER';
+/** Round matches: `left` = ticks of this phase; `own[player]` = weapons held: [primary, sidearm, blade]. */
+export interface RoundState {
+  n: number;
+  phase: RoundPhase;
+  left: number;
+  /** Winner of the round just played (OVER). */
+  winner: Team | null;
+  /** Rounds lost in a row, per team: losers get more money. */
+  streak: Record<Team, number>;
+  own: (WeaponId | null)[][];
 }
 
 /** Reinforcement bots a player can still call. */
@@ -309,6 +349,8 @@ export interface Wallet {
   pick: number;
   /** Damage the vest still takes. */
   armor: number;
+  /** Damage the carried shield still stops; 0 = none. */
+  shield: number;
   hasteUntil: number;
   glovesUntil: number;
   ammoUntil: number;
@@ -352,6 +394,8 @@ export interface MatchState {
   /** Teams taking part, in TEAMS order. */
   teams: Team[];
   ctf: CtfFlag[];
+  /** Round matches only (sim/rounds.ts). */
+  rounds: RoundState | null;
   zones: ZoneState[];
   /** Siege doors, street to roof; empty in other modes. */
   doors: DoorState[];
@@ -399,6 +443,12 @@ export type GameEvent =
   | { type: 'TOPPLE'; part: number; x: number; y: number }
   | { type: 'REPAIRED'; by: number; door: number; x: number; y: number }
   | { type: 'TOOL'; player: number; tool: number; action: 'BUY' | 'USE' | 'DENIED' }
+  | { type: 'GEAR'; fighter: number; gear: number }
+  /** A hit stopped by a carried shield, or the hit that broke it. */
+  | { type: 'SHIELD'; victim: number; broken: boolean; x: number; y: number }
+  | { type: 'HEADSHOT'; victim: number; x: number; y: number }
+  /** `player` = who bought (or could not); -1 otherwise. */
+  | { type: 'ROUND'; action: 'START' | 'LIVE' | 'END' | 'BOUGHT' | 'DENIED'; n: number; winner: Team | null; player: number }
   | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 

@@ -77,7 +77,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   const rows: [string, string][] = [
     ['Move', L.move], ['Jump (tap) / climb (hold)', L.jumpClimb], ['Crouch / go down', L.down],
     ['Punch', L.punch], ['Kick', L.kick], ['Heavy', L.heavy], ['Weapon / elbow', L.weapon], ['Special (energy)', L.special],
-    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot], ['Repair the building (hold, siege defenders)', L.repair], ['Grab / throw / push over an object (sieges)', L.grab], ['Battle shop', L.shop], ['Use tool', L.useTool], ['Next tool', L.nextTool],
+    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot], ['Repair the building (hold, siege defenders)', L.repair], ['Grab / throw / push over an object (sieges)', L.grab], ['Battle shop', L.shop], ['Use tool', L.useTool], ['Next tool', L.nextTool], ['Change gear (method, weapon, gun, bare hands)', L.gear],
   ];
   return (
     <table className="keys">
@@ -90,7 +90,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   );
 }
 
-const COMBO_IDS = ['rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick'];
+const COMBO_IDS = ['flip_over', 'leapfrog', 'meteor', 'rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick'];
 
 function ComboTable() {
   const docs = listMoveDocs().filter((d) => COMBO_IDS.includes(d.id));
@@ -220,6 +220,7 @@ export function SettingsScreen({ settings, onChange, onBack }: { settings: Setti
       <Toggle id="mute" label="Mute (M)" checked={settings.muted} onChange={(v) => set('muted', v)} />
       <Toggle id="hints" label="Show control hints in game" checked={settings.showHints} onChange={(v) => set('showHints', v)} />
       <Toggle id="closeCamera" label="Close camera (follows you)" checked={settings.closeCamera} onChange={(v) => set('closeCamera', v)} />
+      <Toggle id="mouse" label="Mouse aiming (click in the battle to start)" checked={settings.mouseAim} onChange={(v) => set('mouseAim', v)} />
       <Toggle id="shake" label="Screen shake" checked={settings.screenShake} onChange={(v) => set('screenShake', v)} />
       <Toggle id="hc" label="High-contrast team colours" checked={settings.colorScheme === 'highContrast'} onChange={(v) => set('colorScheme', v ? 'highContrast' : 'standard')} />
       <Toggle id="fps" label="Show FPS" checked={settings.showFps} onChange={(v) => set('showFps', v)} />

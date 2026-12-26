@@ -66,10 +66,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <Suspense fallback={<NavList activeId={null} onNavigate={close} />}>
           <ActiveNav onNavigate={close} />
         </Suspense>
-        <div className="hub-sidebar-foot">
-          <span className="hub-badge hub-badge-live">Live</span> works now · <span className="hub-badge hub-badge-preview">Preview</span>{' '}
-          sample data · <span className="hub-badge hub-badge-planned">Soon</span> planned
-        </div>
       </nav>
       {open && <div className="hub-scrim" onClick={close} aria-hidden="true" />}
 

@@ -2,11 +2,15 @@
  * Combo resolver (INKDOM_v2_Plan.md §2.3): records presses into the fighter's input log and
  * decides which move (if any) starts this tick. Deterministic and pure.
  *
+ * Chords are two or three buttons pressed together; the most buttons win.
+ *
  * Order: chord upgrade → chain follow-up → chord starter → directional → air → neutral.
  */
 import { TUNING } from '../config/tuning';
 import type { Fighter, InputFrame } from '../sim/types';
-import { getMove, MOVES, moveTotal } from './moves';
+import { baseOf } from '../config/weapons';
+import { moveTicks } from '../sim/arms';
+import { getMove, MOVES } from './moves';
 import type { Button, MoveDef, RelDir } from './types';
 
 const C = TUNING.combat;
@@ -46,8 +50,9 @@ function pending(f: Fighter, tick: number) {
 export function canUse(f: Fighter, m: MoveDef): boolean {
   const r = m.requires;
   if (r?.style && r.style !== f.style) return false;
-  if (r?.weapons && !r.weapons.includes(f.weapon)) return false;
+  if (r?.weapons && !r.weapons.includes(baseOf(f.weapon))) return false;
   if (m.shot && f.ammo <= 0) return false;
+  if (m.stunt && f.mode !== 'GROUND') return false; // no run-up on stairs
   if (r?.energy && f.energy < r.energy) return false;
   const stamina = Math.max(r?.stamina ?? 0, m.cost?.stamina ?? 0);
   if (stamina && f.stamina < stamina * 0.5) return false; // tired fighters can still throw a weak heavy
@@ -72,11 +77,12 @@ export function inChainWindow(f: Fighter): boolean {
   const m = getMove(f.moveId);
   if (!m || f.action !== 'ATTACK') return false;
   const opens = f.attackHitIds.length > 0 ? m.frames.startup + 1 : m.frames.startup + m.frames.active;
-  return f.actionTick >= opens && f.actionTick <= moveTotal(m) - C.chainCloseBeforeEnd;
+  return f.actionTick >= opens && f.actionTick <= moveTicks(f.weapon, m) - C.chainCloseBeforeEnd;
 }
 
-/** Moves of a style win over the common ones on the same buttons. */
-const BY_STYLE = [...MOVES.filter((m) => m.requires?.style), ...MOVES.filter((m) => !m.requires?.style)];
+/** On the same buttons a move of the style wins over one of the weapon, and that over a common one. */
+const rank = (m: MoveDef) => (m.requires?.style ? 0 : m.requires?.weapons ? 1 : 2);
+const BY_STYLE = [...MOVES].sort((a, b) => rank(a) - rank(b));
 
 const starterAir = (m: MoveDef, air: boolean) => {
   const where = m.trigger?.air ?? 'ground';
@@ -91,9 +97,33 @@ function starterFor(f: Fighter, b: Button, dir: RelDir, air: boolean): MoveDef |
   return candidates.find((m) => !m.trigger!.dir) ?? null;
 }
 
-function chordFor(f: Fighter, a: Button, b: Button, air: boolean): MoveDef | null {
-  return MOVES.find((m) => m.trigger?.chord && starterAir(m, air) && canUse(f, m) &&
-    ((m.trigger.button === a && m.trigger.chord === b) || (m.trigger.button === b && m.trigger.chord === a))) ?? null;
+/** Buttons of a chord move. */
+const chordOf = (m: MoveDef | null): readonly Button[] => (m?.trigger?.chord ? [m.trigger.button, ...m.trigger.chord] : []);
+/** More buttons win over fewer, and those with a direction over those without. */
+const CHORDS = MOVES.filter((m) => m.trigger?.chord)
+  .sort((a, b) => chordOf(b).length - chordOf(a).length || Number(!!b.trigger!.dir) - Number(!!a.trigger!.dir));
+
+type Press = Fighter['inputLog'][number];
+
+/** The biggest chord these presses complete, with the presses it takes. */
+function chordFrom(f: Fighter, presses: readonly Press[], air: boolean, more = 0): { move: MoveDef; keys: Press[] } | null {
+  for (const m of CHORDS) {
+    const buttons = chordOf(m);
+    if (buttons.length <= more || !starterAir(m, air) || !canUse(f, m)) continue;
+    const keys = buttons.map((b) => presses.findLast((p) => p.b === b)).filter((p) => p !== undefined);
+    if (keys.length < buttons.length || !keys.some((p) => !p.used)) continue;
+    const ticks = keys.map((p) => p.tick);
+    if (Math.max(...ticks) - Math.min(...ticks) > (buttons.length > 2 ? C.chord3Ticks : C.chordTicks)) continue;
+    if (m.trigger!.dir && !keys.some((p) => p.dir === m.trigger!.dir)) continue;
+    return { move: m, keys };
+  }
+  return null;
+}
+
+/** The chord move of these buttons (AI routines). */
+export function chordMove(f: Fighter, buttons: readonly Button[], open?: 'F' | 'D' | 'AIR'): MoveDef | null {
+  const dir = open === 'F' || open === 'D' ? open : 'N';
+  return chordFrom(f, buttons.map((b) => ({ b, dir, air: open === 'AIR', tick: 0, used: false })), open === 'AIR' || f.mode === 'AIR', buttons.length - 1)?.move ?? null;
 }
 
 export interface Decision { move: MoveDef; via: 'chain' | 'chord' | 'starter' }
@@ -107,18 +137,12 @@ export function resolveMove(f: Fighter, tick: number, free: boolean): Decision |
   if (queue.length === 0) return null;
   const air = f.mode === 'AIR';
 
-  // 1. Chord upgrade: a partner button pressed right after a move started turns it into the chord move.
+  // 1. Chord upgrade: another button pressed right after a move started turns it into the (bigger) chord move.
   if (f.action === 'ATTACK' && f.actionTick <= C.chordUpgradeTicks) {
-    const started = f.inputLog.filter((p) => p.used && tick - p.tick <= C.chordUpgradeTicks + 1).pop();
-    if (started) {
-      for (const p of queue) {
-        if (Math.abs(p.tick - started.tick) > C.chordTicks) continue;
-        const chord = chordFor(f, started.b, p.b, air);
-        if (chord && chord.id !== f.moveId) {
-          p.used = true;
-          return { move: chord, via: 'chord' };
-        }
-      }
+    const chord = chordFrom(f, f.inputLog.filter((p) => tick - p.tick <= C.chord3Ticks + 1), air, chordOf(getMove(f.moveId)).length);
+    if (chord && chord.move.id !== f.moveId && chord.keys.some((p) => p.used)) {
+      for (const p of chord.keys) p.used = true;
+      return { move: chord.move, via: 'chord' };
     }
   }
 
@@ -139,19 +163,11 @@ export function resolveMove(f: Fighter, tick: number, free: boolean): Decision |
 
   if (!free) return null;
 
-  // 3. Chord starter: two different buttons within chordTicks.
-  for (let i = 0; i < queue.length; i++) {
-    for (let j = i + 1; j < queue.length; j++) {
-      const a = queue[i];
-      const b = queue[j];
-      if (a.b === b.b || Math.abs(a.tick - b.tick) > C.chordTicks) continue;
-      const chord = chordFor(f, a.b, b.b, air);
-      if (chord) {
-        a.used = true;
-        b.used = true;
-        return { move: chord, via: 'chord' };
-      }
-    }
+  // 3. Chord starter: two or three different buttons together.
+  const chord = chordFrom(f, queue, air);
+  if (chord) {
+    for (const p of chord.keys) p.used = true;
+    return { move: chord.move, via: 'chord' };
   }
 
   // 4–6. Directional / air / neutral starter from the oldest usable press.

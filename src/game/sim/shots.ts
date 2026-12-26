@@ -1,29 +1,36 @@
 import { getMove } from '../combat/moves';
 import type { MoveDef } from '../combat/types';
-import { gunOf, magOf } from '../config/weapons';
+import { baseOf, getWeapon, gunOf, magOf } from '../config/weapons';
+import { pelletsOf, powerOf, TRIGGER_MOVE } from './arms';
 import { DT, TUNING } from '../config/tuning';
 import { nextRandom } from '../core/rng';
 import type { LevelDef } from '../level/building';
-import { hurtbox, isAlive, isInvulnerable, resolveDoorHit, applyShotHit } from './combat';
+import { hurtbox, isAlive, isInvulnerable, resolveDoorHit, applyShotHit, shielded } from './combat';
 import { damageAt } from './damage';
 import { solidView } from './floors';
 import { blastTraps, blockerAt, hurtTrap } from './traps';
 import { weightOf } from './objects';
 import { closedDoorAt } from './siege';
 import { walletOf } from './tools';
-import type { Fighter, GameEvent, MatchState, Shot } from './types';
+import { AIM_STEPS, type Fighter, type GameEvent, type InputFrame, type MatchState, type Shot } from './types';
 
 /**
  * Bullets and rockets. A shot is a point that travels in small steps and stops at the first
  * enemy, wall or closed door. Deterministic: spread comes from the match's own random numbers.
  */
 const S = TUNING.shots;
+/** Share of the body that counts as the head, and what a freely aimed bullet does there. */
+const HEAD = 0.2;
+const HEAD_DAMAGE = 2;
 
 /** Muzzle height above the feet: a crouching fighter of normal size ducks under it. */
-export const muzzleY = (f: Fighter): number => f.pos.y + S.muzzleHeight * f.scale;
+export const muzzleY = (f: Fighter, m?: MoveDef | null): number => f.pos.y + (m?.shot?.height ?? S.muzzleHeight) * f.scale;
 
 /** Angle to the nearest enemy ahead (up = positive); 0 with nobody in the cone. */
-export function aimAngle(state: MatchState, f: Fighter, range: number): number {
+export function aimAngle(state: MatchState, f: Fighter, range: number, m?: MoveDef): number {
+  if (m?.shot?.down) return -m.shot.down;
+  // Shots from the knee go for the legs.
+  const aim = (m?.shot?.height ?? S.muzzleHeight) < 1 ? 0.7 : S.aimHeight;
   let best = 0;
   let bestD = range;
   for (const v of state.fighters) {
@@ -31,7 +38,7 @@ export function aimAngle(state: MatchState, f: Fighter, range: number): number {
     const dx = (v.pos.x - f.pos.x) * f.facing;
     if (dx <= 0.3 || dx >= bestD) continue;
     // Aim at a standing chest, so crouching still ducks the shot.
-    const a = Math.atan2(v.pos.y + S.aimHeight * v.scale - muzzleY(f), dx);
+    const a = Math.atan2(v.pos.y + aim * v.scale - muzzleY(f, m), dx);
     if (Math.abs(a) > S.maxAim) continue;
     bestD = dx;
     best = a;
@@ -42,14 +49,16 @@ export function aimAngle(state: MatchState, f: Fighter, range: number): number {
 /** Called when a gun move starts: lock the aim and use a round. */
 export function beginShot(state: MatchState, f: Fighter, m: MoveDef): void {
   if (!m.shot) return;
-  f.aim = aimAngle(state, f, m.shot.range);
+  f.aim = aimAngle(state, f, m.shot.range * (m.prop || m.tool ? 1 : gunOf(f.weapon)?.range ?? 1), m);
   if (m.prop) { f.aim += TUNING.objects.lift; return; }
   if (state.tick < (walletOf(state, f)?.ammoUntil ?? 0)) return;
-  f.ammo = Math.max(0, f.ammo - 1);
+  f.ammo = Math.max(0, f.ammo - (m.shot.rounds ?? 1) * (baseOf(f.weapon) === 'SMG' ? BURST : 1));
   const gun = gunOf(f.weapon);
   if (gun) f.reloadAt = state.tick + moveLength(m) + (f.ammo === 0 ? gun.reloadTicks : S.idleReloadTicks);
 }
 
+/** Bullets in one pull of an automatic gun. */
+const BURST = 4;
 const moveLength = (m: MoveDef) => m.frames.startup + m.frames.active + m.frames.recovery;
 
 /** Refill the magazine when its time comes. */
@@ -58,26 +67,38 @@ export function tickReload(f: Fighter, tick: number): void {
   if (f.ammo < mag && tick >= f.reloadAt) f.ammo = mag;
 }
 
-function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[]): void {
+function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[], free = false): void {
   const d = m.shot!;
+  const own = m.prop || m.tool ? null : gunOf(f.weapon);
+  const pellets = own ? pelletsOf(f.weapon, m) : d.pellets;
+  const range = d.range * (own?.range ?? 1);
+  // Running and jumping make free fire less exact.
+  const spread = (d.spread + (own && own.spread > 1 && !d.spread ? 0.01 : 0)) * (own?.spread ?? 1) + (free ? Math.min(0.05, Math.abs(f.vel.x) * 0.006) + (f.grounded ? 0 : 0.03) : 0);
+  const power = own ? powerOf(state, f.weapon, m, free) : 1;
   if (m.prop && !m.tool && f.carry < 0) return;
-  const y = muzzleY(f);
-  for (let i = 0; i < d.pellets; i++) {
-    const fan = d.pellets > 1 ? (i / (d.pellets - 1) - 0.5) * 2 : nextRandom(state) * 2 - 1;
-    const a = f.aim + fan * d.spread;
+  const y = muzzleY(f, m);
+  for (let i = 0; i < pellets; i++) {
+    const fan = pellets > 1 ? (i / (pellets - 1) - 0.5) * 2 : nextRandom(state) * 2 - 1;
+    const a = f.aim + fan * spread;
     state.shots.push({
       id: state.nextShot++, owner: f.id, move: m.id, x: f.pos.x, y, px: f.pos.x, py: y,
-      vx: Math.cos(a) * d.speed * f.facing, vy: Math.sin(a) * d.speed, left: Math.round((d.range / d.speed) * 60), prop: m.prop && !m.tool ? f.carry : -1,
+      vx: Math.cos(a) * d.speed * f.facing, vy: Math.sin(a) * d.speed, left: Math.round((range / d.speed) * 60), prop: m.prop && !m.tool ? f.carry : -1, power, ...(free ? { free } : {}),
     });
   }
-  kick(f, m, events);
+  kick(f, m, events, free);
 }
 
 /** Recoil and the shot's event. */
-function kick(f: Fighter, m: MoveDef, events: GameEvent[]): void {
+function kick(f: Fighter, m: MoveDef, events: GameEvent[], free = false): void {
   if (m.prop) f.carry = -1;
-  if (f.mode === 'GROUND' || f.mode === 'AIR') f.vel.x -= f.facing * m.shot!.recoil;
-  events.push({ type: 'SHOT', fighter: f.id, move: m.id, x: f.pos.x, y: muzzleY(f), aim: f.aim });
+  if (f.mode === 'GROUND' || f.mode === 'AIR') f.vel.x -= f.facing * m.shot!.recoil * (free ? 0.3 * Math.cos(f.aim) : 1);
+  const lift = m.shot!.lift;
+  if (lift && (f.mode === 'GROUND' || f.mode === 'AIR')) {
+    f.vel.y = Math.max(f.vel.y, lift);
+    f.grounded = false;
+    f.mode = 'AIR';
+  }
+  events.push({ type: 'SHOT', fighter: f.id, move: m.id, x: f.pos.x, y: muzzleY(f, m), aim: f.aim });
 }
 
 /** The gun move going off this tick: once in its active frames, or every `every` ticks for automatic fire. */
@@ -88,6 +109,32 @@ function firing(f: Fighter): MoveDef | null {
   const t = f.actionTick - m.frames.startup;
   if (t < 0 || t >= m.frames.active) return null;
   return (m.shot.every ? t % m.shot.every === 0 : t === 0) ? m : null;
+}
+
+/**
+ * Mouse aiming: the gun follows the mouse in every direction and fires as long as the trigger is
+ * held, also while running, jumping and on stairs. `real` false = online prediction (no bullet).
+ */
+export function pullTrigger(state: MatchState, f: Fighter, input: InputFrame, events: GameEvent[], real = true): void {
+  const gun = gunOf(f.weapon);
+  const free = (f.action === 'NONE' || f.action === 'BLOCK') && f.mode !== 'LADDER' && f.carry < 0 && !f.repairing;
+  f.aiming = !!gun && input.aim > 0 && free;
+  if (!gun || !f.aiming) return;
+  const a = ((input.aim - 1) / AIM_STEPS) * Math.PI * 2;
+  const side = Math.cos(a);
+  if (Math.abs(side) > 0.02) f.facing = side > 0 ? 1 : -1;
+  f.aim = Math.atan2(Math.sin(a), Math.abs(side));
+  if (!input.fire || f.action !== 'NONE' || f.ammo <= 0 || state.tick < f.shotAt) return;
+  const m = getMove(TRIGGER_MOVE[getWeapon(f.weapon).base] ?? '');
+  if (!m?.shot) return;
+  f.shotAt = state.tick + gun.rate;
+  if (f.spawnProtected) { f.spawnProtected = false; f.invulnUntil = state.tick; }
+  if (state.tick >= (walletOf(state, f)?.ammoUntil ?? 0)) {
+    f.ammo--;
+    f.reloadAt = state.tick + (f.ammo === 0 ? gun.reloadTicks : S.idleReloadTicks);
+  }
+  if (real) fire(state, f, m, events, true);
+  else kick(f, m, events, true);
 }
 
 export function fireGuns(state: MatchState, events: GameEvent[]): void {
@@ -146,7 +193,7 @@ function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: 
     }
     if (v.team === owner.team || isInvulnerable(v, state.tick)) continue;
     const falloff = v.id === direct ? 1 : Math.max(0.5, 1 - 0.5 * (d / radius));
-    applyShotHit(state, owner, v, m, (Math.sign(v.pos.x - s.x) || Math.sign(s.vx) || 1) as 1 | -1, falloff, events);
+    applyShotHit(state, owner, v, m, (Math.sign(v.pos.x - s.x) || Math.sign(s.vx) || 1) as 1 | -1, falloff * (s.power ?? 1), events);
   }
 }
 
@@ -208,7 +255,13 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
     }
     if (thrown) events.push({ type: 'BREAK', part: 'furniture', x: s.x, y: s.y });
     if (m.shot.blast) explode(state, s, m, hit, level, events);
-    else if (hit >= 0) applyShotHit(state, owner, state.fighters[hit], m, (Math.sign(s.vx) || 1) as 1 | -1, thrown ? weightOf(level, s.prop) : 1, events);
+    else if (hit >= 0) {
+      const v = state.fighters[hit];
+      const b = hurtbox(v);
+      const head = !!s.free && !shielded(state, v, owner, (Math.sign(s.vx) || 1) as 1 | -1) && v.action !== 'KNOCKDOWN' && m.shot.pellets === 1 && s.y > b.y1 - (b.y1 - b.y0) * HEAD;
+      if (head) events.push({ type: 'HEADSHOT', victim: v.id, x: s.x, y: b.y1 });
+      applyShotHit(state, owner, v, m, (Math.sign(s.vx) || 1) as 1 | -1, thrown ? weightOf(level, s.prop) : (s.power ?? 1) * (head ? HEAD_DAMAGE : 1), events, !!s.free);
+    }
   }
   state.shots = keep;
 }

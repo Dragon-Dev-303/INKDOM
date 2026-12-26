@@ -262,5 +262,6 @@ export function tickObjective(state: MatchState, level: LevelDef, events: GameEv
     case 'CTF': updateCtf(state, level, events); break;
     case 'TERRITORY': updateZones(state, level, events); break;
     case 'TRAINING': break;
+    case 'ROUNDS': break; // sim/rounds.ts
   }
 }

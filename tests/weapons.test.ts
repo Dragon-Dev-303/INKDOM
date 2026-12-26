@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getMove } from '@/game/combat/moves';
-import { GUN_IDS, magOf, WEAPONS } from '@/game/config/weapons';
+import { getWeapon, GUN_IDS, magOf, WEAPONS } from '@/game/config/weapons';
 import { applySnapshot, encodeState } from '@/game/net/codec';
 import { Ragdoll } from '@/game/render/ragdoll';
 import { BONES, poseFor, solveRig, WEAPON_LENGTH } from '@/game/render/rig';
-import { shoulderGun } from '@/game/render/weaponArt';
+import { holdOf, shoulderGun } from '@/game/render/weaponArt';
 import { createMatch, stepMatch } from '@/game/sim/match';
 import { WEAPON_IDS, type GameEvent, type WeaponId } from '@/game/sim/types';
 import { duelState, input, level, P1, P2, place, run } from './helpers';
@@ -34,13 +34,13 @@ describe('holding a gun', () => {
       }
       // The barrel points where the fighter aims.
       expect(Math.atan2(j.weaponTip.y - j.handF.y, j.weaponTip.x - j.handF.x), tag).toBeCloseTo(aim, 5);
-      if (id === 'PISTOL') { expect(gap(j.handF, j.handB), tag).toBeLessThan(0.12 * scale); continue; }
+      if (holdOf(id) === 'PISTOL') { expect(gap(j.handF, j.handB), tag).toBeLessThan(0.12 * scale); continue; }
       const u = { x: Math.cos(aim), y: Math.sin(aim) };
       const along = (p: { x: number; y: number }) => ((p.x - j.handF.x) * u.x + (p.y - j.handF.y) * u.y) / scale;
       expect(along(j.handB), tag).toBeGreaterThan(0.18);
       expect(along(j.handB) / WEAPON_LENGTH[id], tag).toBeLessThan(0.6);
       // The end of the stock touches the chest, below the shoulder joint.
-      const stock = { SMG: 0.24, SHOTGUN: 0.27, SNIPER: 0.28, ROCKET: 0.26 }[id as 'SMG'] - 0.08 * kick;
+      const stock = { SMG: 0.24, SHOTGUN: 0.27, SNIPER: 0.28, ROCKET: 0.26 }[holdOf(id) as 'SMG'] - 0.08 * kick;
       const butt = { x: j.handF.x - u.x * stock * scale, y: j.handF.y - u.y * stock * scale };
       expect(gap(butt, j.shoulder), tag).toBeLessThan(0.2 * scale);
       expect(butt.y, tag).toBeLessThan(j.shoulder.y);
@@ -55,14 +55,14 @@ describe('weapons', () => {
       const s = range(w.id, 9);
       const first = run(s, 3, fireOnce).find((e) => e.type === 'ATTACK_START');
       const m = first?.type === 'ATTACK_START' ? getMove(first.attack) : null;
-      expect(m?.requires?.weapons, w.id).toContain(w.id);
+      expect(m?.requires?.weapons, w.id).toContain(w.base);
       expect(!!m?.shot, w.id).toBe(w.kind === 'gun');
     }
   });
 
   it('every gun hurts a standing enemy in its range', () => {
     for (const id of GUN_IDS) {
-      const s = range(id, id === 'SHOTGUN' ? 3 : 6);
+      const s = range(id, getWeapon(id).base === 'SHOTGUN' ? 2.2 : 6);
       expect(hits(run(s, 90, fireOnce)).length, id).toBeGreaterThan(0);
       expect(P2(s).hp, id).toBeLessThan(P2(s).maxHp);
     }

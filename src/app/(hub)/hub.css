@@ -781,3 +781,22 @@ a.hub-card:hover, button.hub-card:hover { border-color: #4b5670; background: #18
 .adm-answers { display: grid; gap: 8px; margin: 10px 0 0; }
 .adm-answer dt { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .adm-answer dd { margin: 2px 0 0; font-size: 14px; white-space: pre-wrap; }
+
+/* Admin: charts (one series each, so one hue and no legend) and settings */
+.adm-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; }
+.adm-axis { display: flex; flex-direction: column; justify-content: space-between; height: 150px; font-size: 11px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.adm-plot { position: relative; display: flex; height: 150px; border-bottom: 1px solid #3b4458; background: linear-gradient(#232a3a, #232a3a) 0 0 / 100% 1px no-repeat, linear-gradient(#232a3a, #232a3a) 0 50% / 100% 1px no-repeat; }
+.adm-col { flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; }
+.adm-bar { display: block; width: 100%; max-width: 24px; background: #3987e5; border-radius: 4px 4px 0 0; }
+.adm-col:hover, .adm-col:focus-visible { background: rgba(148, 163, 184, 0.14); outline: none; }
+.adm-tip { position: absolute; top: -6px; transform: translate(-50%, -100%); padding: 4px 9px; border-radius: 8px; background: #0b0e15; border: 1px solid #3b4458; font-size: 12px; white-space: nowrap; pointer-events: none; z-index: 2; }
+.adm-days { grid-column: 2; display: flex; font-size: 11px; color: var(--muted); height: 16px; }
+.adm-days span { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: visible; }
+.adm-table-short { max-height: 260px; overflow-y: auto; }
+.adm-rank { display: grid; gap: 8px; margin: 0; font-size: 14px; }
+.adm-rank > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; align-items: center; }
+.adm-rank dd { margin: 0; display: flex; align-items: center; gap: 8px; padding-right: 90px; }
+.adm-rank-bar { display: block; flex: 0 0 auto; height: 14px; min-width: 2px; background: #3987e5; border-radius: 0 4px 4px 0; }
+.adm-rank-n { white-space: nowrap; margin-right: -90px; }
+.adm-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; font-size: 14px; }
+.adm-match { display: grid; gap: 8px; padding: 4px 0; }

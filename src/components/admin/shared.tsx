@@ -26,6 +26,10 @@ export function useAdminData<T>(path: string): [Loadable<T>, () => void] {
   return [state.path === path ? state.value : { status: 'loading' }, reload];
 }
 
+/** Downloads the newest rows as a CSV file. */
+export const ExportLink = ({ what }: { what: 'players' | 'payments' | 'matches' | 'audit' }) =>
+  <a className="btn small" href={`/api/admin/export?what=${what}`} download title="The newest 5000 rows, for Excel or Google Sheets">⬇ Export CSV</a>;
+
 export const fmtUsd = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const shortId = (id: string | null | undefined) => (id ? `${id.slice(0, 8)}…` : '—');
 export const fmtWhen = (iso: string | null | undefined) =>

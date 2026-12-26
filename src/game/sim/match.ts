@@ -2,6 +2,7 @@ import { BOT_TYPE_IDS, DEFAULT_SQUAD, fighterKit, getBotType, type BotTypeId } f
 import type { CharacterId } from '../config/characters';
 import type { StyleId } from '../config/styles';
 import { magOf } from '../config/weapons';
+import { BURN_FLOOR, getRoomType, roomWeapon, type RoomTypeDef } from '../config/rooms';
 import { SHOP } from '../config/tools';
 import { PREP } from '../config/traps';
 import { TUNING, secondsToTicks } from '../config/tuning';
@@ -10,16 +11,19 @@ import { floorFromY, topFloor, type LevelDef } from '../level/building';
 import { getLevel } from '../level/maps';
 import { computeAiInput, createBotMemory, dummyInput } from '../ai/brain';
 import { healAllies, isAlive, killFighter, regenHealth, regenStamina, releaseTokensFor, holdStrikes, resolveHits, spendStamina, startMove, updateComboState } from './combat';
+import { stepStunt } from './stunts';
 import { endMatch, initObjective, tickObjective, timeoutWinner } from './objectives';
 import { initParts, repairBuilding, repairSpot } from './damage';
 import { dropFurniture, solidView } from './floors';
 import { holdAtTraps, inPrep, initPrep, keepInside, tickPrep, tickTraps, trapKeys } from './traps';
 import { tickObjects, handleObject } from './objects';
 import { isComing, roofDrop, sendFor } from './rides';
-import { fireGuns, predictShot, stepShots, tickReload } from './shots';
+import { fireGuns, predictShot, pullTrigger, stepShots, tickReload } from './shots';
+import { cpuArms, enterRounds, initRounds, roundFrozen, tickRounds, waitingInput } from './rounds';
 import { facingAt, spawnPoint } from './spawn';
 import { depenetrate, nearDescent, updateLocomotion } from './physics';
-import { applyTool, buyTool, cpuTools, initWallets, nextTool, shopOpen, throwByBot, tickCoins, walletOf } from './tools';
+import { cpuGear, tickGear } from './gear';
+import { applyTool, buyTool, cpuTools, initWallets, newWallet, nextTool, shopOpen, throwByBot, tickCoins, walletOf } from './tools';
 import { hasDoors, holdAtDoors, initDoors, ladderOpen, siegeEntry, tickDoors } from './siege';
 import {
   EMPTY_INPUT, TEAMS, otherTeam, teamRecord,
@@ -78,14 +82,15 @@ export function normalizeConfig(c: MatchConfig | LegacyMatchConfig): MatchConfig
 function makeFighter(
   id: number, team: Team, isBoss: boolean, playerIndex: number, owner: number, botIndex: number, weapon: WeaponId,
   spawnSlot: number, level: LevelDef, character: CharacterId | null = null,
-  botType: BotTypeId | null = null, style: StyleId | null = null,
+  botType: BotTypeId | null = null, style: StyleId | null = null, room: RoomTypeDef = getRoomType(null),
 ): Fighter {
+  weapon = roomWeapon(room, weapon);
   const sp = spawnPoint(level, team, spawnSlot);
   const kit = fighterKit({ isBoss, character, botType });
-  const maxHp = Math.round((isBoss ? TUNING.fighters.bossHp : TUNING.fighters.botHp) * kit.hp);
+  const maxHp = Math.round((isBoss ? TUNING.fighters.bossHp : TUNING.fighters.botHp) * kit.hp * room.hp);
   return {
-    id, team, isBoss, playerIndex, owner, botIndex, spawnSlot, weapon, ammo: magOf(weapon), reloadAt: 0, aim: 0, character, style, botType,
-    scale: (isBoss ? TUNING.fighters.bossScale : 1) * kit.size,
+    id, team, isBoss, playerIndex, owner, botIndex, spawnSlot, weapon, ammo: magOf(weapon), reloadAt: 0, aim: 0, aiming: false, shotAt: 0, rounds: {}, wantGear: 0, wantUntil: 0, character, style, botType,
+    scale: (isBoss ? TUNING.fighters.bossScale : 1) * kit.size * room.size,
     pos: { x: sp.x, y: sp.y }, prevPos: { x: sp.x, y: sp.y }, vel: { x: 0, y: 0 },
     facing: facingAt(level, sp.x),
     grounded: true, lastGroundedTick: 0, floor: floorFromY(level, sp.y),
@@ -100,13 +105,14 @@ function makeFighter(
   };
 }
 
-function makeBot(id: number, team: Team, owner: number, botIndex: number, type: BotTypeId | null, spawnSlot: number, level: LevelDef): Fighter {
+function makeBot(id: number, team: Team, owner: number, botIndex: number, type: BotTypeId | null, spawnSlot: number, level: LevelDef, room: RoomTypeDef): Fighter {
   const weapon = getBotType(type).weapon ?? BOT_WEAPONS[(botIndex - 1) % 3];
-  return makeFighter(id, team, false, -1, owner, botIndex, weapon, spawnSlot, level, null, type);
+  return makeFighter(id, team, false, -1, owner, botIndex, weapon, spawnSlot, level, null, type, null, room);
 }
 
 /** Bots each player may call in: big teams get fewer, so 4 v 4 stays at 24 fighters. */
 export function reservesPerPlayer(config: MatchConfig): number {
+  if (config.rules.noBots) return 0;
   const perTeam = Math.max(...TEAMS.map((t) => config.players.filter((p) => p.team === t).length));
   return perTeam >= 3 ? 1 : TUNING.reinforcements.perMatch;
 }
@@ -119,7 +125,7 @@ export function addBot(state: MatchState, player: number, type: BotTypeId, level
   const team = state.config.players[player].team;
   const index = state.fighters.filter((f) => f.owner === player && !f.isBoss).length + 1;
   const slot = state.fighters.filter((f) => f.team === team).length;
-  const f = makeBot(state.fighters.length, team, player, index, type, slot, level);
+  const f = makeBot(state.fighters.length, team, player, index, type, slot, level, getRoomType(state.config.rules.room));
   state.fighters.push(f);
   state.bots[f.id] = createBotMemory();
   return f;
@@ -161,17 +167,20 @@ function cpuReinforce(state: MatchState, events: GameEvent[], level: LevelDef): 
  * by its bots (the classic siege keeps attacker boss = 0, defender boss = 4).
  */
 export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number, levelArg?: LevelDef): MatchState {
-  const config = normalizeConfig(input);
+  const all = normalizeConfig(input);
+  // Players who joined later are added the way the running match added them.
+  const config = { ...all, players: all.players.filter((p) => !p.late) };
   const level = levelArg ?? getLevel(config.map);
   const fighters: Fighter[] = [];
   const teams = TEAMS.filter((t) => config.players.some((p) => p.team === t));
   const used = teamRecord(0);
+  const room = getRoomType(config.rules.room);
   for (const team of teams) {
     config.players.forEach((slot, pi) => {
       if (slot.team !== team) return;
-      fighters.push(makeFighter(fighters.length, team, true, pi, pi, 0, slot.weapon, used[team]++, level, slot.character ?? null, null, slot.style ?? null));
+      fighters.push(makeFighter(fighters.length, team, true, pi, pi, 0, slot.weapon, used[team]++, level, slot.character ?? null, null, slot.style ?? null, room));
       for (let b = 1; b <= startingBots(slot); b++) {
-        fighters.push(makeBot(fighters.length, team, pi, b, slot.squad?.[b - 1] ?? null, used[team]++, level));
+        fighters.push(makeBot(fighters.length, team, pi, b, slot.squad?.[b - 1] ?? null, used[team]++, level, room));
       }
     });
   }
@@ -206,6 +215,7 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
     score: teamRecord(0),
     teams,
     ctf: [],
+    rounds: null,
     zones: [],
     doors: [],
     parts: [],
@@ -224,12 +234,37 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
   initDoors(state, level);
   state.parts = initParts(state, level);
   initPrep(state, level);
+  initRounds(state);
   for (const f of fighters) {
     const at = siegeEntry(state, level, f, true);
     if (at) moveTo(f, at, level);
   }
   for (const f of fighters) if (isAiControlled(state, f)) state.bots[f.id] = createBotMemory();
+  for (const p of all.players) if (p.late) addPlayer(state, p, level);
   return state;
+}
+
+/**
+ * A player enters a running match without bots as an extra fighter. Runs on the server and on every
+ * client, so all lists that go by player number grow in the same order.
+ */
+export function addPlayer(state: MatchState, slot: PlayerSlot, level: LevelDef = getLevel(state.config.map), events: GameEvent[] = []): Fighter {
+  const player = state.config.players.length;
+  const room = getRoomType(state.config.rules.room);
+  state.config.players.push({ ...slot, bots: 0, late: true });
+  state.squads.push({ command: 'FOLLOW', anchors: {} });
+  state.reserves.push({ left: 0, readyTick: 0, pick: DEFAULT_SQUAD[3] });
+  state.wallets.push(newWallet(state));
+  state.prep.points.push(0);
+  state.prep.pick.push(0);
+  state.drones.push({ x: level.building.x0 - 5, y: 3, up: false });
+  const spawnSlot = state.fighters.filter((f) => f.team === slot.team).length;
+  const f = makeFighter(state.fighters.length, slot.team, true, player, player, 0, slot.weapon, spawnSlot, level, slot.character ?? null, null, slot.style ?? null, room);
+  state.fighters.push(f);
+  if (isAiControlled(state, f)) state.bots[f.id] = createBotMemory();
+  respawnFighter(state, f, level, events);
+  enterRounds(state, f);
+  return f;
 }
 
 export function isAiControlled(state: MatchState, f: Fighter): boolean {
@@ -295,8 +330,11 @@ export function respawnFighter(state: MatchState, f: Fighter, level: LevelDef, e
   f.dashTicks = 0;
   f.hp = f.maxHp;
   f.ammo = magOf(f.weapon);
+  f.rounds = {};
   f.stagger = 0;
   f.hitstop = 0;
+  f.aiming = false;
+  f.shotAt = 0;
   f.respawnAt = -1;
   f.invulnUntil = state.tick + secondsToTicks(TUNING.fighters.spawnProtectionSeconds);
   f.spawnProtected = true;
@@ -354,6 +392,12 @@ function cpuDefenderOrders(state: MatchState, events: GameEvent[], level: LevelD
     squad.anchors = anchors;
     events.push({ type: 'COMMAND', team: 'DEFENDER', player: pi, command: 'HOLD' });
   });
+}
+
+/** Rooms full of fire: everybody loses health slowly, but never the last part. */
+function burn(state: MatchState): void {
+  const rate = getRoomType(state.config.rules.room).burn;
+  if (rate) for (const f of state.fighters) if (isAlive(f) && f.hp > f.maxHp * BURN_FLOOR) f.hp = Math.max(f.maxHp * BURN_FLOOR, f.hp - rate / 60);
 }
 
 /** Cycle a player's squad order. A team id means that team's first boss (classic siege). */
@@ -459,13 +503,14 @@ function applyInput(state: MatchState, f: Fighter, input: InputFrame, events: Ga
 }
 
 /** One fighter's own part of a tick: presses, action timers, moves and locomotion. */
-function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: LevelDef, events: GameEvent[], playing: boolean): void {
+function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: LevelDef, events: GameEvent[], playing: boolean, real = true): void {
   // Presses are recorded even during hit-stop so combos typed on hit are never lost.
   if (isAlive(f) && playing) recordPresses(f, input, state.tick);
   f.repairing = false;
   if (f.hitstop > 0) { f.hitstop--; return; }
   advanceAction(state, f, level, events);
   if (isAlive(f)) applyInput(state, f, input, events, level);
+  stepStunt(state, f);
   let move = isAlive(f) ? input : EMPTY_INPUT;
   const spot = input.repair && playing && isAlive(f) && !input.jumpPressed ? repairSpot(state, level, f) : null;
   if (spot) {
@@ -477,7 +522,8 @@ function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: Le
   }
   if (f.crouching) move = { ...move, left: false, right: false, jumpPressed: false };
   const hurry = inPrep(state) && f.team === 'DEFENDER' ? PREP.speed : 1;
-  updateLocomotion(solidView(state, level), f, move, state.tick, events, (n) => ladderOpen(state, level, f, n), state.tick < (walletOf(state, f)?.hasteUntil ?? 0) ? SHOP.haste * hurry : hurry);
+  updateLocomotion(solidView(state, level), f, move, state.tick, events, (n) => ladderOpen(state, level, f, n), state.tick < (walletOf(state, f)?.hasteUntil ?? 0) ? SHOP.haste * hurry : hurry, getRoomType(state.config.rules.room));
+  pullTrigger(state, f, isAlive(f) && playing ? input : EMPTY_INPUT, events, real);
   tickReload(f, state.tick);
   regenStamina(f, state.tick);
   regenHealth(f, state.tick);
@@ -491,7 +537,7 @@ function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: Le
 export function predictFighter(state: MatchState, f: Fighter, input: InputFrame, events: GameEvent[], level: LevelDef = getLevel(state.config.map)): void {
   f.prevPos = { x: f.pos.x, y: f.pos.y };
   if (state.phase !== 'PLAYING' || !isAlive(f)) return;
-  stepFighter(state, f, inPrep(state) && f.team === 'ATTACKER' ? EMPTY_INPUT : input, level, events, true);
+  stepFighter(state, f, inPrep(state) && f.team === 'ATTACKER' ? EMPTY_INPUT : roundFrozen(state) ? waitingInput(input) : input, level, events, true, false);
   holdStrikes(state, [f]);
   holdAtDoors(state, level, [f]);
   holdAtTraps(state, [f]);
@@ -537,21 +583,23 @@ export function stepMatch(
     if (!playing) return EMPTY_INPUT;
     if (f.isBoss && !isAiControlled(state, f)) return playerInputs[f.playerIndex] ?? EMPTY_INPUT;
     if (trainingTeam && f.team !== trainingTeam && rules.dummy !== 'FIGHT') return dummyInput(state, f, rules.dummy);
-    // Nobody knows the way on a free-form map: a player who lost the connection just stands there.
-    if (level.freeform || (prep && f.team === 'ATTACKER')) return EMPTY_INPUT;
+    // Free-form maps and rooms without bots: a player who lost the connection just stands there.
+    if (level.freeform || rules.noBots || (prep && f.team === 'ATTACKER') || roundFrozen(state)) return EMPTY_INPUT;
     return computeAiInput(state, f, level, events);
   });
   if (prep) {
     tickPrep(state, level, inputs, events);
     for (const f of state.fighters) {
       const i = inputs[f.id];
-      if (f.team === 'ATTACKER') inputs[f.id] = { ...EMPTY_INPUT, buy: i.buy, addBotPressed: i.addBotPressed, nextBotPressed: i.nextBotPressed, commandPressed: i.commandPressed };
+      if (f.team === 'ATTACKER') inputs[f.id] = { ...EMPTY_INPUT, buy: i.buy, gear: i.gear, addBotPressed: i.addBotPressed, nextBotPressed: i.nextBotPressed, commandPressed: i.commandPressed };
       else if (f.isBoss && !isAiControlled(state, f)) {
         trapKeys(state, level, f, i, events);
         inputs[f.id] = { ...i, useToolPressed: false, nextToolPressed: false };
       }
     }
   }
+
+  if (playing && roundFrozen(state)) for (const f of state.fighters) inputs[f.id] = waitingInput(inputs[f.id]);
 
   // 2. Squad commands.
   if (playing) {
@@ -577,6 +625,8 @@ export function stepMatch(
       if (i.nextToolPressed) nextTool(w);
       if (i.useToolPressed) applyTool(state, level, f, events);
     }
+    const cpu = prep ? [] : state.rounds ? cpuArms(state) : cpuGear(state);
+    tickGear(state, state.fighters.map((f) => cpu[f.id] ?? inputs[f.id]?.gear ?? 0), events);
     if (!level.freeform) cpuTools(state, level, events);
     while (inputs.length < state.fighters.length) inputs.push(EMPTY_INPUT);
     cpuDefenderOrders(state, events, level);
@@ -596,6 +646,7 @@ export function stepMatch(
     tickTraps(state, level, events);
     stepShots(state, level, events);
     healAllies(state);
+    if (!prep) burn(state);
     tickObjects(state, level, events);
     repairBuilding(state, level, events);
     dropFurniture(state, level, events, firstEvent);
@@ -627,7 +678,8 @@ export function stepMatch(
     tickCoins(state, events, firstEvent);
     tickDoors(state, level, events);
     tickObjective(state, level, events, firstEvent);
-    if (state.phase === 'PLAYING' && rules.timerSeconds > 0) {
+    tickRounds(state, events, firstEvent, (f) => respawnFighter(state, f, level, events));
+    if (state.phase === 'PLAYING' && !state.rounds && rules.timerSeconds > 0) {
       state.timeLeftTicks = Math.max(0, state.timeLeftTicks - 1);
       if (state.timeLeftTicks % 60 === 0) {
         const s = state.timeLeftTicks / 60;

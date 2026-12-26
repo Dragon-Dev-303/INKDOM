@@ -4,7 +4,7 @@ The admin panel lives at **`/admin`**. Use it to run the live game: players, wal
 
 ## 1. Turn it on (one-time)
 
-1. **Database:** apply `supabase/migrations/20261208000000_admin.sql` after the three earlier migrations (SQL editor, or `supabase db push`).
+1. **Database:** apply `supabase/migrations/20261208000000_admin.sql` after the three earlier migrations (SQL editor, or `supabase db push`). Then apply the later ones in date order; Statistics and Game settings need `20261226000000_admin_stats_settings.sql`.
 2. **Web app env (Vercel):**
    - `ADMIN_EMAILS=you@example.com,cofounder@example.com`: who may open the panel.
    - `SUPABASE_SECRET_KEY`: already needed for the wallet.
@@ -30,12 +30,14 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 | Tab | Shows | Actions |
 |---|---|---|
 | Overview | Players, revenue, pending payments, matches, feedback, wallet consistency, configuration flags, live server numbers, playtest summary | Links to the other tabs |
+| Statistics | Matches, new players and revenue per day; most played modes and room types; average match length | Choose the period |
 | Players | Search by username, exact email or user id; "suspended only" filter | Open a player |
 | Player page | Account, balance, items, payments, points ledger, online matches, admin history | Adjust points · grant or revoke an item (optionally refunding the points paid) · rename · kick · suspend or lift a suspension · payment actions |
-| Payments | All payments, filtered by status, provider and player | **Paid:** refund. **Pending/failed/expired:** credit manually. **Pending:** mark failed or expired |
-| Matches | Online 1v1 results, local playtest logs | — |
+| Payments | All payments, filtered by status, provider and player | **Paid:** refund. **Pending/failed/expired:** credit manually. **Pending:** mark failed or expired · export CSV |
+| Matches | Online results with details per match, local playtest logs | Export CSV |
 | Feedback | Playtest forms with ratings and answers, filterable by build | — |
-| Live server | Rooms, connected players, queue, uptime (auto-refresh every 5 s) | Close a room · kick a player · broadcast a notice · maintenance mode on/off |
+| Live server | Rooms, connected players, queue, uptime (auto-refresh every 5 s) | End a match · close a room · message a room or player · kick a player · broadcast a notice · maintenance mode on/off |
+| Game settings | Open and closed game modes and room types, message of the day | Close or open a mode or room type · change the message |
 | Audit log | Every admin action: who, when, target, details | — (append-only) |
 
 ## 4. How the actions behave
@@ -48,6 +50,10 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 - **Refund (crypto, or Stripe without a payment intent):** "Record refund" removes the points only. Return the money yourself in the provider dashboard.
 - **Credit manually:** for a lost webhook. Check the provider dashboard first. Uses the same idempotent `credit_payment` function as the webhooks, so the payment can never be credited twice.
 - **Close room:** players go back to the menu and see "An administrator closed this room". A running match ends without a saved result.
+- **End match:** stops the running match now.
+- **Message:** a notice for one room or one player. It is not stored.
+- **Game settings:** stored in `game_settings` and sent to the game server, which also reads them again when it restarts. Matches already running are not affected.
+- **Export CSV:** the newest 5000 rows. Each export is written to the audit log. The files hold personal data: keep them private.
 - **Broadcast:** a banner for everyone connected right now. It is not stored.
 - **Maintenance mode:** blocks new rooms, joins and quick match, and shows your message. Matches already running finish normally. Players who connect while it is on see the message. It is held in memory, so a game-server restart turns it off. Turn it on before a deploy and wait for "playing" to reach 0.
 
@@ -65,6 +71,7 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 |---|---|
 | `/admin` shows 404 while signed in | Your email is missing from `ADMIN_EMAILS` (check spelling, then redeploy), or the email is not confirmed |
 | Overview: "Numbers unavailable … Apply …admin.sql" | Run the admin migration |
+| Statistics or Game settings ask for a migration | Apply `20261226000000_admin_stats_settings.sql` |
 | Live server: "not configured" | `ADMIN_API_TOKEN` is missing on the web app, or there is no game server URL |
 | Live server: "unauthorized" | The tokens on the two services differ |
 | Live server: "unreachable" | Wrong `GAME_SERVER_ADMIN_URL`, or the game server is asleep (Render free plans) |

@@ -17,7 +17,7 @@ export const BAND_COLOR: Record<ModeCategory, string> = {
 export function layoutLabel(m: ModeDef): string {
   if (m.id === 'training') return 'Solo vs dummies';
   if (m.id === 'vs-ai') return 'You vs CPU';
-  if (m.id === 'custom') return 'Up to 8 bosses';
+  if (m.id === 'custom') return 'Up to 32 players';
   const per = m.slotsPerTeam[0];
   const base = m.teamCounts[0] === 4 ? `${m.teamCounts[0]}-way FFA` : m.slotsPerTeam.length > 1 ? `${per}v${per} to ${m.slotsPerTeam.at(-1)}v${m.slotsPerTeam.at(-1)}` : `${per}v${per}`;
   const bots = Math.max(...m.bots);
@@ -92,7 +92,7 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
         <section className={css.hero}>
           <div className={css.kicker}>Choose your battle</div>
           <h1 className={css.heroTitle}>Game Modes</h1>
-          <p className={css.heroSub}>Same fighters, same combos, twelve ways to fight. Pick a mode, set the battlefield, and take it.</p>
+          <p className={css.heroSub}>Same fighters, same combos, thirteen ways to fight. Pick a mode, set the battlefield, and take it.</p>
         </section>
         {modesByCategory().map((band, bi) => (
           <section key={band.category} className={css.band} style={{ '--band': BAND_COLOR[band.category] } as CSSProperties} aria-labelledby={`band-${band.category}`}>

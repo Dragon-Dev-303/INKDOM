@@ -1,6 +1,6 @@
 import { botKit } from '../config/botTypes';
 import { TUNING } from '../config/tuning';
-import { inChainWindow } from '../combat/resolver';
+import { inChainWindow, starterMove } from '../combat/resolver';
 import type { Button } from '../combat/types';
 import { nextRandom, randomInt } from '../core/rng';
 import { topFloor, type LevelDef } from '../level/building';
@@ -12,10 +12,13 @@ import { trapDef } from '../sim/traps';
 import { bodyBox, nearDescent, overlaps } from '../sim/physics';
 import { closedDoors, defendersInRoom, doorBetween, frontFloor, intruders, isClimber, hasDoors, ladderOpen, nextDoor, siegeEntry } from '../sim/siege';
 import { spawnPoint } from '../sim/spawn';
-import { gunOf } from '../config/weapons';
+import type { BaseWeapon } from '../config/arsenal';
+import { getWeapon, gunOf } from '../config/weapons';
+import { inRounds } from '../sim/arms';
+import { muzzleY } from '../sim/shots';
 import { preferredRange, usableRoutines, type Routine } from './routines';
 import {
-  EMPTY_INPUT, type AiLevel, type BotMemory, type DummyBehavior, type Fighter, type FloorId, type GameEvent, type InputFrame,
+  AIM_STEPS, EMPTY_INPUT, type AiLevel, type BotMemory, type DummyBehavior, type Fighter, type FloorId, type GameEvent, type InputFrame,
   type MatchState,
 } from '../sim/types';
 import { navigate, type NavGoal, type NavStep } from './nav';
@@ -101,6 +104,7 @@ function startRoutine(mem: BotMemory, f: Fighter, r: Routine, input: InputFrame)
   mem.routine = [...r.buttons];
   mem.routineStep = 1;
   press(input, r.buttons[0]);
+  for (const b of r.chord ?? []) press(input, b);
   if (r.open === 'D') input.down = true;
   if (r.open === 'F') pressFacing(f.facing, input);
 }
@@ -579,7 +583,10 @@ function fightInput(
 
   if (objectInput(state, f, dist, towards, decide, input, level)) return input;
 
-  if (gunOf(f.weapon) && f.ammo > 0) return gunInput(state, f, dist, towards, mem, decide, input, level);
+  if (gunOf(f.weapon) && f.ammo > 0) {
+    const out = gunInput(state, f, dist, towards, mem, decide, input, level);
+    return inRounds(state) ? freeFire(state, f, target, mem, out) : out;
+  }
 
   if (!hasToken) {
     // Wait outside the brawl, never quite standing still.
@@ -597,7 +604,7 @@ function fightInput(
   // Now and then a melee fighter leaps in with a flying attack.
   if (f.mode === 'AIR' && !f.grounded) {
     if (dist > 0.6) pressFacing(towards, input);
-    if (dist < 1.5 && f.vel.y < 4 && f.facing === towards) press(input, f.id % 2 ? 'K' : 'P');
+    if (dist < 1.5 && f.vel.y < 4 && f.facing === towards) press(input, getWeapon(f.weapon).kind !== 'gun' && f.id % 3 ? 'W' : f.id % 2 ? 'K' : 'P');
     return input;
   }
   if (decide && f.mode === 'GROUND' && dist > 1.8 && dist < 3.4 && nextRandom(state) < AI.leapChance * jumpy(f)) {
@@ -657,6 +664,12 @@ function dodgeFire(state: MatchState, f: Fighter, mem: BotMemory, input: InputFr
   if (!shot) return false;
   const roll = nextRandom(state);
   const p = AI.dodgeFireChance * skill(state, f).dodge;
+  if (f.isBoss && (state.wallets[f.playerIndex]?.shield ?? 0) > 0 && f.facing !== Math.sign(shot.vx) && roll < 0.6) {
+    mem.blockUntil = state.tick + 24;
+    mem.blockLow = false;
+    input.block = true;
+    return true;
+  }
   if (roll < p * 0.5) { mem.duckUntil = state.tick + 22; input.down = true; return true; }
   if (roll < p * (0.5 + 0.3 * jumpy(f))) { input.jumpPressed = true; return true; }
   if (roll < p * 1.4) {
@@ -668,6 +681,24 @@ function dodgeFire(state: MatchState, f: Fighter, mem: BotMemory, input: InputFr
   }
   return false;
 }
+
+/** Round matches: aim with a virtual mouse, in bursts, never quite steady. */
+function freeFire(state: MatchState, f: Fighter, target: Fighter, mem: BotMemory, input: InputFrame): InputFrame {
+  const gun = gunOf(f.weapon)!;
+  const t = state.tick;
+  const dx = target.pos.x - f.pos.x;
+  const dy = target.pos.y + 1.25 * target.scale * (target.crouching ? 0.6 : 1) - muzzleY(f);
+  const shake = AIM_ERROR[state.config.rules.ai] * (Math.sin(t / 19 + f.id * 2.1) + 0.6 * Math.sin(t / 7 + f.id * 5.3));
+  const angle = Math.atan2(dy, dx) + shake;
+  input.weaponPressed = false;
+  input.aim = 1 + (Math.round((angle / (Math.PI * 2)) * AIM_STEPS) + AIM_STEPS * 2) % AIM_STEPS;
+  const burst = gun.rate > 20 || (t + f.id * 37) % 75 < 42;
+  input.fire = burst && t >= mem.reactionReadyTick && Math.abs(dx) < SIGHT[getWeapon(f.weapon).base]! * gun.range;
+  return input;
+}
+const AIM_ERROR: Record<AiLevel, number> = { EASY: 0.11, NORMAL: 0.065, HARD: 0.03 };
+/** How far each kind of gun reaches, a little less than its bullets fly. */
+const SIGHT: Partial<Record<BaseWeapon, number>> = { PISTOL: 12, SMG: 9, SHOTGUN: 5, SNIPER: 22, ROCKET: 15 };
 
 /** Gunners keep their distance: back off when crowded, close in when far, side-step between shots. */
 function gunInput(
@@ -683,7 +714,7 @@ function gunInput(
     // Someone in your face: kick them away, or roll back.
     if (f.facing !== towards) { pressFacing(towards, input); return input; }
     if (nextRandom(state) < 0.35 && f.stamina > 40) input.dodgePressed = true;
-    else press(input, 'K');
+    else press(input, nextRandom(state) < 0.5 ? 'H' : 'K');
     return input;
   } else if (dist > ideal + 2.5) {
     moveAlong(f, towards, input, level);
@@ -699,6 +730,11 @@ function gunInput(
   if (ready) {
     if (f.facing !== towards) { pressFacing(towards, input); mem.footworkUntil = tick; mem.footwork = 0; return input; }
     press(input, 'W');
+    // Now and then on the move or from the knee.
+    const how = f.mode === 'GROUND' ? nextRandom(state) : 1;
+    const range = (open: 'F' | 'D') => (starterMove(f, 'W', open)?.hit.reach ?? 0) >= dist;
+    if (how < 0.2 && range('F')) pressFacing(towards, input);
+    else if (how < 0.38 && range('D')) input.down = true;
     return input;
   }
   if (mem.footwork !== 0 && f.mode !== 'STAIR') moveAlong(f, mem.footwork, input, level);

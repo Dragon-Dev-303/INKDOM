@@ -1,8 +1,9 @@
 import { defaultChoices, slotTeams } from '../src/game/modes/build';
 import { getMode } from '../src/game/modes/registry';
 import type { ModeId } from '../src/game/modes/types';
-import { ROOM_CODE_ALPHABET, ROOM_LIST_ALL, ROOM_PAGE, type RoomQuery, type RoomSettings, type RoomSummary } from '../src/game/net/protocol';
+import { ROOM_CODE_ALPHABET, ROOM_LIST_ALL, ROOM_PAGE, type RoomQuery, type RoomSettings, type RoomSummary, type ServerRules } from '../src/game/net/protocol';
 import type { Identity } from './auth';
+import { OPEN_RULES } from './settings';
 import type { MatchStore } from './persistence';
 import { Room, type Conn, type RoomError, type RoomOptions } from './Room';
 
@@ -12,12 +13,20 @@ export const QUEUE_FILL_MS = 30_000;
 /** Rooms of the wrong size and mode still fill the short list up to this many. */
 const MIN_SHOWN = 8;
 
+export const CLOSED_TEXT = 'This mode or room type is closed at the moment. Please choose another one.';
+
 interface Waiting { conn: Conn; since: number }
+
+/** Matches in progress shown above the room list. */
+const MAX_PLAYING = 12;
 
 /** Rooms by code, user → room index, and one quick-match FIFO queue per mode. */
 export class RoomManager {
   rooms = new Map<string, Room>();
+  /** Closed modes and room types (admin panel). Rooms that exist already may go on. */
+  rules: ServerRules = OPEN_RULES;
   private byUser = new Map<string, string>();
+  private watching = new Map<string, string>();
   private queues = new Map<ModeId, Waiting[]>();
 
   constructor(private store: MatchStore, private opts: RoomOptions & { maxRooms?: number; queueFillMs?: number } = {}) {}
@@ -35,9 +44,10 @@ export class RoomManager {
     return code ? this.rooms.get(code) ?? null : null;
   }
 
-  create(conn: Conn, modeId: ModeId, settings: Partial<RoomSettings> = {}, quick = false, listing: { open?: boolean; name?: string } = {}): Room | 'server_full' | 'bad_settings' {
+  create(conn: Conn, modeId: ModeId, settings: Partial<RoomSettings> = {}, quick = false, listing: { open?: boolean; name?: string } = {}): Room | 'server_full' | 'bad_settings' | 'closed' {
     const mode = getMode(modeId);
     if (!mode?.online || (quick ? !mode.online.quick : !mode.online.private)) return 'bad_settings';
+    if (this.rules.closedModes.includes(modeId) || (settings.room && this.rules.closedRooms.includes(settings.room))) return 'closed';
     if (this.rooms.size >= (this.opts.maxRooms ?? 500)) return 'server_full';
     const room = new Room(this.newCode(), conn.identity, quick, this.store, this.opts, mode, settings, listing);
     this.rooms.set(room.code, room);
@@ -50,20 +60,23 @@ export class RoomManager {
    * mode; inside each group the closest player level, then the fullest room, then the newest.
    * With more than ROOM_LIST_ALL open rooms the first page only holds similar ones.
    */
-  list(q: RoomQuery, level: number): { rooms: RoomSummary[]; total: number; similar: number } {
+  list(q: RoomQuery, level: number): { rooms: RoomSummary[]; total: number; similar: number; playing: RoomSummary[] } {
     const all: { sum: RoomSummary; at: number }[] = [];
+    const playing: { sum: RoomSummary; at: number }[] = [];
     for (const r of this.rooms.values()) {
-      if (!r.joinable()) continue;
+      const live = r.open && r.phase === 'PLAYING';
+      if (!live && !r.joinable()) continue;
       const seated = r.seats.filter((s) => s);
       const size = r.settings.slotsPerTeam === q.slotsPerTeam;
       const mode = r.mode.id === q.mode;
-      all.push({
+      (live ? playing : all).push({
         at: r.createdAt,
         sum: {
-          code: r.code, name: r.name, mode: r.mode.id, map: r.settings.map, teamCount: r.settings.teamCount, slotsPerTeam: r.settings.slotsPerTeam,
-          host: r.seats[r.seatOf(r.hostId)]?.identity.name ?? '', players: seated.length, seats: r.seats.length,
-          level: Math.round(seated.reduce((n, s) => n + (s!.identity.level ?? 1), 0) / seated.length),
+          code: r.code, name: r.name, mode: r.mode.id, map: r.settings.map, room: r.settings.room, teamCount: r.settings.teamCount, slotsPerTeam: r.settings.slotsPerTeam, noBots: r.settings.noBots,
+          host: r.seats[r.seatOf(r.hostId)]?.identity.name ?? '', players: live ? r.present() : seated.length, seats: r.seats.length,
+          level: Math.round(seated.reduce((n, s) => n + (s!.identity.level ?? 1), 0) / Math.max(1, seated.length)),
           match: size ? (mode ? 3 : 2) : mode ? 1 : 0,
+          ...(live ? { live: r.live() } : {}),
         },
       });
     }
@@ -74,18 +87,37 @@ export class RoomManager {
     let limit = Math.max(q.limit, ROOM_PAGE);
     if (rooms.length <= ROOM_LIST_ALL) limit = ROOM_LIST_ALL;
     else if (limit === ROOM_PAGE) limit = Math.min(limit, Math.max(MIN_SHOWN, similar));
-    return { rooms: rooms.slice(0, limit), total: rooms.length, similar };
+    return { rooms: rooms.slice(0, limit), total: rooms.length, similar, playing: playing.sort((a, b) => b.at - a.at).slice(0, MAX_PLAYING).map((r) => r.sum) };
   }
 
   join(conn: Conn, code: string): Room | 'room_not_found' | 'room_full' {
     const room = this.rooms.get(code);
     if (!room || room.isBarred(conn.identity.userId)) return 'room_not_found';
-    if (room.seatOf(conn.identity.userId) < 0 && (room.seats.every((s) => s) || room.phase !== 'LOBBY')) return 'room_full';
+    if (room.seatOf(conn.identity.userId) < 0 && !room.canEnter()) return 'room_full';
     this.bind(conn, room);
     return room;
   }
 
+  /** Look on at a public match; whoever is in another room leaves it first. */
+  watch(conn: Conn, code: string): boolean {
+    const id = conn.identity.userId;
+    const room = this.rooms.get(code);
+    if (!room || this.roomOf(id) === room) return false;
+    this.leave(id);
+    if (!room.watch(conn)) return false;
+    this.watching.set(id, code);
+    return true;
+  }
+
+  private unwatch(userId: string): void {
+    const code = this.watching.get(userId);
+    if (!code) return;
+    this.rooms.get(code)?.unwatch(userId);
+    this.watching.delete(userId);
+  }
+
   private bind(conn: Conn, room: Room, seat?: number) {
+    this.unwatch(conn.identity.userId);
     const prev = this.roomOf(conn.identity.userId);
     if (prev && prev !== room) this.leave(conn.identity.userId);
     this.byUser.set(conn.identity.userId, room.code);
@@ -112,6 +144,7 @@ export class RoomManager {
 
   leave(userId: string): void {
     this.dequeue(userId);
+    this.unwatch(userId);
     const room = this.roomOf(userId);
     if (!room) return;
     room.leave(userId);
@@ -121,6 +154,7 @@ export class RoomManager {
 
   disconnect(userId: string): void {
     this.dequeue(userId);
+    this.unwatch(userId);
     const room = this.roomOf(userId);
     if (!room) return;
     room.disconnect(userId);
@@ -136,9 +170,10 @@ export class RoomManager {
     return slotTeams(c.teamCount, c.slotsPerTeam).length;
   }
 
-  enqueue(conn: Conn, modeId: ModeId, now = Date.now()): 'bad_settings' | null {
+  enqueue(conn: Conn, modeId: ModeId, now = Date.now()): 'bad_settings' | 'closed' | null {
     const mode = getMode(modeId);
     if (!mode?.online?.quick) return 'bad_settings';
+    if (this.rules.closedModes.includes(modeId)) return 'closed';
     this.dequeue(conn.identity.userId);
     const q = this.queues.get(modeId) ?? [];
     q.push({ conn, since: now });
@@ -154,8 +189,9 @@ export class RoomManager {
     const group = q.splice(0, Math.min(count, this.needed(modeId)));
     if (group.length === 0) return;
     const room = this.create(group[0].conn, modeId, {}, true);
-    if (room === 'server_full' || room === 'bad_settings') {
-      for (const w of group) w.conn.send({ t: 'error', code: 'server_full', message: 'Server is full, try again soon.' });
+    if (typeof room === 'string') {
+      const closed = room === 'closed';
+      for (const w of group) w.conn.send({ t: 'error', code: closed ? 'closed' : 'server_full', message: closed ? CLOSED_TEXT : 'Server is full, try again soon.' });
       return;
     }
     // Shuffle seat order so teams are random; the first player was seated by create().
@@ -219,6 +255,14 @@ export class RoomManager {
     room.close(reason);
     this.rooms.delete(code);
     return true;
+  }
+
+  /** Host changes the lobby settings: a closed room type cannot be switched on. */
+  changeSettings(userId: string, patch: Partial<RoomSettings>): RoomError | null {
+    const room = this.roomOf(userId);
+    if (!room) return null;
+    if (patch.room && patch.room !== room.settings.room && this.rules.closedRooms.includes(patch.room)) return { code: 'closed', message: CLOSED_TEXT };
+    return room.changeSettings(userId, patch);
   }
 
   /** Admin: everyone waiting in the quick-match queue. */

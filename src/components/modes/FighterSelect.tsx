@@ -6,7 +6,7 @@ import { getMove } from '@/game/combat/moves';
 import { formatInputs, listMoveDocs } from '@/game/combat/movelist';
 import { DEFAULT_BINDINGS } from '@/game/config/controls';
 import { getStyle, STYLES, type StyleId } from '@/game/config/styles';
-import { WEAPONS } from '@/game/config/weapons';
+import { getRoomType, roomWeapon } from '@/game/config/rooms';
 import { TUNING } from '@/game/config/tuning';
 import { slotTeams } from '@/game/modes/build';
 import type { ModeChoices, ModeDef } from '@/game/modes/types';
@@ -15,6 +15,7 @@ import { TEAM_CSS_VAR } from '@/game/sim/teams';
 import FighterFigure from './FighterFigure';
 import { BAND_COLOR, useCardGrid } from './ModeSelect';
 import { TeamChip } from './ModeSetup';
+import { WeaponButtons } from './WeaponPicker';
 import css from './modes.module.css';
 
 /** Stat rows: the real values the simulation uses, with the bar range covering every type. */
@@ -65,6 +66,8 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
     else startRef.current?.focus();
   };
 
+  const room = getRoomType(choices.room);
+  const weapon = roomWeapon(room, slot.weapon);
   return (
     <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category], '--team': TEAM_CSS_VAR[team] } as CSSProperties}>
       <div className={css.inner} ref={gridRef}>
@@ -95,7 +98,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
         <div className={css.pick}>
           <section className={`${css.panel} ${css.pickInfo}`} aria-label="Fighter details">
             <div className={css.pickStage}>
-              <FighterFigure key={`${shown?.id ?? 'random'}-${slot.weapon}-${style}`} id={shown?.id ?? null} team={team} weapon={slot.weapon} style={style} animate className={css.pickFigure} />
+              <FighterFigure key={`${shown?.id ?? 'random'}-${weapon}-${style}`} id={shown?.id ?? null} team={team} weapon={weapon} style={style} animate className={css.pickFigure} />
               <TeamChip team={team} objective={choices.objective} />
             </div>
             <div className={css.pickHead}>
@@ -115,7 +118,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
                   ))}
                 </dl>
                 <div className={css.victory}><b>{shown.passive.name}.</b> {shown.passive.text}</div>
-                <p className={css.hint}>{style && style !== 'street' ? `Shown: ${getMove(getStyle(style).showMove)?.name}. ` : slot.weapon === 'FISTS' ? `Shown: ${getMove(shown.showMove)?.name}. ` : ''}Every fighter has the full move list.</p>
+                <p className={css.hint}>{style && style !== 'street' ? `Shown: ${getMove(getStyle(style).showMove)?.name}. ` : weapon === 'FISTS' ? `Shown: ${getMove(shown.showMove)?.name}. ` : ''}Every fighter has the full move list.</p>
               </>
             ) : (
               <p className={css.pickTag}>
@@ -125,12 +128,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
           </section>
 
           <section aria-label="Fighters">
-            <div className={css.weapons} role="group" aria-label={`Weapon for ${slotName(active)}`}>
-              {WEAPONS.map((w) => (
-                <button key={w.id} type="button" className={css.miniBtn} aria-pressed={slot.weapon === w.id} title={w.blurb} onClick={() => onWeapon(active, w.id)}>{w.icon} {w.name}</button>
-              ))}
-              <span className={css.hint}>{WEAPONS.find((w) => w.id === slot.weapon)?.blurb}</span>
-            </div>
+            {choices.objective === 'ROUNDS' ? <p className={css.hint}>{choices.arms === 'RANDOM' ? '🎲 Every round hands out random weapons.' : '💰 You buy your weapons before every round.'}</p> : <WeaponButtons room={room} weapon={weapon} label={slotName(active)} onPick={(w) => onWeapon(active, w)} />}
             <div className={css.weapons} role="group" aria-label={`Fighting method for ${slotName(active)}`}>
               {STYLES.map((s) => (
                 <button key={s.id} type="button" className={css.miniBtn} aria-pressed={style === s.id} title={s.blurb} onClick={() => onStyle(active, s.id)}>{s.icon} {s.name}</button>
@@ -144,7 +142,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
                   aria-label={`${c.name}: ${c.role}. ${c.passive.text}`}
                   onClick={() => choose(c.id)} onMouseEnter={() => setHover(c.id)} onFocus={() => setHover(c.id)} onBlur={() => setHover(undefined)}
                 >
-                  <FighterFigure id={c.id} team={team} weapon={slot.weapon} className={css.fighterFigure} />
+                  <FighterFigure id={c.id} team={team} weapon={weapon} className={css.fighterFigure} />
                   <span className={css.fighterName}>{c.name}</span>
                   <span className={css.fighterRole}>{c.role}</span>
                 </button>

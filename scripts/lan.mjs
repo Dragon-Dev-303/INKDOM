@@ -45,6 +45,9 @@ for (const port of [WEB, GAME]) {
 }
 if (!buildIsFresh()) {
   console.log('Preparing the game. This is only needed after a change and can take a few minutes...');
+  // OneDrive turns finished build folders into links that Next.js cannot delete; the build makes them again.
+  const old = join(root, '.next', 'static');
+  if (process.platform === 'win32' && existsSync(old)) spawnSync('cmd', ['/d', '/s', '/c', `"rmdir /s /q "${old}""`], { windowsVerbatimArguments: true, stdio: 'ignore' });
   if (spawnSync(process.execPath, [next, 'build'], { cwd: root, stdio: 'inherit' }).status !== 0) fail('The game could not be built. The message above says why.');
 }
 

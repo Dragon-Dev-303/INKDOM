@@ -1,3 +1,4 @@
+import { getRoomType, type RoomTypeDef } from '../config/rooms';
 import { fighterKit } from '../config/botTypes';
 import { DT, TUNING } from '../config/tuning';
 import { floorFromY, type LadderDef, type LevelDef } from '../level/building';
@@ -273,7 +274,7 @@ function updateLadder(level: LevelDef, f: Fighter, input: InputFrame, actionable
  */
 export function updateLocomotion(
   level: LevelDef, f: Fighter, input: InputFrame, tick: number, events: GameEvent[],
-  canClimb: (ladder: number) => boolean = () => true, speedFactor = 1,
+  canClimb: (ladder: number) => boolean = () => true, speedFactor = 1, room: Pick<RoomTypeDef, 'gravity' | 'grip' | 'speed'> = getRoomType(null),
 ): void {
   const actionable = f.action === 'NONE';
   if (f.mode === 'STAIR') { updateStair(level, f, input, actionable); return; }
@@ -286,19 +287,19 @@ export function updateLocomotion(
 
   // Horizontal velocity.
   const dir = actionable ? (input.right ? 1 : 0) - (input.left ? 1 : 0) : 0;
-  const speed = runSpeed(f) * speedFactor;
+  const speed = runSpeed(f) * speedFactor * room.speed;
   if (f.grounded) {
     if (actionable) {
       const target = dir * speed;
       const accelerating = target !== 0 && Math.sign(target) === Math.sign(f.vel.x || target) && Math.abs(target) >= Math.abs(f.vel.x);
-      f.vel.x = approach(f.vel.x, target, (accelerating ? M.groundAccel : M.groundDecel) * DT);
+      f.vel.x = approach(f.vel.x, target, (accelerating ? M.groundAccel : M.groundDecel) * room.grip * DT);
     } else if (f.dashTicks > 0) {
       // Scripted travel (lunges, dodge): keep the velocity set by the move.
     } else if (f.action === 'ATTACK' || f.action === 'BLOCK' || f.action === 'DODGE') {
-      f.vel.x *= M.attackRootFriction;
+      f.vel.x *= 1 - (1 - M.attackRootFriction) * room.grip;
       if (Math.abs(f.vel.x) < 0.01) f.vel.x = 0;
     } else {
-      f.vel.x = approach(f.vel.x, 0, STUN_FRICTION * DT);
+      f.vel.x = approach(f.vel.x, 0, STUN_FRICTION * room.grip * DT);
     }
   } else if (actionable && dir !== 0) {
     f.vel.x = approach(f.vel.x, dir * speed, M.airAccel * DT);
@@ -321,7 +322,7 @@ export function updateLocomotion(
     events.push({ type: 'JUMP', fighter: f.id });
   }
 
-  f.vel.y = Math.max(f.vel.y - M.gravity * DT, -M.maxFallSpeed);
+  f.vel.y = Math.max(f.vel.y - M.gravity * room.gravity * DT, -M.maxFallSpeed);
 
   const x0 = f.pos.x;
   if (moveX(level, f, f.vel.x * DT)) f.vel.x = 0;

@@ -1,13 +1,14 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { BUILD_VERSION } from '../src/game/config/tuning';
-import { MAX_MESSAGE_BYTES, parseClientMsg, PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/game/net/protocol';
+import { MAX_MESSAGE_BYTES, parseClientMsg, PROTOCOL_VERSION, type ClientMsg, type ServerMsg, type ServerRules } from '../src/game/net/protocol';
 import { decodeInputPacket } from '../src/game/net/binary';
 import { handleAdminRequest, type AdminContext, type Maintenance } from './admin';
 import type { Authenticator, Identity } from './auth';
 import type { MatchStore } from './persistence';
-import { RoomManager } from './RoomManager';
+import { CLOSED_TEXT, RoomManager } from './RoomManager';
 import type { Conn, RoomError, RoomOptions } from './Room';
+import { OPEN_RULES } from './settings';
 
 export interface GameServerOptions extends RoomOptions {
   port: number;
@@ -23,6 +24,8 @@ export interface GameServerOptions extends RoomOptions {
   queueFillMs?: number;
   /** Home-network games: the address other players open (sent to clients for invites). */
   lanUrl?: string;
+  /** Closed modes, closed room types and message of the day at start (server/settings.ts). */
+  rules?: ServerRules;
 }
 
 export interface GameServer { http: Server; wss: WebSocketServer; rooms: RoomManager; port: number; maintenance: Maintenance; close(): Promise<void> }
@@ -42,6 +45,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
   const log = opts.log ?? ((m: string) => console.log(`[game] ${m}`));
   const rooms = new RoomManager(opts.store, opts);
   const sockets = new Map<string, { ws: WebSocket; conn: Conn; connectedAt: number }>();
+  rooms.rules = opts.rules ?? OPEN_RULES;
   const maintenance: Maintenance = { enabled: false, message: '', since: null };
 
   const admin: AdminContext = {
@@ -66,6 +70,16 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
     broadcast(message, level) {
       for (const { conn } of sockets.values()) conn.send({ t: 'notice', message, level });
       return sockets.size;
+    },
+    message(target, message, level) {
+      const users = 'code' in target ? (rooms.rooms.get(target.code)?.seats ?? []).flatMap((s) => (s ? [s.identity.userId] : [])) : [target.userId];
+      const live = users.flatMap((u) => sockets.get(u) ?? []);
+      for (const { conn } of live) conn.send({ t: 'notice', message, level });
+      return live.length;
+    },
+    setRules(rules) {
+      rooms.rules = rules;
+      for (const { conn } of sockets.values()) conn.send({ t: 'server', ...rules });
     },
   };
 
@@ -142,6 +156,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         conn = { identity, send, raw };
         sockets.set(id.userId, { ws, conn, connectedAt: Date.now() });
         send({ t: 'welcome', userId: id.userId, name: id.name, guest: id.guest, ...(opts.lanUrl ? { lan: opts.lanUrl } : {}) });
+        send({ t: 'server', ...rooms.rules });
         if (maintenance.enabled) send({ t: 'notice', message: maintenanceText(), level: 'warn' });
         rooms.resume(conn);
         return;
@@ -180,22 +195,28 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
       case 'room.create': {
         const r = rooms.create(conn, msg.mode, msg.settings, false, msg);
         if (r === 'server_full') conn.send({ t: 'error', code: 'server_full', message: 'Server is full, try again soon.' });
+        else if (r === 'closed') conn.send({ t: 'error', code: 'closed', message: CLOSED_TEXT });
         else if (r === 'bad_settings') conn.send({ t: 'error', code: 'bad_settings', message: 'That mode cannot be played in an online room.' });
         return;
       }
       case 'room.join': {
         const r = rooms.join(conn, msg.code);
         if (r === 'room_not_found') conn.send({ t: 'error', code: 'room_not_found', message: `No room with code ${msg.code}.` });
-        else if (r === 'room_full') conn.send({ t: 'error', code: 'room_full', message: 'That room is full or already playing.' });
+        else if (r === 'room_full') conn.send({ t: 'error', code: 'room_full', message: 'That room is full.' });
         return;
       }
-      case 'queue.join':
-        if (rooms.enqueue(conn, msg.mode)) conn.send({ t: 'error', code: 'bad_settings', message: 'That mode has no quick match.' });
+      case 'room.watch':
+        if (!rooms.watch(conn, msg.code)) conn.send({ t: 'error', code: 'room_not_found', message: 'That match is over or cannot be watched.' });
         return;
+      case 'queue.join': {
+        const bad = rooms.enqueue(conn, msg.mode);
+        if (bad) conn.send({ t: 'error', code: bad, message: bad === 'closed' ? CLOSED_TEXT : 'That mode has no quick match.' });
+        return;
+      }
       case 'queue.leave': rooms.dequeue(uid); return;
       case 'room.leave': rooms.leave(uid); conn.send({ t: 'room.closed', reason: 'left' }); return;
       case 'room.update': reply(conn, rooms.roomOf(uid)?.update(uid, msg)); return;
-      case 'room.settings': reply(conn, rooms.roomOf(uid)?.changeSettings(uid, msg.settings)); return;
+      case 'room.settings': reply(conn, rooms.changeSettings(uid, msg.settings)); return;
       case 'room.start': reply(conn, rooms.roomOf(uid)?.hostStart(uid)); return;
       case 'emote': rooms.roomOf(uid)?.emote(uid, msg.e); return;
       case 'rematch': rooms.roomOf(uid)?.rematch(uid); return;

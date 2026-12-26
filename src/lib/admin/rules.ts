@@ -8,6 +8,8 @@ export const NOTE_MIN = 3;
 export const NOTE_MAX = 200;
 export const NOTICE_MAX = 280;
 export const PAGE_SIZE = 25;
+/** Periods of the statistics tab. */
+export const STAT_DAYS = [7, 30, 90] as const;
 
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'expired' | 'refunded';
 export type PaymentProvider = 'stripe' | 'nowpayments' | 'xsolla' | 'paypal' | 'bank';
@@ -69,7 +71,7 @@ export function paymentActions(p: { status: PaymentStatus; provider: PaymentProv
 export const PLAYER_ACTIONS = ['adjust_points', 'grant_item', 'revoke_item', 'ban', 'unban', 'rename', 'kick'] as const;
 export type PlayerActionId = (typeof PLAYER_ACTIONS)[number];
 
-export const SERVER_ACTIONS = ['close_room', 'kick', 'broadcast', 'maintenance'] as const;
+export const SERVER_ACTIONS = ['close_room', 'end_match', 'message', 'kick', 'broadcast', 'maintenance'] as const;
 export type ServerActionId = (typeof SERVER_ACTIONS)[number];
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

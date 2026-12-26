@@ -2,8 +2,10 @@ import { getMove } from '../combat/moves';
 import { botKit } from '../config/botTypes';
 import { isLoadout, SHOP, TOOLS, toolIndex, toolSold, type ToolId } from '../config/tools';
 import { magOf } from '../config/weapons';
+import { ROUNDS } from '../config/rounds';
 import { nextRandom } from '../core/rng';
 import type { LevelDef } from '../level/building';
+import { inRounds } from './arms';
 import { isAlive, startMove } from './combat';
 import { damageAt, isSlabOpen, repairFloor } from './damage';
 import { breakSlab } from './floors';
@@ -16,7 +18,9 @@ import type { Fighter, GameEvent, MatchState, PlayerSlot, Wallet } from './types
  */
 export const walletOf = (state: MatchState, f: Fighter): Wallet | undefined => (f.isBoss ? state.wallets[f.playerIndex] : undefined);
 
-export const shopOpen = (state: MatchState): boolean => state.config.rules.objective !== 'TRAINING';
+export const shopOpen = (state: MatchState): boolean => state.config.rules.objective !== 'TRAINING' && state.config.rules.arms !== 'RANDOM';
+/** Tools cost more where weapons do too. */
+export const toolCost = (state: MatchState, tool: number): number => TOOLS[tool].cost * (inRounds(state) ? ROUNDS.toolPrice : 1);
 
 const sold = (state: MatchState, player: number, tool: number): boolean => {
   const p = state.config.players[player];
@@ -26,9 +30,9 @@ const sold = (state: MatchState, player: number, tool: number): boolean => {
 /** Can this player buy the tool right now? 'coins' and 'full' tell the shop panel why not. */
 export function canBuy(state: MatchState, player: number, tool: number): 'yes' | 'no' | 'coins' | 'full' {
   const w = state.wallets[player];
-  if (!w || !sold(state, player, tool)) return 'no';
+  if (!w || !sold(state, player, tool) || (state.rounds && state.rounds.phase !== 'BUY')) return 'no';
   if (w.bag[tool] >= TOOLS[tool].max) return 'full';
-  return w.coins >= TOOLS[tool].cost ? 'yes' : 'coins';
+  return w.coins >= toolCost(state, tool) ? 'yes' : 'coins';
 }
 
 function add(state: MatchState, player: number, tool: number): void {
@@ -38,6 +42,7 @@ function add(state: MatchState, player: number, tool: number): void {
   if (!t.instant) {
     if (!owns(w, w.pick)) w.pick = tool;
   } else if (t.id === 'vest') w.armor = SHOP.armor;
+  else if (t.id === 'shield') w.shield = SHOP.shield;
   else {
     state.reserves[player].left++;
     state.reserves[player].readyTick = state.tick;
@@ -46,11 +51,14 @@ function add(state: MatchState, player: number, tool: number): void {
 
 const owns = (w: Wallet, tool: number): boolean => w.bag[tool] > 0 && !TOOLS[tool].instant;
 
+export const newWallet = (state: MatchState): Wallet => ({
+  coins: !shopOpen(state) ? 0 : inRounds(state) ? ROUNDS.startMoney : SHOP.startCoins, bag: TOOLS.map(() => 0), pick: 0, armor: 0, shield: 0, hasteUntil: 0, glovesUntil: 0, ammoUntil: 0,
+});
+
 /** Wallets at the start: the coins not spent on the loadout stay in the pocket. */
 export function initWallets(state: MatchState): void {
-  state.wallets = state.config.players.map(() => ({
-    coins: shopOpen(state) ? SHOP.startCoins : 0, bag: TOOLS.map(() => 0), pick: 0, armor: 0, hasteUntil: 0, glovesUntil: 0, ammoUntil: 0,
-  }));
+  state.wallets = state.config.players.map(() => newWallet(state));
+  if (inRounds(state)) return;
   state.config.players.forEach((slot: PlayerSlot, p) => {
     for (const id of isLoadout(slot.tools) ? slot.tools : []) buyTool(state, p, toolIndex(id), []);
   });
@@ -59,7 +67,7 @@ export function initWallets(state: MatchState): void {
 export function buyTool(state: MatchState, player: number, tool: number, events: GameEvent[]): boolean {
   const ok = canBuy(state, player, tool) === 'yes';
   if (ok) {
-    state.wallets[player].coins -= TOOLS[tool].cost;
+    state.wallets[player].coins -= toolCost(state, tool);
     add(state, player, tool);
   }
   events.push({ type: 'TOOL', player, tool, action: ok ? 'BUY' : 'DENIED' });
@@ -162,7 +170,7 @@ const THROW_EVERY = 540;
 
 /** Coins: a trickle for everyone, more for KOs and broken doors. `from` = first event of this tick. */
 export function tickCoins(state: MatchState, events: readonly GameEvent[], from: number): void {
-  if (!shopOpen(state)) return;
+  if (!shopOpen(state) || inRounds(state)) return;
   if (state.playTicks % SHOP.coinEveryTicks === 0) for (const w of state.wallets) w.coins++;
   for (let i = from; i < events.length; i++) {
     const e = events[i];

@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WEAPONS } from '@/game/config/weapons';
+import { getRoomType, roomWeapon, type RoomTypeId } from '@/game/config/rooms';
+import RoomTypePicker, { RoomTypeBanner } from '../modes/RoomTypePicker';
 import { getBotType, type BotTypeId } from '@/game/config/botTypes';
 import { TOOLS, toolIndex, type ToolId } from '@/game/config/tools';
 import { ToolPicker } from '../modes/ToolSelect';
@@ -19,7 +21,7 @@ import { MAPS } from '@/game/level/maps';
 import { defaultChoices, fmtDuration, OBJECTIVE_INFO, optionsFor, siegeBots } from '@/game/modes/build';
 import { getMode, isModeId, MODES } from '@/game/modes/registry';
 import type { ModeChoices, ModeDef, ModeId } from '@/game/modes/types';
-import { cleanName, isRoomCode, type RoomSettings, type RoomView, type ServerMsg } from '@/game/net/protocol';
+import { cleanName, isRoomCode, type RoomSettings, type RoomView, type ServerMsg, type ServerRules } from '@/game/net/protocol';
 import { TEAM_CSS_VAR } from '@/game/sim/teams';
 import type { WeaponId } from '@/game/sim/types';
 import { loadSettings } from '@/game/settings';
@@ -33,6 +35,7 @@ import { EmoteBoard } from '@/game/presentation/EmoteBoard';
 import { EMOTES, type EmoteId } from '@/game/config/emotes';
 import { ModeOptions, RewardsTable, TeamChip } from '../modes/ModeSetup';
 import SquadPicker from '../modes/SquadPicker';
+import { WeaponOptions } from '../modes/WeaponPicker';
 import mcss from '../modes/modes.module.css';
 import RoomBrowser, { sizeLabel } from './RoomBrowser';
 import css from './online.module.css';
@@ -65,11 +68,19 @@ export default function OnlineScreen() {
   const [code, setCode] = useState('');
   const [rtt, setRtt] = useState(0);
   const pendingJoin = useRef<string | null>(null);
+  /** Match this player looks on at; asked for again after a lost connection. */
+  const watching = useRef<string | null>(null);
 
   const [nick, setNick] = useState('');
   const [size, setSize] = useState(1);
   const [roomName, setRoomName] = useState('');
   const [open, setOpen] = useState(true);
+  /** Creating a room: real players only. */
+  const [noBots, setNoBots] = useState(false);
+  const [arms, setArms] = useState<ModeChoices['arms']>('BUY');
+  /** Nothing is preselected: creating a room starts with choosing its type. */
+  const [roomType, setRoomType] = useState<RoomTypeId | null>(null);
+  const [rules, setRules] = useState<ServerRules>({ closedModes: [], closedRooms: [], motd: '' });
 
   const host = typeof window === 'undefined' ? '' : window.location.hostname;
   const lan = host !== '' && isLanHost(host);
@@ -110,20 +121,33 @@ export default function OnlineScreen() {
           setMe({ userId: m.userId, name: m.name, guest: m.guest, lan: m.lan });
           setError(null);
           if (pendingJoin.current) { client.send({ t: 'room.join', code: pendingJoin.current }); pendingJoin.current = null; }
+          else if (watching.current) client.send({ t: 'room.watch', code: watching.current });
           break;
-        case 'error': setError(m.message); if (m.code === 'room_not_found' || m.code === 'room_full') setView('menu'); break;
+        case 'error':
+          setError(m.message);
+          if (m.code === 'room_not_found') { watching.current = null; setView('menu'); }
+          // Asked for a place while watching: keep watching.
+          if (m.code === 'room_full') { setView((v) => (v === 'match' ? v : 'menu')); if (watching.current) setNotice({ message: m.message, level: 'warn' }); }
+          break;
         case 'queue': setQueue({ ...m, at: Date.now() }); setView((v) => (v === 'room' || v === 'match' ? v : 'queue')); break;
         case 'room':
           setRoom(m.room);
           setView((v) => (m.room.phase === 'PLAYING' ? (v === 'match' ? v : v) : m.room.phase === 'ENDED' ? 'results' : 'room'));
           break;
         case 'room.closed':
-          setRoom(null); setStart(null); startRef.current = null; setView('menu');
+          setRoom(null); setStart(null); startRef.current = null; watching.current = null; setView('menu');
           if (m.reason === 'closed_by_admin') setError('An administrator closed this room.');
           if (m.reason === 'kicked') setError('The host removed you from the room.');
           break;
+        case 'server': setRules({ closedModes: m.closedModes, closedRooms: m.closedRooms, motd: m.motd }); break;
         case 'notice': setNotice({ message: m.message, level: m.level }); break;
-        case 'start': startRef.current = m; setStart(m); setEnded(null); setQueue(null); setView('match'); break;
+        case 'joined': {
+          // The results need the newcomer too; the running match view updates itself.
+          const st = startRef.current;
+          if (st) startRef.current = { ...st, ...withPlayer(st, m) };
+          break;
+        }
+        case 'start': if (m.you >= 0) watching.current = null; setError(null); startRef.current = m; setStart(m); setEnded(null); setQueue(null); setView('match'); break;
         case 'end': {
           const st = startRef.current;
           if (!st) break;
@@ -132,7 +156,8 @@ export default function OnlineScreen() {
           const mode = getMode(m.results.mode);
           const info = reward && mode?.ranked ? { reward, ...recordMatch(mode.id, reward) } : null;
           setEnded({ end: m, start: st, reward: info });
-          window.setTimeout(() => setView('results'), 2500);
+          watching.current = null;
+          window.setTimeout(() => setView((v) => (st.you >= 0 || v === 'match' ? 'results' : v)), 2500);
           break;
         }
         default: break;
@@ -152,6 +177,8 @@ export default function OnlineScreen() {
   const sizes = optionsFor(mode, base).slotsPerTeam;
   const slots = sizes.includes(size) ? size : sizes[0];
   const startSize = base.slotsPerTeam;
+  const modeClosed = rules.closedModes.includes(mode.id);
+  const wantedType = roomType && !rules.closedRooms.includes(roomType) ? roomType : null;
 
   if (loading) return <div className={css.wrap}><div className={css.card}><p className="muted">Loading…</p></div></div>;
 
@@ -172,7 +199,7 @@ export default function OnlineScreen() {
       <div className={css.wrap}>
         <div className={css.card}>
           <h1 className={css.title}>Play online</h1>
-          <p className={css.sub}>{lan ? 'Fight the other players on this network. Type a name and join: no account needed.' : `Fight other players over the internet in ${ONLINE_MODES.length} game modes, up to 4 against 4.`}</p>
+          <p className={css.sub}>{lan ? 'Fight the other players on this network. Type a name and join: no account needed.' : `Fight other players over the internet in ${ONLINE_MODES.length} game modes, up to 16 against 16.`}</p>
           {lan && (
             <form className={css.codeRow} style={{ maxWidth: 380, marginBottom: 14 }} onSubmit={(e) => { e.preventDefault(); saveNickname(nick); setGuest(true); }}>
               <input className="input" style={{ textTransform: 'none', letterSpacing: 0 }} maxLength={16} value={nick} onChange={(e) => setNick(e.target.value)} aria-label="Your name" placeholder="Your name" autoFocus />
@@ -189,7 +216,7 @@ export default function OnlineScreen() {
   }
 
   if (view === 'match' && start) {
-    return <MatchView client={client} start={start} rtt={rtt} conn={conn} myLook={account.signedIn ? resolveLoadout(account.loadout) : null}
+    return <MatchView onJoin={start.you < 0 ? () => { if (watching.current) send({ t: 'room.join', code: watching.current }); } : undefined} notice={notice} onNotice={() => setNotice(null)} client={client} start={start} rtt={rtt} conn={conn} myLook={account.signedIn ? resolveLoadout(account.loadout) : null}
       onLeave={() => { send({ t: 'room.leave' }); setView('menu'); setStart(null); }} />;
   }
 
@@ -211,13 +238,20 @@ export default function OnlineScreen() {
       {view === 'menu' && (
         <div className={css.card}>
           <h1 className={css.title}>Play online</h1>
-          <p className={css.sub}>Choose a game mode and size, then join a room or create your own.</p>
+          <p className={css.sub}>Join a live room, or choose a game mode and create your own.</p>
+          {rules.motd && <div className="notice info">{rules.motd}</div>}
+          <section className={css.live} aria-labelledby="live-rooms-title">
+            <h2 id="live-rooms-title">Live rooms</h2>
+            <RoomBrowser client={client} mode={mode} slotsPerTeam={slots} ready={conn === 'open'}
+              onJoin={(c) => { setError(null); send({ t: 'room.join', code: c }); }}
+              onWatch={(c) => { setError(null); watching.current = c; send({ t: 'room.watch', code: c }); }} />
+          </section>
           {me?.lan && <div className="notice info">Players on this network open <b>{me.lan}/online</b> in their browser.</div>}
           <div className={css.modes} role="radiogroup" aria-label="Game mode">
             {ONLINE_MODES.map((m) => (
               <button key={m.id} type="button" role="radio" aria-checked={m.id === mode.id} className={css.modeBtn} onClick={() => setModeId(m.id)}>
                 <span className={css.modeGlyph} aria-hidden>{m.glyph}</span>
-                <span><b>{m.title}</b><br /><span className="small muted">{layoutLabel(m)}</span></span>
+                <span><b>{m.title}</b><br /><span className="small muted">{rules.closedModes.includes(m.id) ? 'Closed at the moment' : layoutLabel(m)}</span></span>
               </button>
             ))}
           </div>
@@ -238,23 +272,43 @@ export default function OnlineScreen() {
               <button key={n} type="button" className={mcss.segBtn} aria-pressed={n === slots} onClick={() => setSize(n)}>{sizeLabel(base.teamCount, n)} · {base.teamCount * n} players</button>
             ))}
           </div>
+          <section className={css.types} aria-labelledby="room-type-title">
+            <h2 id="room-type-title">Room type</h2>
+            <p className="muted small">Every type has its own look and house rules. Pick one to create a room.</p>
+            <RoomTypePicker value={wantedType} onPick={setRoomType} closed={rules.closedRooms} />
+          </section>
           <div className={css.grid}>
             <form className={css.option} onSubmit={(e) => {
               e.preventDefault(); setError(null);
-              send({ t: 'room.create', mode: mode.id, open, name: cleanName(roomName, 28), settings: slots === startSize ? {} : { slotsPerTeam: slots } });
+              if (!wantedType) return;
+              send({ t: 'room.create', mode: mode.id, open, name: cleanName(roomName, 28), settings: { room: wantedType, ...(noBots && !mode.playersOnly ? { noBots } : {}), ...(mode.objectives[0] === 'ROUNDS' ? { arms } : {}), ...(slots === startSize ? {} : { slotsPerTeam: slots }) } });
             }}>
               <h3>🏠 Create a room</h3>
-              <p>{mode.title}, {sizeLabel(base.teamCount, slots)}. You choose the settings inside. {mode.playersOnly ? 'Only real players: empty seats stay empty.' : 'The CPU plays empty seats.'}</p>
+              <p>{wantedType ? <b>{getRoomType(wantedType).icon} {getRoomType(wantedType).name}</b> : 'No room type chosen yet'} · {mode.title}, {sizeLabel(base.teamCount, slots)}. You choose the settings inside. {mode.playersOnly || noBots ? 'Only real players: empty seats stay empty.' : 'The CPU plays empty seats.'}</p>
               <input className="input" maxLength={28} value={roomName} onChange={(e) => setRoomName(e.target.value)} aria-label="Room name" placeholder={me ? `${me.name}'s room` : 'Room name'} />
+              {!mode.playersOnly && (
+                <div className={css.botChoice} role="group" aria-label="Bots">
+                  <b>Bots</b>
+                  <button type="button" className={mcss.segBtn} aria-pressed={!noBots} onClick={() => setNoBots(false)}>🤖 With bots</button>
+                  <button type="button" className={mcss.segBtn} aria-pressed={noBots} onClick={() => setNoBots(true)}>👤 No bots</button>
+                </div>
+              )}
+              {mode.objectives[0] === 'ROUNDS' && (
+                <div className={css.botChoice} role="group" aria-label="Weapons">
+                  <b>Weapons</b>
+                  <button type="button" className={mcss.segBtn} aria-pressed={arms === 'BUY'} onClick={() => setArms('BUY')}>💰 Buy every round</button>
+                  <button type="button" className={mcss.segBtn} aria-pressed={arms === 'RANDOM'} onClick={() => setArms('RANDOM')}>🎲 Random every round</button>
+                </div>
+              )}
               <label className={css.check}><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Show it in the room list</label>
-              <button className="btn primary" type="submit" disabled={conn !== 'open'}>Create room</button>
+              <button className="btn primary" type="submit" disabled={conn !== 'open' || !wantedType || modeClosed}>{modeClosed ? 'This mode is closed' : wantedType ? 'Create room' : 'Choose a room type first'}</button>
             </form>
             <div className={css.option}>
               <h3>⚡ Quick match</h3>
               <p>{mode.online?.quick
                 ? `Get paired with players queuing for ${mode.title} (${sizeLabel(base.teamCount, startSize)}). Teams are random${mode.playersOnly ? '.' : '; after 30 s with two or more players waiting, the CPU fills the empty seats.'}`
                 : `${mode.title} has no quick match: create a room instead.`}</p>
-              <button className="btn" disabled={conn !== 'open' || !mode.online?.quick} onClick={() => { setError(null); send({ t: 'queue.join', mode: mode.id }); }}>Find a match</button>
+              <button className="btn" disabled={conn !== 'open' || !mode.online?.quick || modeClosed} onClick={() => { setError(null); send({ t: 'queue.join', mode: mode.id }); }}>Find a match</button>
             </div>
             <div className={css.option}>
               <h3>🔑 Join with code</h3>
@@ -265,8 +319,6 @@ export default function OnlineScreen() {
               </form>
             </div>
           </div>
-          <div className={css.listHead}><h2>Join a room</h2></div>
-          <RoomBrowser client={client} mode={mode} slotsPerTeam={slots} ready={conn === 'open'} onJoin={(c) => { setError(null); send({ t: 'room.join', code: c }); }} />
         </div>
       )}
 
@@ -275,8 +327,12 @@ export default function OnlineScreen() {
       )}
 
       {view === 'room' && room && (
-        <RoomCard key={room.code} room={room} client={client} me={me?.userId ?? null} mySeat={mySeat} invite={invite} send={send}
+        <RoomCard key={room.code} room={room} client={client} me={me?.userId ?? null} mySeat={mySeat} invite={invite} send={send} closedRooms={rules.closedRooms}
           onLeave={() => { send({ t: 'room.leave' }); setRoom(null); setView('menu'); }} />
+      )}
+
+      {view === 'results' && ended && !room && (
+        <WatchedCard ended={ended} onLeave={() => setView('menu')} />
       )}
 
       {view === 'results' && ended && room && (
@@ -313,8 +369,8 @@ function QueueCard({ queue, mode, onCancel }: { queue: (QueueMsg & { at: number 
 }
 
 /** Lobby of a room: settings (host edits, others read), seats by team, weapon / ready, host start. */
-function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
-  room: RoomView; client: OnlineClient; me: string | null; mySeat: number; invite: string; send: OnlineClient['send']; onLeave: () => void;
+function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave }: {
+  closedRooms: RoomTypeId[]; room: RoomView; client: OnlineClient; me: string | null; mySeat: number; invite: string; send: OnlineClient['send']; onLeave: () => void;
 }) {
   const mode = getMode(room.mode)!;
   // The fighter and squad picked last time come along into every room.
@@ -340,10 +396,14 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
   const allReady = room.seats.every((s) => !s || (s.ready && s.connected));
   const full = room.seats.every((s) => s);
   const teams = [...new Set(room.seatTeams)];
-  const emptySide = !!mode.playersOnly && teams.some((t) => !room.seats.some((s, i) => s && room.seatTeams[i] === t));
+  const noBots = room.settings.noBots;
+  const rounds = room.settings.objective === 'ROUNDS';
+  const emptySide = noBots && teams.filter((t) => room.seats.some((s, i) => s && room.seatTeams[i] === t)).length < 2;
   const info = OBJECTIVE_INFO[room.settings.objective];
+  const type = getRoomType(room.settings.room);
   return (
     <div className={css.card}>
+      <RoomTypeBanner id={type.id} />
       <h1 className={css.title}>{room.quick ? 'Match found' : room.name}</h1>
       <p className={css.sub}>
         {mode.title} · {getModeSummary(room.settings)}{room.settings.scoreLimit ? ` · first to ${room.settings.scoreLimit} ${info.unit}` : ''}
@@ -359,16 +419,16 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
         </>
       )}
 
-      <div className={`${css.teams} ${room.seats.length > 4 ? css.big : ''}`} style={{ gridTemplateColumns: `repeat(${Math.min(teams.length, 4)}, minmax(0, 1fr))` }}>
+      <div className={`${css.teams} ${room.seats.length > 4 ? css.big : ''} ${room.seats.length > 8 ? css.huge : ''}`} style={{ gridTemplateColumns: `repeat(${Math.min(teams.length, 4)}, minmax(0, 1fr))` }}>
         {teams.map((team) => (
           <div key={team} className={css.teamCol}>
             <TeamChip team={team} objective={room.settings.objective} />
             {room.seats.map((s, i) => (room.seatTeams[i] !== team ? null : (
-              <div key={i} className={css.seat} style={{ borderColor: s ? TEAM_CSS_VAR[team] : undefined }}>
+              <div key={i} className={`${css.seat} ${i === mySeat ? css.mine : ''}`} style={{ borderColor: s ? TEAM_CSS_VAR[team] : undefined }}>
                 {!s ? (
                   <div className={css.empty}>
-                    {mode.playersOnly ? 'Open seat · waiting for a player' : 'Open seat · CPU plays it'}
-                    {mySeat >= 0 && <><br /><button className="btn small" onClick={() => send({ t: 'room.update', seat: i })}>Take this seat</button></>}
+                    {room.seats.length > 8 ? (noBots ? 'Open ' : 'CPU ') : noBots ? 'Open seat · waiting for a player' : 'Open seat · CPU plays it'}
+                    {mySeat >= 0 && <>{room.seats.length > 8 ? null : <br />}<button className="btn small" onClick={() => send({ t: 'room.update', seat: i })}>{room.seats.length > 8 ? 'Sit here' : 'Take this seat'}</button></>}
                   </div>
                 ) : (
                   <>
@@ -379,9 +439,11 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
                     </h4>
                     {i === mySeat ? (
                       <>
-                        <select className="btn small" aria-label="Your weapon" value={s.weapon} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
-                          {WEAPONS.map((w) => <option key={w.id} value={w.id}>{w.icon} {w.name}</option>)}
-                        </select>
+                        {rounds ? <p className={mcss.hint}>{room.settings.arms === 'RANDOM' ? '🎲 Random weapons every round' : '💰 You buy weapons every round'}</p> : (
+                          <select className="btn small" aria-label="Your weapon" value={roomWeapon(type, s.weapon)} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
+                            <WeaponOptions room={type} />
+                          </select>
+                        )}
                         <select className="btn small" aria-label="Your fighter" value={s.character ?? ''} onChange={(e) => {
                           const id = (e.target.value || null) as CharacterId | null;
                           if (id) saveFighter(id);
@@ -401,7 +463,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
                       </>
                     ) : (
                       <div className="muted small">
-                        Level {s.level} · {getCharacter(s.character)?.name ?? 'Random'} · {getStyle(s.style).name} · {WEAPONS.find((w) => w.id === s.weapon)?.name}{s.connected ? '' : ' · disconnected'}
+                        Level {s.level} · {getCharacter(s.character)?.name ?? 'Random'} · {getStyle(s.style).name}{rounds ? '' : ` · ${WEAPONS.find((w) => w.id === roomWeapon(type, s.weapon))?.name}`}{s.connected ? '' : ' · disconnected'}
                         {room.seats.length === 2 && mySeat >= 0 && <> · <button className="link" onClick={() => send({ t: 'room.update', seat: i })}>swap sides</button></>}
                         {editable && <> · <button className="link" onClick={() => send({ t: 'room.kick', seat: i })}>remove</button></>}
                       </div>
@@ -422,7 +484,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
         </details>
       )}
 
-      {mySeat >= 0 && (
+      {mySeat >= 0 && !rounds && (
         <details className={css.settings}>
           <summary>Battle shop: {tools.map((id) => TOOLS[toolIndex(id)].icon).join(' ') || 'nothing bought yet'}</summary>
           <ToolPicker tools={tools} objective={room.settings.objective} team={room.seatTeams[mySeat]} bots={botsOf(room.settings)} onChange={(t) => { setTools(t); saveTools(t); send({ t: 'room.update', tools: t }); }} />
@@ -432,20 +494,20 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
       <details className={css.settings} open={editable}>
         <summary>{editable ? 'Room settings (you are the host)' : 'Room settings'}</summary>
         <div className={mcss.setup} style={{ display: 'block' }}>
-          <ModeOptions mode={mode} choices={choices} onChange={onSettings} disabled={!editable} online />
+          <ModeOptions mode={mode} choices={choices} onChange={onSettings} disabled={!editable} online closedRooms={closedRooms} />
         </div>
         {!editable && <p className="muted small">{room.quick ? 'Quick matches use the standard settings.' : 'Only the host (★) can change the settings.'}</p>}
       </details>
 
       <p className="muted small">
-        {full ? 'The match starts when every player is ready.' : room.quick ? 'The match starts when every player is ready; empty seats are played by the CPU.' : `The match starts when every seat is taken and ready, or when the host starts it (at least 2 players, all ready). ${mode.playersOnly ? 'Each side needs at least one player; empty seats stay empty.' : 'Empty seats are played by the CPU.'}`}
+        {full ? 'The match starts when every player is ready.' : room.quick ? 'The match starts when every player is ready; empty seats are played by the CPU.' : `The match starts when every seat is taken and ready, or when the host starts it (at least 2 players, all ready). ${noBots ? 'No bots: at least two sides need a player, and empty seats stay empty.' : 'Empty seats are played by the CPU.'}`}
         {' '}{mode.victory}
       </p>
       <div className={css.actions} style={{ justifyContent: 'flex-start' }}>
         {host && !room.quick && !full && (
           <button className="btn primary" disabled={humans < 2 || !allReady || emptySide} onClick={() => send({ t: 'room.start' })}
-            title={humans < 2 ? 'Waiting for at least one more player' : emptySide ? 'Each side needs at least one player' : !allReady ? 'Every seated player must be ready' : 'Start with CPU bosses in the open seats'}>
-            Start now {mode.playersOnly ? `(${humans} players)` : `(${room.seats.length - humans} CPU)`}
+            title={humans < 2 ? 'Waiting for at least one more player' : emptySide ? 'At least two sides need a player' : !allReady ? 'Every seated player must be ready' : noBots ? 'Start with the players who are here' : 'Start with CPU bosses in the open seats'}>
+            Start now {noBots ? `(${humans} players)` : `(${room.seats.length - humans} CPU)`}
           </button>
         )}
         <button className="btn" onClick={onLeave}>Leave room</button>
@@ -454,7 +516,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, onLeave }: {
   );
 }
 
-const botsOf = (s: RoomSettings): number => (s.objective === 'SIEGE' ? siegeBots(s.slotsPerTeam) : s.bots);
+const botsOf = (s: RoomSettings): number => (s.noBots ? 0 : s.objective === 'SIEGE' ? siegeBots(s.slotsPerTeam) : s.bots);
 
 /** Home-network pages are plain http, where browsers block the clipboard API: fall back to a selection. */
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -478,7 +540,31 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 function getModeSummary(s: RoomSettings): string {
   const bots = botsOf(s);
-  return `${sizeLabel(s.teamCount, s.slotsPerTeam)}${bots ? ` · ${bots} bot${bots === 1 ? '' : 's'} per boss` : ''} · ${s.timerSeconds > 0 ? fmtDuration(s.timerSeconds) : 'no timer'} · ${MAPS[s.map].name}`;
+  return `${sizeLabel(s.teamCount, s.slotsPerTeam)}${s.objective === 'ROUNDS' ? (s.arms === 'RANDOM' ? ' · random weapons' : ' · buy weapons') : ''}${s.noBots ? ' · no bots' : bots ? ` · ${bots} bot${bots === 1 ? '' : 's'} per boss` : ''} · ${s.timerSeconds > 0 ? fmtDuration(s.timerSeconds) : 'no timer'} · ${MAPS[s.map].name}`;
+}
+
+/** `start` message fields after somebody entered the running match. */
+function withPlayer(st: Pick<StartMsg, 'config' | 'names'>, m: Extract<ServerMsg, { t: 'joined' }>): Pick<StartMsg, 'config' | 'names'> {
+  const players = [...st.config.players];
+  const names = [...st.names];
+  players[m.slot] = m.player;
+  names[m.slot] = m.name;
+  return { config: { ...st.config, players }, names };
+}
+
+/** Result of a match this player only watched. */
+function WatchedCard({ ended, onLeave }: { ended: { end: Extract<ServerMsg, { t: 'end' }>; start: StartMsg }; onLeave: () => void }) {
+  const { results } = ended.end;
+  const { config, names } = ended.start;
+  const h = headline(results, config, null, names);
+  return (
+    <div className={`${css.card} ${css.results}`}>
+      <div className="small muted">You watched · {getMode(results.mode)?.title ?? results.mode}</div>
+      <div className={css.winner} style={{ color: h.color }}>{h.word}</div>
+      <section aria-label="Scoreboard" style={{ textAlign: 'left' }}><Scoreboard results={results} config={config} me={null} names={names} /></section>
+      <div className={css.actions}><button className="btn primary" onClick={onLeave}>Back to the rooms</button></div>
+    </div>
+  );
 }
 
 function ResultsCard({ ended, room, mySeat, onRematch, onLeave }: {
@@ -518,21 +604,31 @@ function ResultsCard({ ended, room, mySeat, onRematch, onLeave }: {
   );
 }
 
-function MatchView({ client, start, rtt, conn, myLook, onLeave }: {
+function MatchView({ onJoin, notice, onNotice, client, start, rtt, conn, myLook, onLeave }: {
+  notice: { message: string; level: 'info' | 'warn' } | null; onNotice: () => void;
   client: OnlineClient; start: StartMsg; rtt: number; conn: ConnectionState;
   myLook: ResolvedCosmetics | null; onLeave: () => void;
+  /** Set while only watching: ask for a place in the match. */
+  onJoin?: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [menu, setMenu] = useState(false);
   const [sfx] = useState(() => new Sfx());
   const [game, setGame] = useState<OnlineGameController | null>(null);
+  const watches = start.you < 0;
+  // Who is in the match, including people who came later.
+  const [later, setLater] = useState<{ of: StartMsg; info: Pick<StartMsg, 'config' | 'names'> } | null>(null);
+  const { config, names } = later?.of === start ? later.info : start;
+  useEffect(() => client.on((m) => {
+    if (m.t === 'joined') setLater((l) => ({ of: start, info: withPlayer(l?.of === start ? l.info : start, m) }));
+  }), [client, start]);
   const toggleMenu = useCallback(() => setMenu((m) => !m), []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const looks: (ResolvedCosmetics | null)[] = start.config.players.map(() => null);
-    looks[start.you] = myLook;
+    if (start.you >= 0) looks[start.you] = myLook;
     const ctrl = new OnlineGameController(canvas, client, start, loadSettings(), sfx, looks, toggleMenu);
     const unlock = () => sfx.unlock();
     window.addEventListener('keydown', unlock);
@@ -547,14 +643,21 @@ function MatchView({ client, start, rtt, conn, myLook, onLeave }: {
   return (
     <div className={css.overlay}>
       <canvas ref={canvasRef} aria-label="Online battle" />
+      {notice && (
+        <div className={`notice ${notice.level === 'warn' ? '' : 'info'} ${css.matchNotice}`} role="status">
+          <span>📣 {notice.message}</span>
+          <button className="btn small" onClick={onNotice} aria-label="Dismiss notice">✕</button>
+        </div>
+      )}
       {game && (
         <AvatarBar board={game.emotes} isDown={(slot) => game.isDown(slot)} onEmote={(_, id) => client.send({ t: 'emote', e: EMOTES.findIndex((x) => x.id === id) })}
-          players={start.config.players.map((p, slot) => ({ slot, name: start.names[slot] ?? 'CPU', team: p.team, character: p.character, mine: slot === start.you }))} />
+          players={config.players.map((p, slot) => ({ slot, name: names[slot] ?? 'CPU', team: p.team, character: p.character, mine: slot === start.you }))} />
       )}
       <div className={css.hud}>
         <span className={`${css.dot} ${conn === 'open' ? (rtt < 120 ? css.dotOk : css.dotWarn) : css.dotBad}`} />
         <span>{conn === 'open' ? `${rtt} ms` : 'Reconnecting…'}</span>
-        <span>· {getMode(start.config.mode)?.title ?? start.config.mode} · You are {start.names[start.you]}</span>
+        <span>· {getMode(start.config.mode)?.title ?? start.config.mode} · {watches ? '👁 You are watching' : `You are ${names[start.you]}`}</span>
+        {onJoin && <button className="btn small primary" onClick={onJoin}>Join the fight</button>}
         {start.config.players[start.you] && <TeamChip team={start.config.players[start.you].team} objective={start.config.rules.objective} />}
         <button className="btn small" onClick={toggleMenu}>Menu</button>
       </div>
@@ -562,9 +665,9 @@ function MatchView({ client, start, rtt, conn, myLook, onLeave }: {
         <div className={css.menuOverlay}>
           <div className={css.menuCard}>
             <h2 style={{ margin: 0 }}>Online match</h2>
-            <p className="muted small">The match keeps running while this menu is open. Leaving hands your boss to the AI.</p>
-            <button className="btn primary" onClick={toggleMenu} autoFocus>Back to the fight</button>
-            <button className="btn" onClick={onLeave}>Leave match</button>
+            <p className="muted small">{watches ? 'You are only watching this match.' : 'The match keeps running while this menu is open. If you leave, your place is free for another player.'}</p>
+            <button className="btn primary" onClick={toggleMenu} autoFocus>{watches ? 'Keep watching' : 'Back to the fight'}</button>
+            <button className="btn" onClick={onLeave}>{watches ? 'Stop watching' : 'Leave match'}</button>
           </div>
         </div>
       )}

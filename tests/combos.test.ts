@@ -192,8 +192,11 @@ describe('move database (T-C12)', () => {
       expect(m.frames.startup).toBeGreaterThan(0);
       expect(m.frames.active).toBeGreaterThan(0);
       expect(m.frames.recovery).toBeGreaterThan(0);
-      expect(m.hit.damage).toBeGreaterThan(0);
-      expect(m.hit.yBand[1]).toBeGreaterThan(m.hit.yBand[0]);
+      // The flip over is all movement.
+      if (m.id !== 'flip_over') {
+        expect(m.hit.damage, m.id).toBeGreaterThan(0);
+        expect(m.hit.yBand[1], m.id).toBeGreaterThan(m.hit.yBand[0]);
+      }
       expect(getClip(m.clip), `${m.id} clip`).not.toBeNull();
       for (const targets of Object.values(m.chains ?? {})) for (const t of targets ?? []) expect(ids.has(t), `${m.id} → ${t}`).toBe(true);
     }

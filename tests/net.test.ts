@@ -26,9 +26,9 @@ const cpuConfig = (mode: string, slotsPerTeam?: number): MatchConfig => {
 
 describe('binary packets', () => {
   it('inputs round-trip and broken packets are refused', () => {
-    for (const [seq, bits] of [[0, 0], [127, 1], [70000, 32767], [3_000_000_000, 65535]]) expect(decodeInputPacket(encodeInputPacket(seq, bits))).toEqual({ seq, bits });
+    for (const [seq, bits] of [[0, 0], [127, 1], [70000, 32767], [3_000_000_000, 65535], [9, 2 ** 41 + 5]]) expect(decodeInputPacket(encodeInputPacket(seq, bits))).toEqual({ seq, bits });
     expect(encodeInputPacket(100, 2)).toHaveLength(3);
-    for (const bad of [[], [1, 2, 3], [3, 255], [3, 1, 255, 255, 255, 15], [3, 255, 255, 255, 255, 255, 255, 1]]) expect(decodeInputPacket(new Uint8Array(bad))).toBeNull();
+    for (const bad of [[], [1, 2, 3], [3, 255], [3, 1, 128, 128, 128, 128, 128, 128, 128, 1], [3, 255, 255, 255, 255, 255, 255, 255, 255, 1]]) expect(decodeInputPacket(new Uint8Array(bad))).toBeNull();
   });
 
   it('snapshots survive the round trip in every mode, also after skipped packets', () => {
@@ -245,7 +245,7 @@ describe('room list', () => {
   it('validates the new messages', () => {
     const parse = (m: unknown) => parseClientMsg(JSON.stringify(m));
     expect(parse({ t: 'rooms.list', mode: 'siege', slotsPerTeam: 4, limit: 20 })).toEqual({ t: 'rooms.list', ...q });
-    expect(parse({ t: 'rooms.list', mode: 'siege', slotsPerTeam: 9, limit: 20 })).toBeNull();
+    expect(parse({ t: 'rooms.list', mode: 'siege', slotsPerTeam: 17, limit: 20 })).toBeNull();
     expect(parse({ t: 'room.create', mode: 'siege', open: true, name: '  My\n room\u202e ', settings: { slotsPerTeam: 4 } })).toEqual({ t: 'room.create', mode: 'siege', open: true, name: 'My room', settings: { slotsPerTeam: 4 } });
     expect(parse({ t: 'room.update', character: 'nobody' })).toBeNull();
     expect(parse({ t: 'room.update', squad: ['basic'] })).toBeNull();

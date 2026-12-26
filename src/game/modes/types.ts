@@ -1,8 +1,9 @@
 import type { BotTypeId } from '../config/botTypes';
 import type { CharacterId } from '../config/characters';
 import type { StyleId } from '../config/styles';
+import type { RoomTypeId } from '../config/rooms';
 import type { ToolId } from '../config/tools';
-import type { AiLevel, Controller, DummyBehavior, MapId, ObjectiveKind, Team, WeaponId } from '../sim/types';
+import type { AiLevel, ArmsRule, Controller, DummyBehavior, MapId, ObjectiveKind, Team, WeaponId } from '../sim/types';
 
 /**
  * Game mode definitions (INKDOM_Game_Modes_Plan.md §5). A mode is data: it picks an objective,
@@ -12,7 +13,7 @@ import type { AiLevel, Controller, DummyBehavior, MapId, ObjectiveKind, Team, We
 export type ModeId =
   | 'duel' | 'duo' | 'tdm' | 'ffa'
   | 'siege' | 'ctf' | 'territory' | 'alliance'
-  | 'vs-ai' | 'training' | 'custom' | 'flagrun';
+  | 'vs-ai' | 'training' | 'custom' | 'flagrun' | 'showdown';
 
 export type ModeCategory = 'QUICK' | 'STRATEGIC' | 'PRACTICE';
 
@@ -88,11 +89,18 @@ export interface SlotChoice {
 /** Everything a player can choose for a mode. `slots` is laid out team by team (slotTeams order). */
 export interface ModeChoices {
   map: MapId;
+  /** Room type: look and house rules. */
+  room: RoomTypeId;
   objective: ObjectiveKind;
   teamCount: 2 | 4;
   slotsPerTeam: number;
   bots: number;
+  /** Real players only: no squads, no reinforcements, and seats nobody takes stay empty. */
+  noBots: boolean;
+  /** Length of the match; in round matches of one round. */
   timerSeconds: number;
+  /** Round matches: buy weapons, or get random ones every round. */
+  arms: ArmsRule;
   scoreLimit: number;
   ai: AiLevel;
   dummy: DummyBehavior;

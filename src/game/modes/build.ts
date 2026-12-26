@@ -1,11 +1,13 @@
+import { MAX_PLAYERS } from './size';
 import { DEFAULT_SQUAD, drawSquad, isSquad } from '../config/botTypes';
 import { CHARACTER_IDS, isCharacterId } from '../config/characters';
 import { isStyleId, STYLE_IDS } from '../config/styles';
+import { isRoomTypeId } from '../config/rooms';
 import { drawLoadout, isLoadout } from '../config/tools';
 import { PREP } from '../config/traps';
 import { getLevel } from '../level/maps';
 import {
-  AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
+  AI_LEVELS, ARMS_RULES, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
   type MapId, type MatchConfig, type ObjectiveKind, type Team, type WeaponId,
 } from '../sim/types';
 import { getMode } from './registry';
@@ -16,11 +18,8 @@ import type { ModeChoices, ModeDef, SlotChoice } from './types';
  * and the game server, so a room's settings are validated with exactly the same rules.
  */
 
-/** Most players in one match (4 v 4). */
-export const MAX_PLAYERS = 8;
-
-/** Siege squads: three bots per boss, one in big teams. */
-export const siegeBots = (slotsPerTeam: number): number => (slotsPerTeam >= 3 ? 1 : 3);
+/** Siege squads: three bots per boss, one in teams of 3 and 4, none in bigger ones. */
+export const siegeBots = (slotsPerTeam: number): number => (slotsPerTeam > 4 ? 0 : slotsPerTeam >= 3 ? 1 : 3);
 
 export interface ObjectiveInfo {
   label: string;
@@ -39,6 +38,7 @@ export const OBJECTIVE_INFO: Record<ObjectiveKind, ObjectiveInfo> = {
   SIEGE: { label: 'Building Siege', unit: '', scoreLimits: [], defaultScore: 0, teamCounts: [2], allowUnlimited: false },
   CTF: { label: 'Capture the Flag', unit: 'captures', scoreLimits: [1, 3, 5], defaultScore: 3, teamCounts: [2], allowUnlimited: false },
   TERRITORY: { label: 'Territory', unit: 'points', scoreLimits: [100, 150, 250], defaultScore: 150, teamCounts: [2], allowUnlimited: false },
+  ROUNDS: { label: 'Rounds', unit: 'rounds', scoreLimits: [3, 5, 8, 13], defaultScore: 5, teamCounts: [2], allowUnlimited: false },
   TRAINING: { label: 'Training', unit: 'KOs', scoreLimits: [], defaultScore: 0, teamCounts: [2], allowUnlimited: true },
 };
 
@@ -80,7 +80,7 @@ export function optionsFor(mode: ModeDef, c: Pick<ModeChoices, 'objective' | 'te
   const custom = mode.id === 'custom';
   const teamCounts = mode.teamCounts.filter((n) => info.teamCounts.includes(n));
   const teamCount = teamCounts.includes(c.teamCount) ? c.teamCount : teamCounts[0] ?? 2;
-  const durations = mode.durations.filter((d) => d > 0 || info.allowUnlimited);
+  const durations = custom && c.objective === 'ROUNDS' ? [60, 90, 120] : mode.durations.filter((d) => d > 0 || info.allowUnlimited);
   const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING';
   return {
     objectives: mode.objectives,
@@ -90,8 +90,9 @@ export function optionsFor(mode: ModeDef, c: Pick<ModeChoices, 'objective' | 'te
     scoreUnit: info.unit,
     teamCounts,
     slotsPerTeam: mode.slotsPerTeam.filter((n) => n * teamCount <= MAX_PLAYERS),
-    // Four bosses a side lead one bot each at most (16 fighters).
-    bots: c.objective !== 'SIEGE' && (c.slotsPerTeam ?? 1) >= 4 ? mode.bots.filter((n) => n <= 1) : mode.bots,
+    // Four bosses a side lead one bot each at most, bigger teams none: never more than 32 fighters.
+    // Rounds: one life each, no squads.
+    bots: c.objective === 'ROUNDS' || (c.slotsPerTeam ?? 1) > 4 ? [0] : c.objective !== 'SIEGE' && (c.slotsPerTeam ?? 1) >= 4 ? mode.bots.filter((n) => n <= 1) : mode.bots,
   };
 }
 
@@ -118,10 +119,13 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
   const scoreDefault = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
   return {
     map: opts.maps[0],
+    room: 'classic',
     objective,
     teamCount,
     slotsPerTeam,
     bots: mode.bots[0],
+    noBots: !!mode.playersOnly,
+    arms: 'BUY',
     timerSeconds: opts.durations.includes(suggested) ? suggested : opts.durations[0],
     scoreLimit: opts.scoreLimits.length ? (opts.scoreLimits.includes(scoreDefault) ? scoreDefault : opts.scoreLimits[0]) : 0,
     ai: 'NORMAL',
@@ -164,10 +168,13 @@ export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, max
   const map = pick(input.map, o.maps, d.map);
   return {
     map,
+    room: isRoomTypeId(input.room) ? input.room : 'classic',
     objective,
     teamCount,
     slotsPerTeam,
     bots: pick(input.bots, botOptions, d.bots),
+    noBots: !!mode.playersOnly || input.noBots === true,
+    arms: input.arms && ARMS_RULES.includes(input.arms) ? input.arms : 'BUY',
     timerSeconds: pick(input.timerSeconds, o.durations, suggestedTimer(mode, map, objective)),
     scoreLimit: o.scoreLimits.length ? pick(input.scoreLimit, o.scoreLimits, scoreFallback) : 0,
     ai: mode.aiLevels.length ? pick(input.ai, mode.aiLevels, 'NORMAL') : 'NORMAL',
@@ -185,8 +192,10 @@ export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: 
   if (!o.slotsPerTeam.includes(c.slotsPerTeam)) errors.push(`slots per team ${c.slotsPerTeam} not offered`);
   if (!o.bots.includes(c.bots)) errors.push(`bots ${c.bots} not offered`);
   if (!MAP_IDS.includes(c.map) || !o.maps.includes(c.map)) errors.push(`map ${c.map} not available`);
+  if (!isRoomTypeId(c.room)) errors.push(`room type ${String(c.room)} not available`);
   if (!o.durations.includes(c.timerSeconds)) errors.push(`duration ${c.timerSeconds} not offered`);
   if (o.scoreLimits.length ? !o.scoreLimits.includes(c.scoreLimit) : c.scoreLimit !== 0) errors.push(`score limit ${c.scoreLimit} not offered`);
+  if (!ARMS_RULES.includes(c.arms)) errors.push(`weapons rule ${String(c.arms)} not offered`);
   if (!AI_LEVELS.includes(c.ai) || (mode.aiLevels.length ? !mode.aiLevels.includes(c.ai) : c.ai !== 'NORMAL')) errors.push(`AI level ${c.ai} not offered`);
   if (!DUMMY_BEHAVIORS.includes(c.dummy)) errors.push(`dummy ${c.dummy} not offered`);
   if (c.slots.length !== c.teamCount * c.slotsPerTeam) errors.push('slot count does not match teams');
@@ -195,20 +204,25 @@ export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: 
   if (!opts.online) {
     if (humans < mode.humans.min) errors.push(`needs at least ${mode.humans.min} human player(s)`);
     if (humans > mode.humans.max) errors.push(`at most ${mode.humans.max} human player(s) on one keyboard`);
-  } else if (mode.playersOnly && c.slots.length) {
-    const teams = slotTeams(c.teamCount, c.slotsPerTeam);
-    if (new Set(teams.filter((_, i) => c.slots[i]?.controller === 'HUMAN')).size < c.teamCount) errors.push('every side needs at least one player');
+  } else if (c.noBots && c.slots.length && playedTeams(c) < 2) {
+    errors.push('without bots, at least two sides need a player');
   } else if (!mode.online) {
     errors.push('mode is local only');
   }
   return errors;
 }
 
+/** Sides with at least one real player. */
+const playedTeams = (c: ModeChoices): number => {
+  const teams = slotTeams(c.teamCount, c.slotsPerTeam);
+  return new Set(teams.filter((_, i) => c.slots[i]?.controller === 'HUMAN')).size;
+};
+
 /** The MatchConfig the simulation runs. */
 export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
   const config = configOf(mode, c);
-  // Players only: seats nobody took are not in the match at all (order of the others kept).
-  return mode.playersOnly ? { ...config, players: config.players.filter((p) => p.controller === 'HUMAN') } : config;
+  // No bots: seats nobody took are not in the match at all (order of the others kept).
+  return c.noBots ? { ...config, players: config.players.filter((p) => p.controller === 'HUMAN') } : config;
 }
 
 function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
@@ -221,7 +235,7 @@ function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
     players: teams.map((team, i) => {
       const s = c.slots[i] ?? CPU_SLOT;
       // Training: the trainee fights alone; the bots are the dummies' squad.
-      const bots = c.objective === 'SIEGE' ? siegeBots(c.slotsPerTeam) : training && s.controller === 'HUMAN' ? 0 : c.bots;
+      const bots = c.noBots ? 0 : c.objective === 'SIEGE' ? siegeBots(c.slotsPerTeam) : training && s.controller === 'HUMAN' ? 0 : c.bots;
       return { team, weapon: s.weapon, controller: s.controller, bots, ...(s.character ? { character: s.character } : {}), ...(s.style ? { style: s.style } : {}), ...(s.squad && bots ? { squad: s.squad } : {}), ...(s.tools && !training ? { tools: s.tools } : {}) };
     }),
     rules: {
@@ -232,6 +246,9 @@ function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
       botKoPoints: mode.koPoints.bot,
       ai: c.ai,
       dummy: c.dummy,
+      ...(c.objective === 'ROUNDS' ? { arms: c.arms } : {}),
+      ...(c.noBots ? { noBots: true } : {}),
+      ...(c.room !== 'classic' ? { room: c.room } : {}),
       ...(c.objective === 'SIEGE' ? { prepSeconds: PREP.seconds } : {}),
     },
   };

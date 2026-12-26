@@ -170,7 +170,7 @@ export default function GameApp() {
     }
   };
   /** Training and matches between CPUs have no shop. */
-  const hasShop = choices.objective !== 'TRAINING' && choices.slots.some((s) => s.controller === 'HUMAN');
+  const hasShop = (choices.objective !== 'TRAINING' && choices.slots.some((s) => s.controller === 'HUMAN')) && choices?.objective !== 'ROUNDS';
   const battle = () => startMatch(drawFighters(buildConfig(mode, choices)));
 
   const onMatchOver = useCallback((r: MatchResults, l: MatchLogPayload | null) => {

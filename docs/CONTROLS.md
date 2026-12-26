@@ -17,6 +17,7 @@ Keys can be changed in **Settings → Controls**. Fwd/Back are relative to the w
 | Block (hold; add **S** to block low) | **L** |
 | Dodge (invulnerable backstep) | **Space** |
 | Squad command (FOLLOW → HOLD → ATTACK) | **Q** |
+| Change gear: fighting method, weapon, gun or nothing | **C** |
 
 ## Combos
 
@@ -37,8 +38,46 @@ Keys can be changed in **Settings → Controls**. Fwd/Back are relative to the w
 | Axe kick | U + K together | Overhead (beats crouch block) |
 | Tornado kick | O | 50 energy, knockdown |
 | Diving punch / Flying kick | J / K in the air | Overheads |
-| Sword: slash → backslash → thrust | I → I → I | Sword only |
-| Bar: smash → sweep | I → I | Smash breaks any block |
+
+### Acrobatics: two or three keys together
+
+Press the keys at the same moment (three keys may be up to 6 ticks, 0.1 s, apart). They work with every fighting method, weapon and gun, on level ground.
+
+| Move | Keys | What it does |
+|---|---|---|
+| Flip over | J + K | Somersault over the enemy and land behind them. Cannot be hit in the air. Attack on landing |
+| Rising fist | J + U | Spinning uppercut into the air. Launches |
+| Suplex | J + I | Grab and throw over your head. Cannot be blocked |
+| Cartwheel kick | K + I | Wheel in, heels first |
+| Backflip kick | U + I | Kick under the chin and land out of reach |
+| Head bounce | J + K in the air | Land on a head and bounce off |
+| Falling heel | Forward + J + U | Flying somersault, heel out. Knocks down |
+| Slide through | Down + J + K | Between their legs, trips them, ends behind them |
+| Leapfrog kick | Forward + K + I | Over their shoulders, then both feet in the back |
+| Meteor | J + K + U | Two somersaults onto the enemy. The strongest |
+| Flip and throw | J + K + I | Flip over, grab from behind, throw. Cannot be blocked |
+| Helicopter | K + U + I | Handstand with spinning legs. Hits on both sides |
+
+They use stamina, and a miss leaves you open. Moves are in `src/game/combat/stuntMoves.ts`, their motion in `src/game/anim/stunts.ts`.
+
+### Weapons and guns: five or more attacks each
+
+| | I → I → I | Fwd + I | Down + I | I in the air | U |
+|---|---|---|---|---|---|
+| Bare hands | Elbow, slap, backhand | Headbutt | Toe stomp | Elbow drop | Overhand |
+| Sword | Slash, backslash, thrust | Dashing lunge | Shin cut | Falling cut | Whirlwind |
+| Iron bar | Smash, sweep, rising bar | Shove | Toe crusher | Falling smash | Whirl |
+| Baseball bat | Swing, home run, dizzy swing | Bunt | Tee off | Piñata | Called shot |
+| Sledgehammer | Slam, spin, ceiling shot | Ram | Toe flattener | Pancake | Hammer throw |
+| Spear | Thrust, sweep, propeller | Pole vault | Ankle poke | Falling spear | Javelin lunge |
+| Frying pan | Slap, bonk, pancake flip | Tennis serve | Shin clang | Dinner bell | Gong |
+| Pistol | Shot, double tap, fan (3 rounds) | Movie shot | Knee shot | Backflip shot | Pistol whip |
+| SMG | Burst | Run and spray | Tap dance | Bullet ballet | Barrel jab |
+| Shotgun | Blast | Hip blast | Shotgun jump | Air blast | Stock golf |
+| Sniper rifle | Shot | 360 no-scope | Kneeling shot | Jump shot | Lance |
+| Rocket launcher | Rocket | Hip rocket | Rocket jump | Air strike | Tube bonk |
+
+A fighting method's own throw or strike replaces U. Shots from the knee hit people who duck. While a gun reloads, I → I is a gun butt and a boot to the rear.
 
 The full list with frame data is on the **Move list** page (`/moves`).
 
@@ -49,6 +88,31 @@ The full list with frame data is on the **Move list** page (`/moves`).
 - **Stamina** (green): dodges, heavies and blocking spend it. At zero your guard breaks.
 - **Energy** (violet): builds when you hit or get hit, and powers specials.
 
+## Changing gear during a battle
+The gear key opens a panel with every fighting method, weapon and gun, and bare hands. Your choice is put on as soon as your hands are free and is kept after a knockout. A gun remembers how many bullets it had. Some room types limit the choice (for example, no weapons in Fight Club).
+
+## Mouse aiming
+Works for a player who has the keyboard to themselves (solo and online), in every mode. The keyboard keeps working as before.
+
+| Mouse | With a gun | Without a gun |
+|---|---|---|
+| First left click | Turns mouse aiming on | the same |
+| Move | The gun points at the crosshair, in every direction | You face the mouse |
+| Left button | Shoot; hold it to keep shooting, also while running and jumping | Strike with the weapon |
+| Right button | Heavy attack | Heavy attack |
+
+A freely aimed shot to the head counts double. Pressing the weapon key (**I**) goes back to automatic aiming. Settings → "Mouse aiming" turns it off.
+
+## Showdown (rounds)
+One life a round; the last team standing wins it.
+
+| When | Keys |
+|---|---|
+| Buy time | Click a weapon, or **A / D** class, **W / S** weapon, **J** buy, or two number keys (3 then 2 = second shotgun). **B** closes and opens the menu |
+| During the round | **1** main weapon, **2** pistol, **3** knife, **4** fists. **C** or the mouse wheel takes the next one |
+
+Money: 800 to start with; a KO pays 300 (1500 with a knife), a won round 3250, a lost one 1400 and 500 more for every loss before it (up to 3400). Survivors keep their weapons. With random weapons everybody gets one of the same class each round.
+
 ## Local two players on one keyboard
 
 | Action | Player 1 | Player 2 (laptop alternative) |
@@ -58,5 +122,10 @@ The full list with frame data is on the **Move list** page (`/moves`).
 | Weapon · Special | H · Y | Num3 · Num6 (; · P) |
 | Block · Dodge | R · L-Shift | Num0 · Num5 (I · U) |
 | Squad command | Q | Num Enter (Enter) |
+| Change gear | 2 | Num . (-) |
 
 Both: **Esc** pauses (in online play it opens the menu, but the match keeps running), **M** mutes.
+
+## Shield
+
+Buy the shield (60) in the battle shop, or under Equipment in the Showdown buy menu. It hangs on your back. **Hold Block** and it covers you from head to feet against bullets and strikes from the front. It does not stop throws or attacks from behind. Every hit wears it down; after 130 damage it breaks. A knockout also loses it.
