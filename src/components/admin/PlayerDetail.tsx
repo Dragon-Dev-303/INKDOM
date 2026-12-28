@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import { COSMETICS, findItem, SLOT_LABELS } from '@/game/config/shop';
+import { paymentState } from '@/lib/admin/paymentState';
 import { MAX_POINT_ADJUST } from '@/lib/admin/rules';
 import { usernameProblem } from '@/lib/usernames';
 import { fmtNum } from '../hub/format';
+import { useNow } from '../hub/hooks';
 import { Chip, Empty, ErrorNote, HubPage, Loading, Panel, RarityChip } from '../hub/ui';
 import { adminPost, type PlayerDetail as Detail } from './api';
 import { PaymentActions } from './PaymentActions';
@@ -25,6 +27,7 @@ const REASON_LABEL: Record<string, string> = { purchase: 'Bought points', spend:
 
 export default function PlayerDetail({ id }: { id: string }) {
   const [res, reload] = useAdminData<Detail>(`/api/admin/players/${encodeURIComponent(id)}`);
+  const now = useNow();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [delta, setDelta] = useState('');
@@ -143,7 +146,7 @@ export default function PlayerDetail({ id }: { id: string }) {
                       <td className="num">{fmtUsd(pay.amount_cents)}</td>
                       <td className="num">◆ {fmtNum(pay.points)}{pay.bonus_points ? ` + ${fmtNum(pay.bonus_points)}` : ''}</td>
                       <td className="hub-hide-sm small">{pay.provider}</td>
-                      <td><PaymentStatusChip status={pay.status} /></td>
+                      <td className="adm-pay-state"><PaymentStatusChip status={pay.status} /><div className="muted small">{paymentState(pay, now).text}</div></td>
                       <td><PaymentActions payment={pay} stripeApi={stripeApi} onDone={(text) => { setResult({ ok: true, text }); reload(); }} /></td>
                     </tr>
                   ))}

@@ -624,6 +624,23 @@ a.hub-card:active, button.hub-card:active { transform: translateY(2px); }
 .adm-dialog textarea.input { resize: vertical; font: inherit; }
 .adm-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--well); color: var(--text); white-space: pre-wrap; }
 
+.adm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.adm-tile { --c: #fff; display: grid; gap: 2px; padding: 9px 10px 11px; border: 3px solid var(--ink); border-radius: 15px; background: var(--well); color: var(--text); text-align: left; cursor: pointer; }
+.adm-tile b { font-family: var(--font-display); font-size: 26px; font-weight: 400; line-height: 1.1; color: var(--c); }
+.adm-tile span { font-size: 13px; font-weight: 800; }
+.adm-tile:hover { background: var(--raise); }
+.adm-tile:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.adm-tile[aria-pressed='true'] { background: var(--pick); box-shadow: 0 0 0 2px var(--accent); }
+.adm-tile.paid { --c: #5fe39a; }
+.adm-tile.pending { --c: #ffd23f; }
+.adm-tile.failed { --c: #ff8d8d; }
+.adm-tile.expired { --c: #bcc0ea; }
+.adm-tile.refunded { --c: #8cc6ff; }
+.adm-tile[data-alert='true'] { --c: #fff; background: #b3261e; }
+.adm-tiles ~ .hub-chips { margin-top: 12px; }
+.adm-pay-state { min-width: 190px; max-width: 320px; }
+.adm-pay-state > div { margin-top: 5px; }
+
 .adm-kv { display: grid; gap: 6px; margin: 0; }
 .adm-kv > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; font-size: 14px; }
 .adm-kv dt { color: var(--muted); }

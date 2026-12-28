@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { PAGE_SIZE } from '@/lib/admin/rules';
+import { STATUS_LABEL } from '@/lib/admin/paymentState';
+import { PAGE_SIZE, type PaymentStatus } from '@/lib/admin/rules';
 import type { Loadable } from '../hub/hooks';
 import { Chip, type ChipTone } from '../hub/ui';
 import { adminGet } from './api';
@@ -47,7 +48,7 @@ export const toLocal = (iso: string): string => { const d = new Date(iso); retur
 export const fromLocal = (v: string): string => { const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toISOString() : ''; };
 
 const STATUS_TONE: Record<string, ChipTone> = { paid: 'good', pending: 'warn', failed: 'bad', expired: 'neutral', refunded: 'info' };
-export const PaymentStatusChip = ({ status }: { status: string }) => <Chip tone={STATUS_TONE[status] ?? 'neutral'}>{status}</Chip>;
+export const PaymentStatusChip = ({ status }: { status: string }) => <Chip tone={STATUS_TONE[status] ?? 'neutral'}>{STATUS_LABEL[status as PaymentStatus] ?? status}</Chip>;
 
 export function Pager({ page, total, onPage }: { page: number; total: number; onPage: (p: number) => void }) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
