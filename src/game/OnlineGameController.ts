@@ -1,3 +1,4 @@
+import { Captions } from './audio/captions';
 import { Sfx } from './audio/sfx';
 import type { ResolvedCosmetics } from './config/shop';
 import { controlLabels, GLOBAL_KEYS, type Bindings } from './config/controls';
@@ -34,6 +35,7 @@ export class OnlineGameController {
   private hints = controlLabels(this.bindings);
   private panels = new PlayerPanels();
   private mouse = new MouseInput();
+  private captions = new Captions();
   private raf = 0;
   private last = 0;
   private acc = 0;
@@ -68,6 +70,7 @@ export class OnlineGameController {
   applySettings(s: Settings): void {
     this.settings = s;
     this.fx.shakeEnabled = s.screenShake;
+    this.fx.calm = s.reducedFlashes;
     this.sfx.setVolumes(s.masterVolume, s.sfxVolume, s.muted);
     if (!s.mouseAim) this.mouse.active = false;
   }
@@ -88,6 +91,7 @@ export class OnlineGameController {
   }
 
   start(): void {
+    this.sfx.onPlay = (name) => this.captions.note(name, performance.now());
     this.input.attach(window);
     this.mouse.attach(this.canvas);
     this.input.onGlobalKey = (code) => {
@@ -103,6 +107,7 @@ export class OnlineGameController {
     cancelAnimationFrame(this.raf);
     this.input.detach();
     this.mouse.detach();
+    this.sfx.onPlay = null;
     this.resizeObs?.disconnect();
     this.unsub();
   }
@@ -156,6 +161,9 @@ export class OnlineGameController {
       follow: this.settings.closeCamera && !this.watching ? [this.you] : undefined,
       playerNames: this.names,
       emotes: this.emotes,
+      calm: this.settings.reducedFlashes,
+      caption: this.settings.subtitles ? this.captions.at(nowMs) : null,
+      uiScale: this.settings.uiScale,
     }));
     this.presenter.prune(nowMs);
   };

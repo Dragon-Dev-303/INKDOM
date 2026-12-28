@@ -8,6 +8,7 @@ import {
   checkUsername, googleEnabled, resendConfirmation, sendPasswordReset, signInWithEmail, signInWithGoogle, signInWithPassword, signUp, updatePassword,
 } from '@/lib/account/api';
 import { authProblemMessage, DEFAULT_AFTER_AUTH, EMAIL_RE, safeNext, validateSignIn, validateSignUp } from '@/lib/account/flow';
+import { cleanRef, loadRef } from '@/lib/referral';
 import { normalizeUsername, passwordStrength, usernameProblem } from '@/lib/usernames';
 import css from './account.module.css';
 
@@ -184,6 +185,8 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  // The form is only shown in the browser, after the account was loaded.
+  const [ref, setRef] = useState(() => loadRef() ?? '');
   const [age, setAge] = useState(false);
   const [terms, setTerms] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -211,8 +214,10 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
     const u = normalizeUsername(username);
     const problem = validateSignUp({ username: u, email, password, confirm, age, terms, nameAvailable: nameState.available, nameProblem: nameState.problem });
     if (problem) return setMsg({ kind: 'error', text: problem });
+    const code = cleanRef(ref);
+    if (ref.trim() && !code) return setMsg({ kind: 'error', text: 'The friend’s code has 8 letters and numbers. Leave the field empty if you have none.' });
     setBusy(true);
-    const r = await signUp({ email: email.trim(), password, username: u, next });
+    const r = await signUp({ email: email.trim(), password, username: u, next, ref: code });
     if (!r.ok) { setBusy(false); return setMsg({ kind: 'error', text: r.error }); }
     if (r.needsConfirmation) {
       go('signin', {
@@ -244,6 +249,7 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
         <input id="su-pw2" className="input" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         <div className={`${css.hint} ${confirm && confirm !== password ? css.bad : css.ok}`}>{confirm ? (confirm === password ? 'Passwords match ✓' : 'Passwords do not match') : ''}</div>
       </div>
+      <div className={css.row}><label htmlFor="su-ref">Friend’s code (optional)</label><input id="su-ref" className="input" autoComplete="off" maxLength={8} value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} /></div>
       <label className={css.check}><input type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} /> I am 13 years or older.</label>
       <label className={css.check}><input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} /> I accept the <Link href="/help#terms">Terms of Service</Link> and <Link href="/help#privacy">Privacy Policy</Link>.</label>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>

@@ -1,107 +1,74 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { services } from '@/services';
-import { fmtDate, fmtNum, fmtRelative, nowFor } from './format';
-import { useFactions, useServiceData } from './hooks';
+import { currentSeason, rewardText } from './EventsScreen';
+import { fmtDate, fmtNum, fmtRelative } from './format';
+import { useNow, useService } from './hooks';
 import { Tabs } from './Tabs';
-import { Chip, ErrorNote, FactionBadge, HubPage, Loading, Panel } from './ui';
+import { Empty, ErrorNote, FactionBadge, HubPage, Loading } from './ui';
 
-type Tab = 'players' | 'factions' | 'seasons';
-
-const Change = ({ n }: { n: number }) =>
-  n === 0 ? <span className="muted">—</span> : <span className={n > 0 ? 'hub-up' : 'hub-down'}>{n > 0 ? `▲${n}` : `▼${-n}`}</span>;
+const medal = (n: number) => (n <= 3 ? ['🥇', '🥈', '🥉'][n - 1] : n);
 
 export default function LeaderboardScreen() {
-  const factions = useFactions();
-  const [tab, setTab] = useState<Tab>('players');
-  const res = useServiceData('leaderboard', async () => {
-    const season = await services.events.getCurrentSeason();
-    return Promise.all([
-      season,
-      services.leaderboard.getPlayerRankings(season.id),
-      services.leaderboard.getFactionRankings(season.id),
-      services.events.listSeasons(),
-    ]);
-  });
-
-  if (res.status === 'loading') return <HubPage featureId="leaderboard"><Loading /></HubPage>;
-  if (res.status === 'error') return <HubPage featureId="leaderboard"><ErrorNote error={res.error} /></HubPage>;
-  const [season, players, factionRanks, seasons] = res.data;
+  const now = useNow();
+  const [tab, setTab] = useState<'players' | 'teams'>('players');
+  const [chosen, setChosen] = useState<number | null>(null);
+  const [cal] = useService('calendar', () => services.calendar());
+  const [world] = useService('world:prime', () => services.world('prime'));
+  const live = cal.status === 'ready' && now ? currentSeason(cal.data.seasons, now) : null;
+  const season = chosen ?? live?.number ?? 0;
+  const [res] = useService(`rankings:${season}:${cal.status}`, () => (cal.status === 'loading' || !now ? new Promise<never>(() => {}) : services.rankings(season)));
+  const factions = world.status === 'ready' ? world.data.factions : [];
+  const s = cal.status === 'ready' ? cal.data.seasons.find((x) => x.number === season) : null;
 
   return (
     <HubPage featureId="leaderboard">
-      <div className="hub-season" style={{ marginBottom: 16 }}>
-        <div>
-          <strong>🏆 Season {season.number}: {season.name}</strong>
-          <div className="muted small">{fmtDate(season.startsAt)} – {fmtDate(season.endsAt)} · ends {fmtRelative(season.endsAt, nowFor(season.isSample))}</div>
-        </div>
-        <div className="hub-chips">{season.rewards.map((r) => <Chip key={r}>{r}</Chip>)}</div>
-      </div>
-      <Tabs<Tab>
-        label="Rankings"
-        value={tab}
-        onChange={setTab}
-        tabs={[{ id: 'players', label: 'Players' }, { id: 'factions', label: 'Factions' }, { id: 'seasons', label: 'Seasons' }]}
-      >
-        {tab === 'players' && (
-          <div className="hub-table-wrap">
-            <table className="hub-table">
-              <thead>
-                <tr><th className="num">#</th><th>Player</th><th className="hub-hide-sm">Faction</th><th className="num">Rating</th><th className="num hub-hide-sm">W–L</th><th className="num hub-hide-sm">Captures</th><th className="num">24 h</th></tr>
-              </thead>
-              <tbody>
-                {players.map((p) => (
-                  <tr key={p.playerId} className={p.isYou ? 'you' : ''}>
-                    <td className="num">{p.rank <= 3 ? ['🥇', '🥈', '🥉'][p.rank - 1] : p.rank}</td>
-                    <td><strong>{p.name}</strong></td>
-                    <td className="hub-hide-sm"><FactionBadge faction={p.factionId ? factions.get(p.factionId) : null} /></td>
-                    <td className="num">{fmtNum(p.rating)}</td>
-                    <td className="num hub-hide-sm">{p.wins}–{p.losses}</td>
-                    <td className="num hub-hide-sm">{p.captures}</td>
-                    <td className="num"><Change n={p.change} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {res.status === 'error' || cal.status === 'error' ? <ErrorNote {...(res.status === 'error' ? res : cal as { error: string; code?: string })} from="/leaderboard" /> : (
+        <>
+          <div className="hub-season" style={{ marginBottom: 16 }}>
+            <div>
+              <strong>🏆 {s ? `Season ${s.number}: ${s.name}` : 'All time'}</strong>
+              {s && <div className="muted small">{fmtDate(s.starts_at)} to {fmtDate(s.ends_at)}{s.closed_at ? ' · closed' : now ? ` · ends ${fmtRelative(s.ends_at, now)}` : ''}</div>}
+              {s && s.rewards.length > 0 && <div className="small">{rewardText(s)}</div>}
+            </div>
+            <select className="hub-select" style={{ width: 'auto' }} aria-label="Season" value={season} onChange={(e) => setChosen(Number(e.target.value))}>
+              <option value={0}>All time</option>
+              {cal.status === 'ready' && [...cal.data.seasons].reverse().filter((x) => Date.parse(x.starts_at) < now).map((x) => <option key={x.number} value={x.number}>Season {x.number}</option>)}
+            </select>
           </div>
-        )}
-        {tab === 'factions' && (
-          <div className="hub-table-wrap">
-            <table className="hub-table">
-              <thead>
-                <tr><th className="num">#</th><th>Faction</th><th className="num">Buildings</th><th className="num">Cities</th><th className="num hub-hide-sm">Points</th><th className="num hub-hide-sm">Members</th><th className="num">24 h</th></tr>
-              </thead>
-              <tbody>
-                {factionRanks.map((f) => (
-                  <tr key={f.factionId} className={f.isYou ? 'you' : ''}>
-                    <td className="num">{f.rank}</td>
-                    <td><FactionBadge faction={factions.get(f.factionId)} full /></td>
-                    <td className="num">{f.buildings}</td>
-                    <td className="num">{f.cities}</td>
-                    <td className="num hub-hide-sm">{fmtNum(f.seasonPoints)}</td>
-                    <td className="num hub-hide-sm">{f.members}/10</td>
-                    <td className="num"><Change n={f.change} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {tab === 'seasons' && (
-          <div className="hub-auto-grid">
-            {seasons.map((s) => (
-              <Panel key={s.id} title={`Season ${s.number}: ${s.name}`} actions={<Chip tone={s.status === 'current' ? 'good' : s.status === 'upcoming' ? 'info' : 'neutral'}>{s.status}</Chip>}>
-                <p className="muted small">{s.theme} · {fmtDate(s.startsAt)} – {fmtDate(s.endsAt)}</p>
-                <h3>Rewards</h3>
-                <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{s.rewards.map((r) => <li key={r}>{r}</li>)}</ul>
-                <h3>Reset rules</h3>
-                <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>{s.resetRules.map((r) => <li key={r}>{r}</li>)}</ul>
-              </Panel>
-            ))}
-          </div>
-        )}
-      </Tabs>
+          <Tabs<'players' | 'teams'> label="Rankings" value={tab} onChange={setTab} tabs={[{ id: 'players', label: 'Players' }, { id: 'teams', label: 'Teams' }]}>
+            {res.status === 'loading' ? <Loading /> : tab === 'players' ? (
+              res.data.players.length === 0 ? <Empty title="Nobody is ranked yet">Play an <Link href="/online">online match</Link> and be the first.</Empty> : (
+                <div className="hub-table-wrap"><table className="hub-table">
+                  <thead><tr><th className="num">#</th><th>Player</th><th className="hub-hide-sm">Team</th><th className="num">Rating</th><th className="num">Wins</th><th className="num hub-hide-sm">Losses</th><th className="num hub-hide-sm">Flags taken</th></tr></thead>
+                  <tbody>{res.data.players.map((p) => (
+                    <tr key={p.id} className={p.you ? 'you' : ''}>
+                      <td className="num">{medal(p.rank)}</td><td><strong>{p.name}</strong>{p.you && ' (you)'}</td>
+                      <td className="hub-hide-sm">{p.team ? <FactionBadge faction={factions.find((f) => f.id === p.team)} /> : '—'}</td>
+                      <td className="num">{fmtNum(p.rating)}</td><td className="num">{p.wins}</td><td className="num hub-hide-sm">{p.losses}</td><td className="num hub-hide-sm">{p.captures}</td>
+                    </tr>
+                  ))}</tbody>
+                </table></div>
+              )
+            ) : res.data.teams.length === 0 ? <Empty title="No teams yet"><Link href="/team">Create the first one</Link></Empty> : (
+              <>
+                <div className="hub-table-wrap"><table className="hub-table">
+                  <thead><tr><th className="num">#</th><th>Team</th><th className="num">Points</th><th className="num">Buildings</th><th className="num hub-hide-sm">Cities</th><th className="num hub-hide-sm">Sieges won</th><th className="num hub-hide-sm">Defended</th></tr></thead>
+                  <tbody>{res.data.teams.map((t, i) => (
+                    <tr key={t.id} className={t.you ? 'you' : ''}>
+                      <td className="num">{medal(i + 1)}</td><td><FactionBadge faction={factions.find((f) => f.id === t.id)} full /></td>
+                      <td className="num">{fmtNum(t.points)}</td><td className="num">{t.buildings}</td><td className="num hub-hide-sm">{t.cities}</td><td className="num hub-hide-sm">{t.won}</td><td className="num hub-hide-sm">{t.defended}</td>
+                    </tr>
+                  ))}</tbody>
+                </table></div>
+                <p className="muted small">100 for every siege won, 40 for every defence, 10 for every building held.</p>
+              </>
+            )}
+          </Tabs>
+        </>
+      )}
     </HubPage>
   );
 }

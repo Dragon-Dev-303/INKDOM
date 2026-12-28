@@ -1,5 +1,5 @@
 /**
- * Online protocol v13 (docs/ONLINE.md): one WebSocket shared by the browser client and the Node game
+ * Online protocol (docs/ONLINE.md): one WebSocket shared by the browser client and the Node game
  * server. Lobby messages are JSON; inputs and snapshots are binary (binary.ts). Pure types + validators:
  * no browser or Node APIs. Clients send intentions only (inputs, lobby choices); the server owns
  * the simulation, validates every setting against the mode registry and computes rewards.
@@ -17,7 +17,7 @@ import type { MatchResults } from '../sim/match';
 import type { GameEvent, MatchConfig, PlayerSlot, Team, WeaponId } from '../sim/types';
 import { ARMS_RULES, AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, OBJECTIVES, WEAPON_IDS } from '../sim/types';
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 /** Server simulation rate and snapshot rate. */
 export const SIM_HZ = 60;
 export const SNAPSHOT_EVERY_TICKS = 2; // 30 Hz
@@ -60,7 +60,12 @@ export interface RoomView {
   seats: (SeatView | null)[];
   /** Team of every seat (same length as seats). */
   seatTeams: Team[];
+  /** Set when this room decides about a building of the world map. */
+  siege?: SiegeInfo;
 }
+
+/** A siege of the territory war (server/sieges.ts). */
+export interface SiegeInfo { building: string; buildingId: string; attacker: string; defender: string | null; /** The attackers may start before that only if a defender is here (epoch ms). */ musterUntil: number }
 
 /** One line of the room list. */
 export interface RoomSummary {
@@ -111,6 +116,8 @@ export type ClientMsg =
   | { t: 'room.join'; code: string }
   /** Look on at a public match. */
   | { t: 'room.watch'; code: string }
+  /** Take part in a siege of the world map; the server knows the side. */
+  | { t: 'siege.join'; id: string }
   | { t: 'queue.join'; mode: ModeId }
   | { t: 'queue.leave' }
   /** `seat` = move to that empty seat (changes team). */
@@ -129,7 +136,7 @@ export type ClientMsg =
 export type ServerErrorCode =
   | 'bad_version' | 'unauthorized' | 'bad_message' | 'room_not_found' | 'room_full' | 'not_in_room'
   | 'already_in_room' | 'rate_limited' | 'server_full' | 'replaced' | 'maintenance' | 'banned' | 'kicked'
-  | 'bad_settings' | 'closed' | 'not_host' | 'not_ready';
+  | 'bad_settings' | 'closed' | 'not_host' | 'not_ready' | 'siege';
 
 export type ServerMsg =
   | { t: 'welcome'; userId: string; name: string; guest: boolean; lan?: string }
@@ -221,6 +228,8 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       const settings = parseSettings(m.settings);
       return settings ? { t: 'room.settings', settings } : null;
     }
+    case 'siege.join':
+      return typeof m.id === 'string' && /^[0-9a-f-]{36}$/.test(m.id) ? { t: 'siege.join', id: m.id } : null;
     case 'room.join': case 'room.watch':
       return typeof m.code === 'string' && CODE_RE.test(m.code.toUpperCase()) ? { t: m.t, code: m.code.toUpperCase() } : null;
     case 'room.update': {

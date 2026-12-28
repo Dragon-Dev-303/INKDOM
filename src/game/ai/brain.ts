@@ -165,7 +165,42 @@ function mayEngage(state: MatchState, f: Fighter, target: Fighter, level: LevelD
     }
     case 'ATTACK':
       return isSiege(state) && f.team === 'ATTACKER' ? dx <= AI.engageRange : true;
+    // Falling back: only fight what stands in the way.
+    case 'RETREAT':
+      return dx <= 1.5;
+    // Bodyguard: whoever comes near the friend in need, or near the bot itself.
+    case 'SUPPORT': {
+      const ward = wardOf(state, f);
+      return dx <= AI.holdEngage || (!!ward && ward.floor === target.floor && Math.abs(target.pos.x - ward.pos.x) <= AI.followEngageRange);
+    }
+    case 'PATROL':
+      return dx <= AI.visionRange;
   }
+}
+
+/** The friend a supporting bot looks after: the one in the worst shape on its side, otherwise its boss. */
+function wardOf(state: MatchState, f: Fighter): Fighter | null {
+  const hurt = state.fighters.filter((o) => o.team === f.team && o.id !== f.id && isAlive(o) && o.hp < o.maxHp * 0.6)
+    .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0];
+  if (hurt) return hurt;
+  const b = boss(state, f);
+  return isAlive(b) ? b : null;
+}
+
+/** Where a retreating squad gathers: attackers in front of the building, defenders at the flag; elsewhere at the start. */
+function safePoint(state: MatchState, f: Fighter, level: LevelDef): NavGoal {
+  if (isSiege(state) && f.team === 'DEFENDER') return { floor: topFloor(level), x: (level.flagPoleX ?? 0) + (f.botIndex - 2) * 1.2 };
+  const s = level.spawns[f.team]?.[0] ?? { x: 0, y: 0 };
+  return { floor: Math.max(0, Math.round(s.y / 4)) as FloorId, x: s.x + (f.botIndex - 2) * 0.9 };
+}
+
+/** Patrol: from one end of a floor to the other, then the next floor, ten seconds each. Every bot starts elsewhere. */
+function patrolPoint(state: MatchState, f: Fighter, level: LevelDef): NavGoal {
+  // Attackers cannot pass the closed door, so they scout what is open.
+  const open = isSiege(state) && hasDoors(state) ? Math.min(level.floors.length - 1, Math.max(0, nextDoor(state) < 0 ? level.floors.length - 1 : level.gates![nextDoor(state)].from)) + 1 : level.floors.length;
+  const leg = Math.floor(state.playTicks / 600) + f.botIndex;
+  const fl = level.floors[Math.floor(leg / 2) % Math.max(1, open)];
+  return { floor: fl.id, x: leg % 2 ? fl.x1 - 2 : fl.x0 + 2 };
 }
 
 const carriesFlag = (state: MatchState, f: Fighter) => state.ctf.some((fl) => fl.carrier === f.id);
@@ -296,6 +331,12 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
       const prey = nearestEnemyByPath(state, f, level);
       return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: roof, x: flagX + slot * 1.2 };
     }
+    case 'RETREAT': return safePoint(state, f, level);
+    case 'SUPPORT': {
+      const ward = wardOf(state, f);
+      return ward ? { floor: ward.floor, x: ward.pos.x - ward.facing * (1 + 0.7 * f.botIndex) } : null;
+    }
+    case 'PATROL': return patrolPoint(state, f, level);
   }
 }
 
@@ -308,7 +349,7 @@ function doorTask(state: MatchState, f: Fighter, level: LevelDef): { goal: NavGo
   const floor = Math.max(0, g.from) as FloorId;
   const unlocked = state.doors[i].state === 'UNLOCKED';
   let order = f.isBoss ? 'ATTACK' : state.squads[f.owner].command;
-  if (order === 'HOLD') return null;
+  if (order === 'HOLD' || order === 'RETREAT' || order === 'SUPPORT' || order === 'PATROL') return null;
   // The boss climbed on alone: Special Forces go along, everyone else keeps working on the door.
   const lead = boss(state, f);
   if (order === 'FOLLOW' && isAlive(lead) && lead.floor > floor) {

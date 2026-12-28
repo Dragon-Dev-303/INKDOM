@@ -9,6 +9,7 @@ import { floorFromY, surfaceBelow, type LevelDef } from '../level/building';
 import { storyOf } from '../story/catalog';
 import type { Chapter, Fight, Foe, Line, Story } from '../story/types';
 import { isAlive, killFighter } from './combat';
+import { applyTraits } from './match';
 import { endMatch } from './objectives';
 import type { AiLevel, Fighter, GameEvent, MatchState, Vec2, WeaponId } from './types';
 
@@ -136,6 +137,7 @@ function become(state: MatchState, id: CharacterId): void {
   hero.boost = boost;
   hero.maxHp = Math.round(TUNING.fighters.bossHp * kit.hp * hp);
   hero.hp = hero.maxHp;
+  applyTraits(hero, state.config.players[0].traits);
   hero.scale = TUNING.fighters.bossScale * kit.size;
   hero.energy = TUNING.combat.energy.max;
   if (id === 'commander') state.reserves[0].left = 1;

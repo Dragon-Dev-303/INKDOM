@@ -1,3 +1,4 @@
+import type { Traits } from '../config/attributes';
 import { BOT_TYPE_IDS, DEFAULT_SQUAD, fighterKit, getBotType, type BotTypeId } from '../config/botTypes';
 import type { CharacterId } from '../config/characters';
 import { evadeOf, evadeTravel } from '../config/evades';
@@ -115,6 +116,14 @@ function makeFighter(
   };
 }
 
+/** Attributes from the boss editor on top of the fighter type. */
+export function applyTraits(f: Fighter, t: Traits | undefined): void {
+  if (!t) return;
+  f.maxHp = Math.round(f.maxHp * t.hp);
+  f.hp = f.maxHp;
+  f.boost = { damage: f.boost.damage * t.damage, speed: f.boost.speed * t.speed, stamina: t.stamina, energy: t.energy, counter: t.counter };
+}
+
 /** The weapon a player walks in with: blades and stories have their own rules, otherwise the type decides. */
 const armed = (config: MatchConfig, slot: PlayerSlot): WeaponId =>
   config.rules.blades || config.rules.objective === 'STORY' ? slot.weapon : weaponFor(slot.character, getRoomType(config.rules.room), slot.weapon);
@@ -211,6 +220,7 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
     config.players.forEach((slot, pi) => {
       if (slot.team !== team) return;
       fighters.push(makeFighter(fighters.length, team, true, pi, pi, 0, armed(config, slot), used[team]++, level, slot.character ?? null, null, slot.style ?? null, room, config.power));
+      applyTraits(fighters[fighters.length - 1], slot.traits);
       for (let b = 1; b <= startingBots(slot); b++) {
         fighters.push(makeBot(fighters.length, team, pi, b, slot.squad?.[b - 1] ?? null, used[team]++, level, room, config.power));
       }
@@ -379,6 +389,20 @@ export function respawnFighter(state: MatchState, f: Fighter, level: LevelDef, e
   f.repairing = false;
   f.carry = -1;
   events.push({ type: 'RESPAWN', fighter: f.id });
+}
+
+/** Any of the six orders, straight from the commander screen. */
+export function orderSquad(state: MatchState, player: number, command: SquadCommand, events: GameEvent[]): void {
+  setCommand(state, player, command, events, getLevel(state.config.map));
+}
+
+/** The next bot of a type of your choice, like the call key. False = none left or too soon. */
+export function callBot(state: MatchState, player: number, type: BotTypeId, events: GameEvent[]): boolean {
+  const r = state.reserves[player];
+  if (state.phase !== 'PLAYING' || !r || r.left <= 0 || state.tick < r.readyTick || !canReinforce(state, player)) return false;
+  r.pick = type;
+  reinforce(state, player, events, getLevel(state.config.map));
+  return true;
 }
 
 function setCommand(state: MatchState, player: number, command: SquadCommand, events: GameEvent[], level: LevelDef) {

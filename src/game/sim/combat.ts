@@ -258,7 +258,7 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1, light = false }:
     combo = inCombo(v) ? v.comboHits + 1 : 1;
     v.comboHits = combo;
     const scale = Math.max(C.scalingMin, 1 - C.scalingStep * (combo - 1));
-    damage *= scale * (counter ? C.counterDamage * ak.counter : 1);
+    damage *= scale * (counter ? C.counterDamage * ak.counter * (a.boost.counter ?? 1) : 1);
     v.comboDamage = (combo === 1 ? 0 : v.comboDamage) + damage;
     const hitstun = Math.max(6, hit.hitstun + (counter ? C.counterHitstun : 0) - Math.max(0, combo - C.hitstunDecayAfter));
 
@@ -279,8 +279,8 @@ function applyHit(state: MatchState, { a, v, m, dir, power = 1, light = false }:
     const reaction: HitReaction = hit.launch ? 'launch' : hit.height === 'low' ? 'low' : hit.height === 'mid' ? 'mid' : 'high';
     v.reaction = reaction;
     v.crouching = false;
-    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt * vk.energyGain * room.energy);
-    a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit * ak.energyGain * room.energy);
+    v.energy = Math.min(C.energy.max, v.energy + C.energy.onHurt * vk.energyGain * (v.boost.energy ?? 1) * room.energy);
+    a.energy = Math.min(C.energy.max, a.energy + C.energy.onHit * ak.energyGain * (a.boost.energy ?? 1) * room.energy);
   }
 
   // A vest from the shop takes the damage first.
@@ -379,7 +379,7 @@ export function updateComboState(f: Fighter): void {
 /** Stamina regeneration after the delay. */
 export function regenStamina(f: Fighter, tick: number): void {
   if (tick >= f.staminaRegenAt && f.stamina < C.stamina.max && f.action !== 'BLOCK') {
-    f.stamina = Math.min(C.stamina.max, f.stamina + (C.stamina.regenPerSecond * fighterKit(f).staminaRegen) / 60);
+    f.stamina = Math.min(C.stamina.max, f.stamina + (C.stamina.regenPerSecond * fighterKit(f).staminaRegen * (f.boost.stamina ?? 1)) / 60);
   }
 }
 

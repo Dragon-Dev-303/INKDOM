@@ -12,7 +12,18 @@ export interface Settings {
   colorScheme: 'standard' | 'highContrast';
   showFps: boolean;
   shareStats: boolean;
+  /** No white flashes: hits, muzzles, explosions and lightning. */
+  reducedFlashes: boolean;
+  /** Captions for sounds that tell you something. */
+  subtitles: boolean;
+  /** Ping in online matches. */
+  showLatency: boolean;
+  /** Size of menus and of the display in the battle, 0.8 to 1.5. */
+  uiScale: number;
 }
+
+/** Fired on `window` after every save, so open pages follow. */
+export const SETTINGS_EVENT = 'inkdom:settings';
 
 export const DEFAULT_SETTINGS: Settings = {
   masterVolume: 0.8,
@@ -25,6 +36,10 @@ export const DEFAULT_SETTINGS: Settings = {
   colorScheme: 'standard',
   showFps: false,
   shareStats: true,
+  reducedFlashes: false,
+  subtitles: false,
+  showLatency: true,
+  uiScale: 1,
 };
 
 const KEY = 'inkdom.settings.v1';
@@ -46,6 +61,7 @@ export function saveSettings(s: Settings): void {
   } catch {
     /* storage unavailable: settings last for this visit only */
   }
+  window.dispatchEvent(new Event(SETTINGS_EVENT));
 }
 
 /** Anonymous random id grouping one browser's matches; no personal data. */

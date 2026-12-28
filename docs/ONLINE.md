@@ -3,7 +3,7 @@
 Up to 8 players on different computers play through `server/`, a Node.js WebSocket server that runs the **same simulation** as the browser (`src/game/sim`). The server is authoritative: browsers send only key presses, and the server computes movement, hits, capture and results. Spec: [INKDOM_v2_Plan.md §4](../INKDOM_v2_Plan.md).
 
 ```
-Browser A ─┐   wss://<game-server>/ws   (protocol v13: JSON lobby, binary match)
+Browser A ─┐   wss://<game-server>/ws   (protocol v16: JSON lobby, binary match)
 Browser B ─┴→ gameServer.ts → RoomManager → Room (lobby) → MatchRunner (60 Hz sim, 30 or 60 Hz snapshots)
                   └ auth.ts (Supabase token) · persistence.ts (online_matches)
 ```

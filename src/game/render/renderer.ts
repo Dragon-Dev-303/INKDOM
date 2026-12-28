@@ -127,6 +127,10 @@ export interface RenderOptions {
   mouse?: MouseInput;
   /** Player names shown in the HUD (online). */
   playerNames?: readonly (string | null)[];
+  /** Accessibility: no white flash on hits; captions; size of the display. */
+  calm?: boolean;
+  caption?: string | null;
+  uiScale?: number;
   /** Emotions shown over the bosses' heads. */
   emotes?: EmoteBoard;
 }
@@ -454,10 +458,12 @@ export class Renderer {
   }
 
   private names: readonly (string | null)[] | undefined;
+  private calm = false;
 
   render(state: MatchState, alpha: number, fx: Fx, opt: RenderOptions): void {
     const ctx = this.ctx;
     this.names = opt.playerNames;
+    this.calm = opt.calm ?? false;
     this.fx = fx;
     this.solid = solidView(state, this.level);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1330,7 +1336,7 @@ export class Renderer {
     } else if (f.spawnProtected && Math.floor(state.tick / 6) % 2 === 0) a = 0.4;
     if (isAlive(f)) a *= evadeAlpha(f);
 
-    const flashing = state.tick < f.flashUntil;
+    const flashing = !this.calm && state.tick < f.flashUntil;
     const base = teamColor(pal, f.team);
     const dark = teamDark(pal, f.team);
     const front = flashing ? '#FFFFFF' : base;
@@ -2040,7 +2046,7 @@ export class Renderer {
     const ctx = this.ctx;
     const w = this.w;
     const h = this.h;
-    const fs = Math.max(11, Math.min(18, h / 48));
+    const fs = Math.max(11, Math.min(18, h / 48)) * (opt.uiScale ?? 1);
     const pal = opt.palette;
     ctx.textBaseline = 'middle';
     const story = state.story ? storyOf(this.level.id) : null;
@@ -2131,6 +2137,15 @@ export class Renderer {
       ctx.fillStyle = t.color;
       ctx.fillText(t.text, w / 2, ty);
       ty += fs * 1.6;
+    }
+
+    if (opt.caption) {
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      const cw = ctx.measureText(opt.caption).width + fs * 1.6;
+      roundRect(ctx, w / 2 - cw / 2, h * 0.8 - fs * 0.8, cw, fs * 1.6, 6);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(opt.caption, w / 2, h * 0.8);
     }
 
     // Player footers: online only this player's; both slots in two-player matches, otherwise the (up to two) humans.

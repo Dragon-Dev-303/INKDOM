@@ -1,5 +1,4 @@
 /** Deterministic (UTC, en-GB) formatting so server and client output match. */
-import { MOCK_NOW } from '@/services/mock';
 
 const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const shortFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -12,9 +11,6 @@ export const fmtShortDate = (iso: string) => shortFmt.format(new Date(iso));
 export const fmtDateTime = (iso: string) => `${shortFmt.format(new Date(iso))}, ${timeFmt.format(new Date(iso))} UTC`;
 export const fmtNum = (n: number) => n.toLocaleString('en-US');
 export const pad2 = (n: number) => String(n).padStart(2, '0');
-
-/** Reference "now": sample data is anchored to a fixed date, real data to the clock. */
-export const nowFor = (isSample: boolean) => (isSample ? MOCK_NOW : Date.now());
 
 /** "5 min ago", "in 3 h", "2 d ago". */
 export function fmtRelative(iso: string, now: number): string {

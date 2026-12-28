@@ -1,8 +1,9 @@
 'use client';
 
-import type { PaymentProvider } from '@/lib/admin/rules';
+import type { PaymentProvider, StaffRole } from '@/lib/admin/rules';
 import type { ServerRules } from '@/game/net/protocol';
 import type { Team } from '@/game/sim/types';
+import type { MatchDetails } from '@/lib/matchDetails';
 
 /** Browser wrapper for /api/admin/* (same-origin cookies carry the session). */
 
@@ -61,6 +62,7 @@ export interface ServerState {
 }
 
 export interface Overview {
+  openReports: number;
   version: string;
   numbers: Numbers | null;
   playtest: PlaytestSummary | null;
@@ -70,13 +72,13 @@ export interface Overview {
 }
 
 export interface PlayerRow {
-  user_id: string; username: string | null; display_name: string | null; balance: number;
+  user_id: string; username: string | null; display_name: string | null; /** Null for moderators. */ balance: number | null;
   banned_at: string | null; ban_reason: string | null; created_at: string; email: string | null; last_sign_in_at: string | null;
 }
 
 export interface PaymentRow {
   id: string; user_id: string; username?: string | null; provider: PaymentProvider; provider_ref: string | null;
-  provider_payment_intent: string | null; pack_id: string; points: number; amount_cents: number; currency: string;
+  provider_payment_intent: string | null; pack_id: string; points: number; bonus_points?: number; amount_cents: number; currency: string;
   status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider_status: string | null; created_at: string; paid_at: string | null;
 }
 
@@ -92,11 +94,7 @@ export interface OnlineMatchRow {
   details?: MatchDetails;
 }
 
-/** What the game server saved about a match; every field may be missing in old rows. */
-export interface MatchDetails {
-  objective?: string; map?: string; room?: string; score?: Partial<Record<Team, number>>; teams?: Team[];
-  players?: { seat: number; team: Team | null; human: boolean; name: string; user: string | null; xp: number; kos: number; deaths: number; damage: number }[];
-}
+export type { MatchDetails } from '@/lib/matchDetails';
 
 export interface StatsResponse {
   range: number;
@@ -128,6 +126,7 @@ export interface PlayerDetail {
   matches: OnlineMatchRow[];
   audit: AuditRow[];
   stripeApi: boolean;
+  role: StaffRole;
 }
 
 export interface Paged { page: number; total: number }

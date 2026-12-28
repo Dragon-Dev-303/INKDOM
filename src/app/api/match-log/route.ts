@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/server/supabase';
-import { clientKey, num, oneOf, rateLimited, readJson, str, ValidationError } from '@/lib/server/validate';
+import { limited } from '@/lib/server/rateLimit';
+import { clientKey, num, oneOf, readJson, str, ValidationError } from '@/lib/server/validate';
 
 
 const TEAMS = ['ATTACKER', 'DEFENDER'] as const;
@@ -25,7 +26,7 @@ function events(v: unknown): unknown[] {
 
 /** POST /api/match-log — store one anonymous match summary + event log (brief §5, §11). */
 export async function POST(req: Request) {
-  if (rateLimited(`log:${clientKey(req)}`, 60, 10 * 60_000)) {
+  if (await limited(`log:${clientKey(req)}`, 60, 10 * 60_000)) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
   try {

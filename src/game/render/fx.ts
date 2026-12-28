@@ -29,6 +29,8 @@ export class Fx {
   private shakePower = 1;
   shakeTime = 0;
   shakeEnabled = true;
+  /** Accessibility: no bright flashes. */
+  calm = false;
 
   private spawn(x: number, y: number, vx: number, vy: number, life: number, color: string, size: number, kind: Kind = 'dot') {
     const p = this.pool.find((q) => !q.active);
@@ -120,6 +122,7 @@ export class Fx {
   }
 
   lightning(x: number, y0: number, y1: number) {
+    if (this.calm) { this.spawn(x, (y0 + y1) / 2, 0, 0, 0.4, '#93c5fd', 0.2, 'smoke'); return; }
     this.bolts.push({ x, y0, y1, seed: Math.floor(Math.random() * 99), life: 0.3 });
     this.shake(1.6);
   }
@@ -211,7 +214,13 @@ export class Fx {
     this.marker(x, y, text, color, 1, 0.42);
   }
 
+  /** Rings stay; the bright bursts go. */
+  private softer(): void {
+    if (this.calm) this.bursts = this.bursts.filter((b) => b.kind === 'ring');
+  }
+
   update(dt: number) {
+    this.softer();
     for (const p of this.pool) {
       if (!p.active) continue;
       p.life -= dt;

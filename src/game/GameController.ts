@@ -1,3 +1,4 @@
+import { Captions } from './audio/captions';
 import { Sfx } from './audio/sfx';
 import type { ResolvedCosmetics } from './config/shop';
 import { controlLabels, GLOBAL_KEYS, type Bindings, type SchemeId } from './config/controls';
@@ -27,6 +28,8 @@ export interface ControllerCallbacks {
   /** `log` is null for modes the anonymous playtest log does not cover. */
   onMatchOver: (results: MatchResults, log: MatchLogPayload | null) => void;
   onMuteToggle: () => void;
+  /** After every simulation step (guided lessons). */
+  onTick?: (state: MatchState, events: readonly GameEvent[], inputs: readonly InputFrame[]) => void;
 }
 
 const MAX_STEPS_PER_FRAME = 5;
@@ -57,6 +60,7 @@ export class GameController {
   private bindings: (Bindings | null)[] = [];
   private panels: (PlayerPanels | null)[] = [];
   private mouse = new MouseInput();
+  private captions = new Captions();
   private hints: (ReturnType<typeof controlLabels> | null)[] = [];
   private fpsSmooth = 60;
   private stepMs = 0;
@@ -88,6 +92,7 @@ export class GameController {
   }
 
   start(): void {
+    this.sfx.onPlay = (name) => this.captions.note(name, performance.now());
     this.input.attach(window);
     this.mouse.attach(this.canvas);
     this.input.onGlobalKey = (code) => this.onGlobalKey(code);
@@ -103,6 +108,7 @@ export class GameController {
     cancelAnimationFrame(this.raf);
     this.input.detach();
     this.mouse.detach();
+    this.sfx.onPlay = null;
     this.resizeObs?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     window.removeEventListener('blur', this.onBlur);
@@ -111,6 +117,7 @@ export class GameController {
   applySettings(s: Settings): void {
     this.settings = s;
     this.fx.shakeEnabled = s.screenShake;
+    this.fx.calm = s.reducedFlashes;
     this.sfx.setVolumes(s.masterVolume, s.sfxVolume, s.muted);
     if (!s.mouseAim) this.mouse.active = false;
   }
@@ -238,6 +245,9 @@ export class GameController {
       mouse: this.mouseOf() ?? undefined,
       follow: this.settings.closeCamera || this.state.story ? this.humans : undefined,
       emotes: this.emotes,
+      calm: this.settings.reducedFlashes,
+      caption: this.settings.subtitles ? this.captions.at(nowMs) : null,
+      uiScale: this.settings.uiScale,
     });
     this.presenter.prune(nowMs);
 
@@ -268,6 +278,7 @@ export class GameController {
     this.logger.record(this.state, events, [moved(inputs[0]), moved(inputs[1])]);
     this.presenter.handle(this.state, events, PALETTES[this.settings.colorScheme]);
     this.presenter.tickSounds(this.state);
+    this.cb.onTick?.(this.state, events, inputs);
     for (const e of events) if (e.type === 'KO' && !this.state.story) this.react(e.victim, e.killer);
   }
 

@@ -4,6 +4,7 @@ import type { BotTypeId } from '../config/botTypes';
 import type { StyleId } from '../config/styles';
 import type { ToolId } from '../config/tools';
 import type { CharacterId } from '../config/characters';
+import type { Traits } from '../config/attributes';
 import type { PowerTable } from '../config/power';
 import type { RoomTypeId } from '../config/rooms';
 import type { StoryState } from './story';
@@ -18,7 +19,9 @@ export const teamRecord = <T>(v: T): Record<Team, T> => ({ ATTACKER: v, DEFENDER
 /** FISTS = unarmed (boxing / kickboxing / karate move set). */
 export type { WeaponId };
 export const WEAPON_IDS: readonly WeaponId[] = ['FISTS', ...ARSENAL.map((w) => w.id)];
-export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK';
+/** FOLLOW, HOLD and ATTACK are on the squad key; the commander screen can give all six. */
+export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK' | 'RETREAT' | 'SUPPORT' | 'PATROL';
+export const SQUAD_COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK', 'RETREAT', 'SUPPORT', 'PATROL'];
 export type FloorId = number; // index into level.floors: 0 = F1, last = the roof of a siege building
 
 export interface Vec2 { x: number; y: number }
@@ -112,7 +115,7 @@ export interface Fighter {
   /** Bot type (config/botTypes.ts); null for bosses and plain bots. */
   botType: BotTypeId | null;
   /** Admin's multipliers (config/power.ts); health is already in maxHp. */
-  boost: { damage: number; speed: number };
+  boost: { damage: number; speed: number; /** From the boss attributes (config/attributes.ts); omitted = 1. */ stamina?: number; energy?: number; counter?: number };
   scale: number;
 
   pos: Vec2;
@@ -246,6 +249,8 @@ export interface PlayerSlot {
   squad?: BotTypeId[];
   /** Tools bought before the battle with the starting coins (config/tools.ts). */
   tools?: ToolId[];
+  /** Attributes of the boss editor, local games only (config/attributes.ts). */
+  traits?: Traits;
   /** Joined after the match had started: their fighter comes after all others (sim/match.ts addPlayer). */
   late?: boolean;
 }

@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { rejectUnlessCron } from '@/lib/server/cron';
 import { json } from '@/lib/server/http';
 import { syncBankTransfers } from '@/lib/server/payments/bank';
 import { SupabasePaymentStore } from '@/lib/server/payments/store';
@@ -10,11 +10,8 @@ import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
  * job, which sends this header automatically when CRON_SECRET is set).
  */
 async function run(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return json({ error: 'CRON_SECRET is not set' }, 503);
-  const given = Buffer.from(req.headers.get('authorization') ?? '');
-  const expected = Buffer.from(`Bearer ${secret}`);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return json({ error: 'Unauthorized' }, 401);
+  const no = rejectUnlessCron(req);
+  if (no) return no;
 
   const db = getSupabaseAdmin();
   if (!db) return json({ error: 'Wallet storage is not configured' }, 503);

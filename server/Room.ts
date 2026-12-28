@@ -15,6 +15,7 @@ import type { PlayerSlot, Team, WeaponId } from '../src/game/sim/types';
 import type { Identity } from './auth';
 import { MatchRunner, type RunnerOptions } from './MatchRunner';
 import type { MatchStore } from './persistence';
+import type { SiegeStore, SiegeTicket } from './sieges';
 
 export interface Conn {
   send(m: ServerMsg): void;
@@ -51,6 +52,9 @@ export interface RoomOptions extends RunnerOptions {
   /** Strength of fighters and bots (admin panel); the admin can change it while the server runs. */
   power?: PowerTable;
 }
+
+/** Bosses per side in a siege of the world map: the attacker and a friend, against two defenders. */
+export const SIEGE_SLOTS = 2;
 
 export type RoomError = { code: ErrorCode; message: string };
 
@@ -92,6 +96,8 @@ export class Room {
     readonly mode: ModeDef,
     settings: Partial<RoomSettings> = {},
     listing: { open?: boolean; name?: string } = {},
+    /** This room decides about a building (sieges.ts). */
+    readonly siege: { ticket: SiegeTicket; store: SiegeStore } | null = null,
   ) {
     this.open = !quick && listing.open === true;
     this.name = listing.name || `${host.name}'s room`;
@@ -133,8 +139,20 @@ export class Room {
     return best;
   }
 
-  /** Join or re-join (same user takes back their seat). Returns false when full. */
-  join(conn: Conn, seatIndex?: number): boolean {
+  /** A free seat of one side, also in the running battle. -1 = none. */
+  private sideSeat(side: Team): number {
+    const teams = this.seatTeams();
+    const free = this.phase === 'PLAYING' ? this.openSeats() : this.seats.flatMap((s, i) => (s ? [] : [i]));
+    return free.find((i) => teams[i] === side) ?? -1;
+  }
+
+  /** Is there a place for this side (sieges)? */
+  hasPlace(side: Team): boolean {
+    return this.sideSeat(side) >= 0;
+  }
+
+  /** Join or re-join (same user takes back their seat). `side` = only a seat of that team. Returns false when full. */
+  join(conn: Conn, seatIndex?: number, side?: Team): boolean {
     const id = conn.identity.userId;
     let i = this.seatOf(id);
     if (i >= 0) {
@@ -145,7 +163,9 @@ export class Room {
       if (this.runner) this.runner.setControlled(this.slots[i], true);
     } else {
       if (this.barred.has(id)) return false;
-      if (this.phase === 'PLAYING') return this.joinMatch(conn);
+      if (side) seatIndex = this.sideSeat(side);
+      if (seatIndex === -1) return false;
+      if (this.phase === 'PLAYING') return this.joinMatch(conn, side);
       if (this.phase !== 'LOBBY') return false;
       i = seatIndex !== undefined && seatIndex < this.seats.length && !this.seats[seatIndex] ? seatIndex : this.freeSeat();
       if (i < 0) return false;
@@ -171,11 +191,11 @@ export class Room {
   }
 
   /** Enter the running match on the side with the fewest people. */
-  private joinMatch(conn: Conn): boolean {
+  private joinMatch(conn: Conn, side?: Team): boolean {
     const teams = this.seatTeams();
     const people = (i: number) => this.seats.filter((s, j) => s?.conn && teams[j] === teams[i]).length;
     // An existing fighter before a new one.
-    const i = this.openSeats().sort((a, b) => people(a) - people(b) || (this.slots[b] >= 0 ? 1 : 0) - (this.slots[a] >= 0 ? 1 : 0) || a - b)[0];
+    const i = this.openSeats().filter((x) => !side || teams[x] === side).sort((a, b) => people(a) - people(b) || (this.slots[b] >= 0 ? 1 : 0) - (this.slots[a] >= 0 ? 1 : 0) || a - b)[0];
     if (i === undefined) return false;
     const r = this.runner!;
     let slot = this.slots[i];
@@ -266,6 +286,17 @@ export class Room {
   /** The host left: the next seated player takes over. */
   private keepHost(): void {
     if (this.seatOf(this.hostId) < 0) this.hostId = this.seats.find((s) => s?.conn)?.identity.userId ?? this.hostId;
+    if (this.siege) this.attackerHosts();
+  }
+
+  /** Sieges: an attacker starts the battle, even if a defender was here first. */
+  attackerHosts(): void {
+    const teams = this.seatTeams();
+    if (this.phase !== 'LOBBY' || teams[this.seatOf(this.hostId)] === 'ATTACKER') return;
+    const i = this.seats.findIndex((s, x) => s?.conn && teams[x] === 'ATTACKER');
+    if (i < 0) return;
+    this.hostId = this.seats[i]!.identity.userId;
+    this.broadcastRoom();
   }
 
   isBarred(userId: string): boolean {
@@ -296,6 +327,8 @@ export class Room {
     if (u.seat !== undefined && u.seat !== i) {
       if (u.seat >= this.seats.length) return { code: 'bad_message', message: 'No such seat.' };
       const other = this.seats[u.seat];
+      const teams = this.seatTeams();
+      if (this.siege && teams[u.seat] !== teams[i]) return { code: 'siege', message: 'In a siege everybody fights for their own team.' };
       // Two-seat rooms swap (choosing a side in a duel or siege); bigger rooms move to empty seats.
       if (other && this.seats.length !== 2) return { code: 'room_full', message: 'That seat is taken.' };
       this.seats[u.seat] = seat;
@@ -319,6 +352,7 @@ export class Room {
     if (userId !== this.hostId) return { code: 'not_host', message: 'Only the host can change the settings.' };
     if (this.phase !== 'LOBBY') return null;
     if (this.quick) return { code: 'bad_settings', message: 'Quick-match rooms use the standard settings.' };
+    if (this.siege) return { code: 'siege', message: 'The building decides the settings of a siege.' };
     const next = normalizeChoices(this.mode, { ...this.settings, ...patch }, 0);
     for (const [k, v] of Object.entries(patch)) {
       if ((next as unknown as Record<string, unknown>)[k] !== v) return { code: 'bad_settings', message: `${k} = ${String(v)} is not available for ${this.mode.title}.` };
@@ -345,7 +379,13 @@ export class Room {
   hostStart(userId: string): RoomError | null {
     if (userId !== this.hostId) return { code: 'not_host', message: 'Only the host can start the match.' };
     if (this.phase !== 'LOBBY') return null;
-    if (this.humans() < 2) return { code: 'not_ready', message: 'At least two players are needed to start an online match.' };
+    if (this.siege) {
+      const teams = this.seatTeams();
+      const here = (t: Team) => this.seats.some((s, i) => s && teams[i] === t);
+      if (!here('ATTACKER')) return { code: 'siege', message: 'The attackers are not here yet.' };
+      const wait = Math.ceil((this.siege.ticket.info.musterUntil - Date.now()) / 1000);
+      if (wait > 0 && !here('DEFENDER')) return { code: 'siege', message: `The defenders still have ${wait} seconds to arrive.` };
+    } else if (this.humans() < 2) return { code: 'not_ready', message: 'At least two players are needed to start an online match.' };
     if (this.seats.some((s) => s && (!s.ready || !s.conn))) return { code: 'not_ready', message: 'Every seated player must be ready.' };
     this.startMatch();
     return null;
@@ -359,6 +399,7 @@ export class Room {
   }
 
   rematch(userId: string): void {
+    if (this.siege) return; // the building has its owner now
     const i = this.seatOf(userId);
     if (i < 0 || this.phase !== 'ENDED') return;
     this.seats[i]!.wantsRematch = true;
@@ -407,6 +448,23 @@ export class Room {
   }
 
   private startMatch(): void {
+    if (this.siege) { void this.startSiege(); return; }
+    this.launch();
+  }
+
+  private launching = false;
+  /** The database has the last word: a siege that was called off is not played. */
+  private async startSiege(): Promise<void> {
+    if (this.launching) return;
+    this.launching = true;
+    const { ticket, store } = this.siege!;
+    const ok = await store.start(ticket.id).catch(() => false);
+    if (ok && this.phase === 'LOBBY') this.launch();
+    else if (!ok) this.broadcast({ t: 'error', code: 'siege', message: 'This siege was called off.' });
+    this.launching = false;
+  }
+
+  private launch(): void {
     const choices = this.choices();
     const errors = validateChoices(this.mode, choices, { online: true });
     if (errors.length) {
@@ -415,6 +473,7 @@ export class Room {
     }
     const config = drawFighters(buildConfig(this.mode, choices, this.opts.allBlades ? 'ALL' : 'DEFAULT'));
     config.power = this.opts.power;
+    if (this.siege) for (const p of config.players) if (p.team === 'DEFENDER') p.bots = Math.min(p.bots, this.siege.ticket.garrison);
     this.runner?.stop();
     let n = 0;
     this.slots = this.seats.map((s) => (this.settings.noBots && !s ? -1 : n++));
@@ -452,6 +511,7 @@ export class Room {
     this.broadcast({ t: 'end', results, rewards: this.bySlot((_, i) => rewards[i]) });
     this.watchers.clear();
     const teams = this.seatTeams();
+    if (this.siege) this.decide(results.winner === 'ATTACKER' ? 'attacker' : 'defender', results.durationSeconds);
     void this.store.save({
       roomCode: this.code,
       mode: this.mode.id,
@@ -466,6 +526,20 @@ export class Room {
     this.runner = null;
     this.lastActive = Date.now();
     this.broadcastRoom();
+  }
+
+  /** The result of a siege, for the world map. */
+  private decide(winner: 'attacker' | 'defender', seconds: number): void {
+    const { ticket, store } = this.siege!;
+    const teams = this.seatTeams();
+    const boss = (t: Team) => this.seats.find((s, i) => s && teams[i] === t)?.identity.name ?? 'Computer';
+    void store.finish(ticket.id, { winner, seconds, attackerBoss: boss('ATTACKER'), defenderBoss: boss('DEFENDER') }).catch(() => false)
+      .then((saved) => { if (!saved) this.broadcast({ t: 'notice', level: 'warn', message: 'The result of this siege could not be saved. The building keeps its owner.' }); });
+  }
+
+  /** Everybody walked out of a running siege: the building was held. */
+  giveUpSiege(): void {
+    if (this.siege && this.phase === 'PLAYING' && this.runner) this.decide('defender', this.runner.state.playTicks / 60);
   }
 
   /** Housekeeping: release long-disconnected seats outside a match. */
@@ -499,7 +573,7 @@ export class Room {
     };
     return {
       code: this.code, name: this.name, open: this.open, phase: this.phase, hostId: this.hostId, quick: this.quick,
-      mode: this.mode.id, settings: { ...this.settings }, seats: this.seats.map(seat), seatTeams: teams,
+      mode: this.mode.id, settings: { ...this.settings }, seats: this.seats.map(seat), seatTeams: teams, ...(this.siege ? { siege: this.siege.ticket.info } : {}),
     };
   }
 

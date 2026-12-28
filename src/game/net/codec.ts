@@ -10,7 +10,7 @@ import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
   ActionState, CaptureState, DoorState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
 } from '../sim/types';
-import { AIM_STEPS, EMPTY_INPUT, TEAMS, WEAPON_IDS, type RoundPhase } from '../sim/types';
+import { AIM_STEPS, EMPTY_INPUT, SQUAD_COMMANDS, TEAMS, WEAPON_IDS, type RoundPhase } from '../sim/types';
 import { STYLE_IDS } from '../config/styles';
 import { getLevel } from '../level/maps';
 import { partsOf } from '../sim/damage';
@@ -61,7 +61,7 @@ export function heldOnly(i: InputFrame): InputFrame {
 // ---------------- enums as small integers ----------------
 const PHASES: readonly MatchPhase[] = ['COUNTDOWN', 'PLAYING', 'ENDED'];
 const CAPTURE: readonly CaptureState[] = ['IDLE', 'CAPTURING', 'CONTESTED', 'DECAYING'];
-const COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK'];
+const COMMANDS: readonly SquadCommand[] = SQUAD_COMMANDS;
 const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];

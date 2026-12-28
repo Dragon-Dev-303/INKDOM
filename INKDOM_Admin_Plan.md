@@ -201,7 +201,7 @@ Wallets inconsistent with the ledger appear as a red alert. Payments pending for
 | M-A9 | Maintenance on, then try quick match; maintenance off | blocked with your message; works again |
 | M-A10 | Audit log | every action above listed with admin email |
 
-## 12. Next steps (not in v1)
+## 12. Next steps (built on 2026-12-28, see docs/ADMIN.md)
 
 - Moderator role (read-only plus kick/suspend, no money actions), stored as a second env list.
 - Player reports queue (Help → "Report a player" is still a mock).

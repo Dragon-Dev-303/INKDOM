@@ -29,6 +29,7 @@ Run the migrations in order in the Supabase **SQL Editor** (project `stick-empir
 2. `supabase/migrations/20261124010000_points_payments.sql` (profiles, payments, ledger, owned items, wallet functions)
 3. `supabase/migrations/20261126000000_accounts_online.sql` (if not applied yet)
 4. `supabase/migrations/20261208010000_more_payment_providers.sql` (**new:** allows `xsolla`, `paypal`, `bank`; without it those checkouts fail)
+5. All later files in `supabase/migrations/` in date order, up to `20261228000000_meta_game.sql` (teams, world, rewards: [WORLD.md](WORLD.md)) and `20261230000000_first_purchase_bonus.sql` (extra points on the first purchase; the bonus stays off until it is applied)
 
 Then **Project Settings → API keys**: copy the **secret** key (`sb_secret_…`) into `SUPABASE_SECRET_KEY`. Never put it in a `NEXT_PUBLIC_` variable.
 

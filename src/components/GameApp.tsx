@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sfx } from '@/game/audio/sfx';
 import { BUILD_VERSION } from '@/game/config/tuning';
-import { EMPTY_CAREER, loadCareer, recordMatch, type Career } from '@/game/career';
+import { EMPTY_CAREER, levelFor, loadCareer, recordMatch, type Career } from '@/game/career';
+import { attributeBudget, fitAllocation, traitsOf } from '@/game/config/attributes';
+import { isLessonId, LessonCoach, lessonConfig, type LessonId } from '@/game/tutorial/lessons';
+import { LessonPanel, LessonStart } from './modes/LessonPanel';
 import { DEFAULT_SQUAD, type BotTypeId } from '@/game/config/botTypes';
 import type { CharacterId } from '@/game/config/characters';
 import type { StyleId } from '@/game/config/styles';
 import type { ToolId } from '@/game/config/tools';
-import { DEFAULT_FIGHTER, loadFighter, loadSquad, loadStyle, loadTools, saveFighter, saveSquad, saveStyle, saveTools } from '@/game/fighterPref';
+import { DEFAULT_FIGHTER, loadAttributes, loadFighter, loadSquad, loadStyle, loadTools, saveFighter, saveSquad, saveStyle, saveTools } from '@/game/fighterPref';
 import AvatarBar from './modes/Avatars';
 import { playerLabel } from '@/game/sim/teams';
 import { GameController } from '@/game/GameController';
@@ -43,6 +46,14 @@ function withFavourites(c: ModeChoices, character: CharacterId, style: StyleId, 
   return { ...c, slots: c.slots.map((s, i) => (i === me ? { ...s, character, style, squad, tools } : s)) };
 }
 
+/** Attributes of the boss editor for a player who is alone at the keyboard; two people fight on equal terms. */
+function withAttributes(config: MatchConfig, career: Career): MatchConfig {
+  const me = config.players.filter((p) => p.controller === 'HUMAN');
+  if (me.length !== 1) return config;
+  const points = fitAllocation(loadAttributes(), attributeBudget(levelFor(career.xp)));
+  return { ...config, players: config.players.map((p) => (p === me[0] ? { ...p, traits: traitsOf(p.character, points) } : p)) };
+}
+
 /** Top-level screen router (plan §4.13). The canvas game runs only on the 'game' screen. */
 export default function GameApp() {
   const [screen, setScreen] = useState<Screen>('modes');
@@ -66,7 +77,12 @@ export default function GameApp() {
   const [touchOnly, setTouchOnly] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [sfx] = useState(() => new Sfx());
+  /** Guided lesson running in the battle (/play?lesson=move). */
+  const [lesson, setLesson] = useState<LessonId | null>(null);
+  const [wanted, setWanted] = useState<LessonId | null>(null);
   const settingsRef = useRef(settings);
+  const lessonRef = useRef<LessonId | null>(null);
+  useEffect(() => { lessonRef.current = lesson; }, [lesson]);
   const configRef = useRef(config);
   const { account } = useAccount();
   const router = useRouter();
@@ -100,6 +116,8 @@ export default function GameApp() {
     setFavouriteSquad(loadSquad());
     setFavouriteTools(loadTools());
     setTouchOnly(window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches);
+    const l = new URLSearchParams(window.location.search).get('lesson');
+    if (isLessonId(l)) setWanted(l);
     const q = new URLSearchParams(window.location.search).get('mode');
     if (q && isModeId(q)) { setModeId(q); setScreen(q === 'story' ? 'stories' : 'setup'); }
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -128,7 +146,8 @@ export default function GameApp() {
   };
 
   const startMatch = (base: MatchConfig) => {
-    const cfg = { ...base, power };
+    const cfg = withAttributes({ ...base, power }, career);
+    setLesson(null);
     setConfig(cfg);
     configRef.current = cfg;
     setResults(null);
@@ -138,6 +157,11 @@ export default function GameApp() {
     setPaused(false);
     setMatchKey((k) => k + 1);
     go('game');
+  };
+
+  const startLesson = (id: LessonId) => {
+    startMatch(lessonConfig(id, favourite));
+    setLesson(id);
   };
 
   const pickFighter = (slot: number, id: CharacterId | undefined) => {
@@ -180,6 +204,7 @@ export default function GameApp() {
 
   const onMatchOver = useCallback((r: MatchResults, l: MatchLogPayload | null) => {
     const cfg = configRef.current;
+    if (lessonRef.current) { router.push('/tutorial'); return; }
     const m = getMode(cfg.mode);
     setResults(r);
     setLog(l);
@@ -205,7 +230,7 @@ export default function GameApp() {
         setUploadStatus(res.ok ? 'Anonymous match stats saved. Thanks!' : 'Match stats not saved (offline or not configured).'),
       );
     }
-  }, []);
+  }, [router]);
 
   const toggleMute = useCallback(() => {
     const s = { ...settingsRef.current, muted: !settingsRef.current.muted };
@@ -241,6 +266,7 @@ export default function GameApp() {
 
   return (
     <main className="app">
+      {wanted && screen === 'modes' && <LessonStart id={wanted} onStart={() => { const id = wanted; setWanted(null); startLesson(id); }} onBack={() => router.push('/tutorial')} />}
       {screen === 'home' && (
         <HomeScreen
           touchOnly={touchOnly}
@@ -254,7 +280,7 @@ export default function GameApp() {
       )}
       {screen === 'howto' && <HowToScreen onBack={() => go(returnTo)} />}
       {screen === 'settings' && <SettingsScreen settings={settings} onChange={updateSettings} onBack={() => go(returnTo)} />}
-      {screen === 'modes' && (
+      {screen === 'modes' && !wanted && (
         <ModeSelect career={career} onPick={(id) => { setModeId(id); go(id === 'story' ? 'stories' : 'setup'); }} onBack={() => router.push('/')} />
       )}
       {screen === 'stories' && (
@@ -295,7 +321,9 @@ export default function GameApp() {
           onPauseChange={setPaused}
           onMatchOver={onMatchOver}
           onMuteToggle={toggleMute}
-          onQuit={() => { setPaused(false); go('modes'); }}
+          lesson={lesson}
+          onLesson={(id) => (id ? startLesson(id) : router.push('/tutorial'))}
+          onQuit={() => { setPaused(false); if (lesson) router.push('/tutorial'); else go('modes'); }}
         />
       )}
       {screen === 'results' && results && (
@@ -331,7 +359,11 @@ function GameView(props: {
   cosmetics: (ResolvedCosmetics | null)[];
   onPauseChange: (p: boolean) => void; onMatchOver: (r: MatchResults, l: MatchLogPayload | null) => void;
   onMuteToggle: () => void; onQuit: () => void;
+  lesson: LessonId | null;
+  /** Next lesson, or null: back to the overview. */
+  onLesson: (id: LessonId | null) => void;
 }) {
+  const [coach] = useState(() => (props.lesson ? new LessonCoach(props.lesson) : null));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ctrlRef = useRef<GameController | null>(null);
   const [ctrl, setCtrl] = useState<GameController | null>(null);
@@ -350,6 +382,7 @@ function GameView(props: {
         onPauseChange: (p) => cbRef.current.onPauseChange(p),
         onMatchOver: (r, l) => cbRef.current.onMatchOver(r, l),
         onMuteToggle: () => cbRef.current.onMuteToggle(),
+        onTick: coach ? (state, events, inputs) => coach.tick(state, events, inputs) : undefined,
       },
       debugAllowed,
     );
@@ -372,6 +405,7 @@ function GameView(props: {
   return (
     <>
       <canvas ref={canvasRef} className="game-canvas" aria-label="Inkdom battle" />
+      {coach && <LessonPanel coach={coach} onNext={props.onLesson} />}
       {ctrl && !props.paused && (
         <AvatarBar board={ctrl.emotes} isDown={(slot) => ctrl.isDown(slot)} onEmote={(slot, id) => ctrl.emote(slot, id)}
           players={props.config.players.map((p, slot) => ({ slot, name: playerLabel({ config: props.config }, slot), team: p.team, character: p.character, mine: p.controller === 'HUMAN' })).filter((p) => p.mine || props.config.rules.objective !== 'STORY')} />

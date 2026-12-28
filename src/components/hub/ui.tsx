@@ -5,29 +5,13 @@
 import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
 import { getFeature, STATUS_LABELS, type FeatureStatus } from '@/features/registry';
-import type { Faction } from '@/services';
-import type { Rarity } from '@/services/boss';
+import type { Rarity } from '@/game/config/shop';
+import type { FactionCard } from '@/meta/types';
+import { accountHref } from '@/lib/account/flow';
 
 export function StatusBadge({ status, className = '' }: { status: FeatureStatus; className?: string }) {
-  if (status === 'preview') return null;
+  if (status === 'live') return null;
   return <span className={`hub-badge hub-badge-${status} ${className}`}>{STATUS_LABELS[status]}</span>;
-}
-
-/** Shown on widgets whose data is sample data (inside live screens such as the hub). */
-export function SampleTag() {
-  return <span className="hub-badge hub-badge-preview" title="Sample data until this feature ships">Sample</span>;
-}
-
-export function PreviewRibbon({ gdd, status }: { gdd: string; status: FeatureStatus }) {
-  return (
-    <div className="hub-ribbon" role="note">
-      <strong>{status === 'planned' ? 'Coming soon' : 'Sample data'}</strong>
-      <span>
-        This screen is real UI on sample data. Numbers, names and buttons marked “coming soon” are placeholders until the
-        feature ships ({gdd}).
-      </span>
-    </div>
-  );
 }
 
 export interface Crumb {
@@ -67,7 +51,6 @@ export function HubPage(props: {
         </div>
         {props.actions && <div className="hub-page-actions">{props.actions}</div>}
       </header>
-      {status !== 'live' && <PreviewRibbon gdd={f?.gdd ?? ''} status={status} />}
       {props.children}
     </div>
   );
@@ -77,7 +60,6 @@ export function Panel(props: {
   title?: ReactNode;
   icon?: string;
   actions?: ReactNode;
-  sample?: boolean;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -90,7 +72,6 @@ export function Panel(props: {
             <h2>
               {props.icon && <span aria-hidden="true">{props.icon} </span>}
               {props.title}
-              {props.sample && <> <SampleTag /></>}
             </h2>
           )}
           {props.actions && <div className="hub-panel-actions">{props.actions}</div>}
@@ -112,7 +93,7 @@ export function RarityChip({ rarity }: { rarity: Rarity }) {
 }
 
 /** Faction emblem + tag in its colour. Never colour alone: the tag and emblem are always shown. */
-export function FactionBadge({ faction, full = false }: { faction: Faction | null | undefined; full?: boolean }) {
+export function FactionBadge({ faction, full = false }: { faction: Pick<FactionCard, 'name' | 'tag' | 'emblem' | 'color'> | null | undefined; full?: boolean }) {
   if (!faction) return <span className="hub-faction hub-faction-none">◌ {full ? 'Unclaimed' : '—'}</span>;
   return (
     <span className="hub-faction" style={{ '--fc': faction.color } as CSSProperties} title={faction.name}>
@@ -166,8 +147,31 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   );
 }
 
-export function ErrorNote({ error }: { error: string }) {
-  return <div className="notice error" role="alert">Could not load: {error}</div>;
+/** Why there is nothing to show, and what helps. Pass `from` (this page) so sign-in leads back here. */
+export function ErrorNote({ error, code, from }: { error: string; code?: string; from?: string }) {
+  if (code === 'signed_out') {
+    return (
+      <div className="hub-empty">
+        <strong>Sign in to use this page</strong>
+        <div className="muted small">Your team, rewards and messages belong to your account. Playing works without one.</div>
+        <div className="hub-row hub-mt" style={{ justifyContent: 'center' }}>
+          <Link className="btn primary small" href={accountHref('signin', from ?? '/')}>Sign in</Link>
+          <Link className="btn small" href={accountHref('signup', from ?? '/')}>Create an account</Link>
+        </div>
+      </div>
+    );
+  }
+  return <div className="notice error" role="alert">{error}</div>;
+}
+
+export function ResultLine({ result, onClose }: { result: { ok: boolean; text: string } | null; onClose: () => void }) {
+  if (!result) return null;
+  return (
+    <div className={`notice ${result.ok ? 'success' : 'error'} adm-result`} role={result.ok ? 'status' : 'alert'}>
+      <span>{result.text}</span>
+      <button className="btn small" onClick={onClose} aria-label="Dismiss">✕</button>
+    </div>
+  );
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -176,15 +180,5 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
       <strong>{title}</strong>
       {children && <div className="muted small">{children}</div>}
     </div>
-  );
-}
-
-/** Disabled action with a visible reason. */
-export function ComingSoonButton({ children, note = 'Coming soon' }: { children: ReactNode; note?: string }) {
-  return (
-    <span className="hub-soon-btn">
-      <button className="btn" disabled>{children}</button>
-      <span className="hub-soon-note">{note}</span>
-    </span>
   );
 }

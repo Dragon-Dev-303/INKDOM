@@ -14,6 +14,8 @@ export class Sfx {
   private volume = 0.8;
   private sfxVolume = 0.9;
   private muted = false;
+  /** Told about every sound, also when it cannot be heard (captions). */
+  onPlay: ((name: SfxName) => void) | null = null;
 
   unlock(): void {
     if (typeof window === 'undefined') return;
@@ -85,6 +87,7 @@ export class Sfx {
   }
 
   play(name: SfxName, param = 0): void {
+    this.onPlay?.(name);
     if (!this.ctx || this.muted) return;
     switch (name) {
       case 'swingLight': this.burst(0.12, 1800, 2, 0.25, 600); break;

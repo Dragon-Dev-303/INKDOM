@@ -4,32 +4,36 @@ import Link from 'next/link';
 import { featureHref, featuresByGroup } from '@/features/registry';
 import { HighlightBadge, useHighlights } from '@/components/Highlight';
 import { useAccount } from '@/lib/account/AccountContext';
+import { getCharacter } from '@/game/config/characters';
+import { levelFor, loadCareer } from '@/game/career';
+import { loadFighter } from '@/game/fighterPref';
+import { eventKind } from '@/meta/events';
+import type { MeData } from '@/meta/types';
 import { services } from '@/services';
-import { MESSAGE_KINDS } from '@/services/inbox';
-import { fmtRelative, nowFor } from './format';
-import { useServiceData } from './hooks';
+import { currentSeason, effects, phaseOf } from './EventsScreen';
+import { fmtRelative } from './format';
+import { useAction, useMounted, useNow, useService } from './hooks';
+import { MESSAGE_KINDS } from './InboxScreen';
 import { StickFigure } from './StickFigure';
-import { Loading, Meter, Panel, SampleTag, StatusBadge } from './ui';
+import { ErrorNote, FactionBadge, Loading, Panel, ResultLine, StatusBadge } from './ui';
 
 /** Main hub (GDD §16): boss card, quick play, daily rewards, notifications, season, every feature. */
 export default function HubHome() {
-  const { account } = useAccount();
+  const { account, refresh } = useAccount();
   const marks = useHighlights();
   const name = account.signedIn ? ((account as { username?: string }).username ?? account.email ?? 'Player') : null;
-  const data = useServiceData('hub-home', () =>
-    Promise.all([
-      services.boss.getMyBoss(),
-      services.events.getCurrentSeason(),
-      services.events.getDailyRewards(),
-      services.inbox.list(),
-      services.boss.listArchetypes(),
-    ]),
-  );
-  const boss = data.status === 'ready' ? data.data[0] : null;
-  const arch = data.status === 'ready' && boss ? data.data[4].find((a) => a.id === boss.archetypeId) : null;
-  const season = data.status === 'ready' ? data.data[1] : null;
-  const rewards = data.status === 'ready' ? data.data[2] : null;
-  const notes = data.status === 'ready' ? data.data[3].slice(0, 4) : null;
+  const [me, reloadMe] = useService(`me:${account.signedIn}`, () => services.me());
+  const [box] = useService(`inbox:${account.signedIn}`, () => services.inbox());
+  const [cal] = useService('calendar', () => services.calendar());
+  const now = useNow();
+  const mounted = useMounted();
+  const act = useAction();
+  const data = me.status === 'ready' ? me.data : null;
+  const boss = getCharacter(data?.boss?.character ?? (mounted ? loadFighter() : null));
+  const level = mounted ? Math.max(levelFor(loadCareer().xp), levelFor(data?.stats?.xp ?? 0)) : 1;
+  const season = cal.status === 'ready' && now ? currentSeason(cal.data.seasons, now) : null;
+  const live = cal.status === 'ready' && now ? cal.data.events.filter((e) => phaseOf(e, now) === 'live') : [];
+  const claim = () => void act.run(() => services.claimDaily(), (r) => `◆ ${r.points} collected. Come back tomorrow for the next one.`).then((ok) => { if (ok) { reloadMe(); void refresh(); } });
 
   return (
     <div className="hub-page">
@@ -49,26 +53,14 @@ export default function HubHome() {
         <div className="hub-boss-card">
           <StickFigure className="hub-boss-figure" color="#f3f4f6" accent="var(--attacker)" pose="fight" label="Your boss" />
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="hub-row" style={{ gap: 6 }}>
-              <strong style={{ fontSize: 18 }}>{boss?.name ?? 'Your boss'}</strong>
-              {boss && <SampleTag />}
+            <strong style={{ fontSize: 18 }}>{boss ? `${boss.icon} ${boss.name}` : 'Your boss'}</strong>
+            <div className="muted small" style={{ marginBottom: 8 }}>Level {level}{data?.stats ? ` · Rating ${data.stats.rating}` : ''}</div>
+            {boss && <p className="small" style={{ margin: 0 }}>{boss.tagline}</p>}
+            {data?.team && <p className="small" style={{ margin: '6px 0 0' }}><FactionBadge faction={data.team} full /></p>}
+            <div className="hub-row" style={{ marginTop: 10 }}>
+              <Link href="/boss" className="btn small">Edit boss</Link>
+              <Link href="/hangar" className="btn small">Squad</Link>
             </div>
-            {boss && arch ? (
-              <>
-                <div className="muted small" style={{ marginBottom: 8 }}>
-                  {arch.icon} {arch.name} · Level {boss.level}
-                </div>
-                <Meter label="Strength" value={boss.allocation.strength} max={12} />
-                <div style={{ height: 6 }} />
-                <Meter label="Agility" value={boss.allocation.agility} max={12} tone="info" />
-                <div className="hub-row" style={{ marginTop: 10 }}>
-                  <Link href="/boss" className="btn small">Edit boss</Link>
-                  <Link href="/hangar" className="btn small">Squad</Link>
-                </div>
-              </>
-            ) : (
-              <Loading />
-            )}
           </div>
         </div>
       </section>
@@ -76,53 +68,34 @@ export default function HubHome() {
       {season && (
         <div className="hub-season hub-mt" role="region" aria-label="Season">
           <div>
-            <div className="hub-row" style={{ gap: 8 }}>
-              <strong>🏆 Season {season.number}: {season.name}</strong>
-              <SampleTag />
-            </div>
-            <div className="muted small">
-              {season.theme} · ends {fmtRelative(season.endsAt, nowFor(season.isSample))}
-            </div>
+            <strong>🏆 Season {season.number}: {season.name}</strong>
+            <div className="muted small">{season.theme && `${season.theme} · `}ends {fmtRelative(season.ends_at, now)}{data?.season ? ` · you are number ${data.season.rank}` : ''}</div>
           </div>
-          <div className="hub-row">
-            <Link href="/events" className="btn small">Events</Link>
-            <Link href="/leaderboard" className="btn small">Rankings</Link>
-          </div>
+          <Link href="/leaderboard" className="btn small">Rankings</Link>
         </div>
       )}
+      {live.map((e) => (
+        <div key={e.id} className="hub-season hub-mt" role="region" aria-label="Event">
+          <div><strong>{eventKind(e.kind).icon} {e.title}</strong><div className="muted small">{effects(e).join(' · ') || e.description} · ends {fmtRelative(e.ends_at, now)}</div></div>
+          <Link href="/events" className="btn small">Event</Link>
+        </div>
+      ))}
 
+      <div className="hub-mt"><ResultLine result={act.result} onClose={act.clear} /></div>
       <div className="hub-grid hub-grid-main hub-mt">
-        <Panel title="Daily rewards" icon="🎁" sample actions={<button className="btn small" disabled title="Coming soon">Claim day 4</button>}>
-          {rewards ? (
-            <div className="hub-rewards">
-              {rewards.map((r) => (
-                <div key={r.day} className={`hub-reward ${r.state}`}>
-                  <span className="muted">Day {r.day}</span>
-                  <b>{r.points}</b>
-                  <span aria-label={r.state}>{r.state === 'claimed' ? '✓' : r.state === 'today' ? '★' : '🔒'}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Loading />
-          )}
-          <p className="muted small" style={{ marginTop: 10 }}>Rewards are claimed once per day; claiming arrives with online accounts.</p>
+        <Panel title="Daily reward" icon="🎁" actions={data && <button className="btn small primary" disabled={data.daily.claimed || act.busy} onClick={claim}>{data.daily.claimed ? 'Collected today' : 'Collect'}</button>}>
+          {me.status === 'loading' ? <Loading /> : me.status === 'error' ? <ErrorNote {...me} from="/" /> : <DailyRow me={me.data} />}
         </Panel>
-        <Panel title="Notifications" icon="📬" sample actions={<Link href="/inbox" className="btn small">Inbox</Link>}>
-          {notes ? (
+        <Panel title="Messages" icon="📬" actions={<Link href="/inbox" className="btn small">Inbox</Link>}>
+          {box.status === 'loading' ? <Loading /> : box.status === 'error' ? <p className="muted small">{box.code === 'signed_out' ? 'Messages are for players with an account.' : box.error}</p> : box.data.messages.length === 0 ? <p className="muted small">No messages yet.</p> : (
             <ul className="hub-notes">
-              {notes.map((m) => (
-                <li key={m.id} className={`hub-note-item${m.read ? '' : ' unread'}`}>
+              {box.data.messages.slice(0, 4).map((m) => (
+                <li key={m.id} className={`hub-note-item${m.read_at ? '' : ' unread'}`}>
                   <span className="hub-note-icon" aria-hidden="true">{MESSAGE_KINDS[m.kind].icon}</span>
-                  <div style={{ minWidth: 0 }}>
-                    <strong style={{ fontSize: 14 }}>{m.subject}</strong>
-                    <p>{fmtRelative(m.at, nowFor(m.isSample))} · {m.from}</p>
-                  </div>
+                  <div style={{ minWidth: 0 }}><strong style={{ fontSize: 14 }}>{m.subject}</strong><p>{now ? `${fmtRelative(m.created_at, now)} · ` : ''}{m.from_name}</p></div>
                 </li>
               ))}
             </ul>
-          ) : (
-            <Loading />
           )}
         </Panel>
       </div>
@@ -147,5 +120,23 @@ export default function HubHome() {
         </section>
       ))}
     </div>
+  );
+}
+
+/** The days of the reward cycle; a missed day starts it again. */
+function DailyRow({ me }: { me: MeData }) {
+  const { streak, claimed } = me.daily;
+  const n = me.dailyRewards.length;
+  const got = claimed ? ((streak - 1) % n) + 1 : streak % n;
+  return (
+    <>
+      <div className="hub-rewards">
+        {me.dailyRewards.map((points, i) => {
+          const state = i < got ? 'claimed' : i === got && !claimed ? 'today' : 'locked';
+          return <div key={i} className={`hub-reward ${state}`}><span className="muted">Day {i + 1}</span><b>{points}</b><span aria-label={state === 'claimed' ? 'collected' : state === 'today' ? 'today' : 'later'}>{state === 'claimed' ? '✓' : state === 'today' ? '★' : '·'}</span></div>;
+        })}
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>{streak > 0 ? `${streak} ${streak === 1 ? 'day' : 'days'} in a row. ` : ''}A new day starts at midnight UTC.</p>
+    </>
   );
 }

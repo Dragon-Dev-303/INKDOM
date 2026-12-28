@@ -1,0 +1,9 @@
+.panel { position: fixed; left: 76px; top: 72px; z-index: 20; width: min(300px, calc(100vw - 92px)); padding: 12px 14px; border-radius: 12px; background: rgba(13, 15, 21, 0.86); border: 1px solid #2f3a52; color: #f3f4f6; font-size: 14px; }
+.panel h2 { margin: 0 0 4px; font-size: 16px; }
+.panel p { margin: 0 0 8px; color: #9ca3af; font-size: 13px; }
+.panel ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.panel li { display: flex; gap: 8px; color: #9ca3af; }
+.now { color: #f3f4f6 !important; font-weight: 600; }
+.done { color: #4ade80 !important; }
+.keys { display: inline-flex; gap: 4px; margin-left: 6px; }
+.end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }

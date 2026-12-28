@@ -9,7 +9,7 @@ import { killFighter, regenHealth, resolveHits, startMove } from '@/game/sim/com
 import { createMatch, stepMatch } from '@/game/sim/match';
 import { runSpeed } from '@/game/sim/physics';
 import { EMPTY_INPUT, type GameEvent, type InputFrame, type MatchState } from '@/game/sim/types';
-import { ARCHETYPES } from '@/services/boss';
+import { BASE_ATTRIBUTES } from '@/game/config/attributes';
 
 /** A 1v1 in progress with both bosses alive and next to each other, facing each other. */
 function duel(a?: CharacterId, b?: CharacterId): MatchState {
@@ -38,12 +38,10 @@ function strike(s: MatchState, move: string): number {
 }
 
 describe('fighter types', () => {
-  it('match the hub boss classes and show a real move', () => {
-    expect([...CHARACTER_IDS]).toEqual(ARCHETYPES.map((a) => a.id));
+  it('all have base attributes and show a real move', () => {
+    expect([...CHARACTER_IDS]).toEqual(Object.keys(BASE_ATTRIBUTES));
     for (const c of CHARACTERS) {
       expect(getMove(c.showMove), c.id).not.toBeNull();
-      const hub = ARCHETYPES.find((a) => a.id === c.id)!;
-      expect([c.name, c.icon]).toEqual([hub.name, hub.icon]);
     }
   });
 

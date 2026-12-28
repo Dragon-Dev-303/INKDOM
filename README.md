@@ -202,7 +202,7 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 | Online 1v1 (quick match, private rooms, reconnect, AI takeover) | `/online`, `server/` (Node WebSocket game server), `src/game/net/` · [docs/ONLINE.md](docs/ONLINE.md) |
 | Combo combat: 27 moves, chains, directional/air/chord moves, counter-hits, damage scaling, juggle limit, stamina, energy, crouch, dodge, unarmed (Fists) | `src/game/combat/` (data-driven) · [docs/CONTROLS.md](docs/CONTROLS.md) |
 | Hand-authored stick-fighter strikes; CMU motion capture for the guard stance (its strikes are kept as a fallback) | `tools/mocap/`, `src/game/anim/` · [docs/MOCAP.md](docs/MOCAP.md) |
-| Full UI template for the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` (mock data, swappable) |
+| All hub screens of the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` · [docs/WORLD.md](docs/WORLD.md) |
 
 ### New scripts
 | Command | What it does |
@@ -217,6 +217,6 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 - **New move:** one entry in `src/game/combat/moves.ts` (plus an optional chain edge and clip). Move list, How to Play and AI pick it up.
 - **New motion:** add a clip in `tools/mocap/build.ts` (mocap) or `src/game/anim/authored.ts`.
 - **New screen:** add an entry to `src/features/registry.ts` plus a page in `src/app/(hub)/`.
-- **Real data instead of mocks:** implement the service interface and call `configureServices()` (`src/services/index.ts`).
+- **New hub data:** a SQL function in a migration, a handler in `src/lib/server/meta/handlers.ts`, a route under `src/app/api/meta/`, one line in `src/services/index.ts`.
 - **New protocol message:** `src/game/net/protocol.ts` + `server/gameServer.ts`.
 - **New control scheme (gamepad, touch):** `src/game/config/controls.ts`. The simulation only sees `InputFrame`s.
