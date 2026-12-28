@@ -1,6 +1,6 @@
 # Payments setup: points, Stripe, crypto and cosmetics
 
-Players sign in, buy **Inkdom Points** and spend them on cosmetic items. Payment methods, in the order the shop shows them:
+Players sign in, buy **Stikaboom Points** and spend them on cosmetic items. Payment methods, in the order the shop shows them:
 
 | Method in the shop | Provider | Covers |
 |---|---|---|

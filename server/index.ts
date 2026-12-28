@@ -1,5 +1,5 @@
 /**
- * Inkdom game server entry point.  Run: `npm run server` (dev: `npm run dev:server`).
+ * Stikaboom game server entry point.  Run: `npm run server` (dev: `npm run dev:server`).
  * Env: PORT (default 3001), ALLOWED_ORIGINS (comma list), ALLOW_GUESTS=true (development and home-network games),
  * SNAPSHOT_HZ (30 or 60, default 30), LAN_URL (address shown in invites; set by scripts/lan.mjs),
  * SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SECRET_KEY (verify players, save results),

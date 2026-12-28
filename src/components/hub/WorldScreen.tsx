@@ -108,7 +108,7 @@ export default function WorldScreen() {
       featureId="world"
       actions={d.worlds.length > 0 && (
         <div className="segmented" role="group" aria-label="World">
-          {[{ id: GLOBAL_WORLD, name: 'Inkdom Prime' }, ...d.worlds].map((w) => (
+          {[{ id: GLOBAL_WORLD, name: 'Stikaboom Prime' }, ...d.worlds].map((w) => (
             <button key={w.id} className={`btn small${w.id === worldId ? ' active' : ''}`} aria-pressed={w.id === worldId} onClick={() => setWorldId(w.id)}>
               {w.id === GLOBAL_WORLD ? '🌍' : '🔒'} {w.name}
             </button>
@@ -138,7 +138,7 @@ export default function WorldScreen() {
           </Panel>
         )}
 
-        <Panel title={mine?.name ?? 'Inkdom Prime'} icon={mine ? '🔒' : '🌍'} actions={<Chip tone="info">{d.buildings.filter((b) => b.owner).length} of {regions.flatMap((r) => r.cities).length * 10} buildings held</Chip>}>
+        <Panel title={mine?.name ?? 'Stikaboom Prime'} icon={mine ? '🔒' : '🌍'} actions={<Chip tone="info">{d.buildings.filter((b) => b.owner).length} of {regions.flatMap((r) => r.cities).length * 10} buildings held</Chip>}>
           <p className="muted small">
             {mine ? <>Only members see this world. Invite friends with the code <b>{mine.code}</b> ({mine.members} {mine.members === 1 ? 'member' : 'members'}). Attacks are always possible, and buildings here earn no points.</>
               : 'The world everybody shares: all teams compete for the same cities.'}

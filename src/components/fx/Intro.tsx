@@ -162,14 +162,14 @@ function Show() {
   };
 
   return (
-    <div ref={root} className={`intro ${phase}${painted ? ' painted' : ''}`} role="region" aria-label="Inkdom is starting">
+    <div ref={root} className={`intro ${phase}${painted ? ' painted' : ''}`} role="region" aria-label="Stikaboom is starting">
       <div className="intro-art" aria-hidden="true">
         <div className="intro-layer back" />
         <div className="intro-layer dragon" />
         <div className="intro-layer front" />
         {Array.from({ length: 16 }, (_, i) => <i key={i} className="intro-ember" style={{ '--n': i, left: `${(i * 37 + 9) % 100}%` } as CSSProperties} />)}
       </div>
-      <div className="intro-logo" aria-hidden="true"><span>INK</span><span>DOM</span></div>
+      <div className="intro-logo" aria-hidden="true"><span>STIKA</span><span>BOOM</span></div>
       <div className="intro-load">
         <div className="intro-bar" ref={bar} role="progressbar" aria-label="Loading the game" aria-valuemin={0} aria-valuemax={100} aria-valuenow={0}>
           <div className="intro-fill" />

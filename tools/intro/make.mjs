@@ -1,6 +1,7 @@
 // Draws the loading art and films the opening video (public/intro). Needs Microsoft Edge and two packages that the game itself does not use:
 //   npm i --no-save playwright-core mp4-muxer
 //   node tools/intro/make.mjs [art] [film] [stills]   (stills: pictures of the film in the folder STILLS)
+//   node tools/intro/make.mjs ad|adstills|icon   (vertical advert and app icon into ../marketing; BRAND=STIKA/BOOM is the name)
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,4 +30,10 @@ const save = (name, data) => { const b = Buffer.from(data.slice(data.indexOf(','
 if (all || what.includes('art')) for (const w of ['wide', 'tall']) for (const l of ['back', 'dragon', 'front']) save(`${w}-${l}.webp`, await page.evaluate(([a, b]) => window.intro.poster(a, b), [w, l]));
 if (what.includes('stills')) { const at = Array.from({ length: 24 }, (_, i) => 0.3 + i * 0.41); (await page.evaluate((s) => window.intro.film(s), at)).forEach((d, i) => fs.writeFileSync(path.join(process.env.STILLS, `f${String(i).padStart(2, '0')}.jpg`), Buffer.from(d.slice(d.indexOf(',') + 1), 'base64'))); }
 if (all || what.includes('film')) save('intro.mp4', await page.evaluate(() => window.intro.film()));
+const market = path.resolve(root, '../marketing');
+const brand = (process.env.BRAND ?? 'STIKA/BOOM').split('/');
+const put = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); const b = Buffer.from(data.slice(data.indexOf(',') + 1), 'base64'); fs.writeFileSync(file, b); console.log(path.basename(file), `${Math.round(b.length / 1024)} kB`); };
+if (what.includes('icon')) { put(path.join(market, 'icon-1024.png'), await page.evaluate(() => window.intro.icon(1024, false))); put(path.join(market, 'icon-512-round.png'), await page.evaluate(() => window.intro.icon(512, true))); }
+if (what.includes('adstills')) { const at = Array.from({ length: 20 }, (_, i) => 0.45 + i * 0.75); (await page.evaluate(([b, s]) => window.intro.ad(b, s), [brand, at])).forEach((d, i) => fs.writeFileSync(path.join(process.env.STILLS, `a${String(i).padStart(2, '0')}.jpg`), Buffer.from(d.slice(d.indexOf(',') + 1), 'base64'))); }
+if (what.includes('ad')) put(path.join(market, `tiktok-${brand.join('').toLowerCase()}.mp4`), await page.evaluate((b) => window.intro.ad(b), brand));
 await browser.close();

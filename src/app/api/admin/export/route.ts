@@ -32,7 +32,7 @@ export async function GET(req: Request) {
     await audit(db, admin, 'export', 'server', what, { rows: rows.length });
     // The mark at the start makes Excel read the file as UTF-8.
     return new Response(`\uFEFF${toCsv(columns, rows)}`, {
-      headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="inkdom-${what}-${new Date().toISOString().slice(0, 10)}.csv"` },
+      headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="stikaboom-${what}-${new Date().toISOString().slice(0, 10)}.csv"` },
     });
   } catch (e) {
     return errorResponse(e, 'admin export');

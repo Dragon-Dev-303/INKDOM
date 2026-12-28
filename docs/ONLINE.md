@@ -31,16 +31,14 @@ Health: `http://localhost:3001/healthz`. Online smoke test: `npx tsx scripts/onl
 
 ## Deploy
 
-Vercel cannot host WebSockets, so the game server runs separately (about $5–7 per month).
+Vercel cannot host WebSockets, so the game server runs separately. `render.yaml` uses the free plan, which sleeps after 15 quiet minutes (the next player waits about a minute); change `plan` to `starter` (about $7 a month) before you advertise online matches.
 
 **Render (blueprint included: `render.yaml`)**
-1. Render → New → Blueprint → pick the repository. It builds `server/Dockerfile`.
-2. Set the env vars:
-   - `ALLOWED_ORIGINS=https://<your-vercel-domain>`
-   - `SUPABASE_URL`
-   - `SUPABASE_SECRET_KEY`
+1. Render → New → Blueprint → pick the repository and the branch **`dev`** (not `main`, which is older). It builds `server/Dockerfile`.
+2. Render asks for two values: `SUPABASE_SECRET_KEY` and `ADMIN_API_TOKEN` (a long random text). The website address, the Supabase address and the region are in `render.yaml`; the region cannot be changed later.
 3. Copy the service URL, e.g. `https://inkdom-game.onrender.com`.
-4. In Vercel set `NEXT_PUBLIC_GAME_SERVER_URL=wss://inkdom-game.onrender.com/ws` and redeploy.
+4. In Vercel set `NEXT_PUBLIC_GAME_SERVER_URL=wss://inkdom-game.onrender.com/ws` and the same `ADMIN_API_TOKEN`, then redeploy.
+5. Check: **Admin → Live server** shows the server, and two players can meet in an online room.
 
 **Fly.io / Railway:** same Dockerfile (`docker build -f server/Dockerfile .`), expose port 3001, health check `/healthz`.
 

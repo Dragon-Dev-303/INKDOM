@@ -51,7 +51,7 @@ export default function AccountScreen() {
     const auth = q.get('auth');
     const rawNext = q.get('next');
     /* eslint-disable react-hooks/set-state-in-effect -- reads the URL once after mount */
-    if (auth === 'signed-in') setMsg({ kind: 'success', text: 'You are signed in. Welcome to Inkdom!' });
+    if (auth === 'signed-in') setMsg({ kind: 'success', text: 'You are signed in. Welcome to Stikaboom!' });
     else if (auth === 'error' || auth === 'other-browser') {
       // "Other browser" on a sign-up link is good news: the email is confirmed and only the sign-in is left.
       setMsg({ kind: auth === 'error' || rawNext === '/account/reset' ? 'error' : 'info', text: authProblemMessage(auth, rawNext) });

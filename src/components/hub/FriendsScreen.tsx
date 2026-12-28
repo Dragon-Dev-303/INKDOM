@@ -33,7 +33,7 @@ function Friends({ d, reload }: { d: FriendsData; reload: () => void }) {
   const [code, setCode] = useState('');
   const link = mounted ? inviteLink(window.location.origin, d.code) : '';
   const copy = () => void act.run(() => navigator.clipboard.writeText(link), 'Link copied. Send it to your friends.').then((ok) => { setCopied(ok); if (ok) window.setTimeout(() => setCopied(false), 1500); });
-  const share = mounted && typeof navigator.share === 'function' ? () => void navigator.share({ title: 'Inkdom', text: 'Play Inkdom with me!', url: link }).catch(() => {}) : null;
+  const share = mounted && typeof navigator.share === 'function' ? () => void navigator.share({ title: 'Stikaboom', text: 'Play Stikaboom with me!', url: link }).catch(() => {}) : null;
   const money = d.cash || d.cents_owed > 0 || d.cents_sent > 0;
   return (
     <div className="hub-stack">
@@ -61,7 +61,7 @@ function Friends({ d, reload }: { d: FriendsData; reload: () => void }) {
             <input className="hub-input" style={{ maxWidth: 320 }} type="email" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} aria-label="PayPal email" placeholder="PayPal email" />
             <button className="btn" disabled={act.busy}>Save</button>
           </form>
-          <p className="muted small">Only you and the people who run Inkdom see it. We pay {d.holdDays} days after the purchase, in case it is refunded.</p>
+          <p className="muted small">Only you and the people who run Stikaboom see it. We pay {d.holdDays} days after the purchase, in case it is refunded.</p>
         </Panel>
       )}
       <Panel title="Your friends" icon="👥">

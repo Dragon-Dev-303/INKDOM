@@ -4,7 +4,7 @@ import BuildingScreen from '@/components/hub/BuildingScreen';
 import { Loading } from '@/components/hub/ui';
 import { worldDef } from '@/meta/world';
 
-export const metadata: Metadata = { title: 'Building · Inkdom' };
+export const metadata: Metadata = { title: 'Building · Stikaboom' };
 
 type Params = Promise<{ id: string }>;
 

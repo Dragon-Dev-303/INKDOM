@@ -112,7 +112,7 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
         case 'nowpayments': {
           const invoice = await createInvoice({
             priceCents, currency: CURRENCY, orderId: payment.id,
-            description: `${points} Inkdom Points`, ipnCallbackUrl: `${base}/api/webhooks/nowpayments`, successUrl, cancelUrl,
+            description: `${points} Stikaboom Points`, ipnCallbackUrl: `${base}/api/webhooks/nowpayments`, successUrl, cancelUrl,
           });
           await store.setProviderRef(payment.id, invoice.id);
           return json({ url: invoice.invoiceUrl, paymentId: payment.id });

@@ -5,6 +5,7 @@ import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { getCharacter } from '@/game/config/characters';
 import { levelFor } from '@/game/career';
 import { useAccount } from '@/lib/account/AccountContext';
+import { senderName } from '@/lib/brand';
 import { can, EMBLEMS, MAX_ROSTER, PERMISSIONS, rankOf, ROLES, TEAM_COLORS, teamProblem, type TeamForm, type TeamLook, type TeamPermission, type TeamRole } from '@/meta/team';
 import type { RelationKind, TeamData, TeamView } from '@/meta/types';
 import { services, type DiplomacyStep } from '@/services';
@@ -322,7 +323,7 @@ function Treasury({ t, act, busy, now }: TabProps) {
       {t.entries.length > 0 && (
         <div className="hub-table-wrap"><table className="hub-table">
           <thead><tr><th>When</th><th>What</th><th className="hub-hide-sm">By</th><th className="num">Points</th></tr></thead>
-          <tbody>{t.entries.map((e) => <tr key={e.id}><td>{now ? fmtRelative(e.created_at, now) : ''}</td><td>{e.reason}</td><td className="hub-hide-sm">{e.by_name}</td><td className={`num ${e.delta >= 0 ? 'hub-up' : 'hub-down'}`}>{e.delta >= 0 ? '+' : ''}{fmtNum(e.delta)}</td></tr>)}</tbody>
+          <tbody>{t.entries.map((e) => <tr key={e.id}><td>{now ? fmtRelative(e.created_at, now) : ''}</td><td>{e.reason}</td><td className="hub-hide-sm">{senderName(e.by_name)}</td><td className={`num ${e.delta >= 0 ? 'hub-up' : 'hub-down'}`}>{e.delta >= 0 ? '+' : ''}{fmtNum(e.delta)}</td></tr>)}</tbody>
         </table></div>
       )}
     </div>

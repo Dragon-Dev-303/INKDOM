@@ -20,7 +20,7 @@ export function NoticeBar() {
   const soon = m && Date.parse(m.endsAt) > now && Date.parse(m.startsAt) - now < 86_400_000;
   return (
     <>
-      {invited && <div className="notice info hub-notice-bar" role="status">🎉 A friend invited you to Inkdom. <Link href={accountHref('signup', '/')}>Create your account</Link></div>}
+      {invited && <div className="notice info hub-notice-bar" role="status">🎉 A friend invited you to Stikaboom. <Link href={accountHref('signup', '/')}>Create your account</Link></div>}
       {sale && Date.parse(sale.endsAt) > now && <div className="notice success hub-notice-bar" role="status">🎉 {sale.title}: points up to {sale.top}% cheaper until {fmtDateTime(sale.endsAt)}. <Link href="/shop">Open the shop</Link></div>}
       {notice && <div className={`notice ${notice.level === 'warn' ? 'error' : 'info'} hub-notice-bar`} role="status">📣 {notice.text}</div>}
       {soon && <div className="notice hub-notice-bar" role="status">🔧 {maintenanceRuns(m, now) ? `Maintenance until ${fmtDateTime(m.endsAt)}: no new online matches.` : `Maintenance from ${fmtDateTime(m.startsAt)} to ${fmtDateTime(m.endsAt)}: no new online matches then.`} {m.message}</div>}

@@ -86,7 +86,7 @@ export default function OverviewTab({ go, role }: { go: (tab: 'players' | 'payme
             <Stat label="Maintenance" value={s.maintenance.enabled ? 'ON' : 'off'} />
           </div>
         ) : (
-          <p className="muted small">Not reachable. Set <code>ADMIN_API_TOKEN</code> on both services and <code>GAME_SERVER_ADMIN_URL</code> (or <code>NEXT_PUBLIC_GAME_SERVER_URL</code>) on the web app.</p>
+          <p className="muted small">Not reachable. The note at the top of this page says what is missing.</p>
         )}
       </Panel>
 

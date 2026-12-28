@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Inkdom's own icons: thick ink outline, flat colour, one highlight, like the fighters.
+ * Stikaboom's own icons: thick ink outline, flat colour, one highlight, like the fighters.
  * Drawn on a 48 × 48 grid. No hooks, so they work in server components too.
  */
 const INK = '#0b0d12';

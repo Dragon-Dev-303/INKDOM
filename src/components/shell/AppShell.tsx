@@ -10,11 +10,11 @@ import { ActiveDock, ActiveNav, DockList, InkWipe, NavList, SubNav } from './Nav
 import { NoticeBar } from './NoticeBar';
 import { PlayerPlate, Wallet } from './PlayerPlate';
 
-/** INKDOM sticker: INK in attacker red, DOM in defender blue. */
+/** STIKABOOM sticker: STIKA in attacker red, BOOM in defender blue. */
 export function Logo() {
   return (
-    <Link href="/" className="hub-logo" aria-label="Inkdom lobby">
-      <span className="hub-logo-atk">INK</span><span className="hub-logo-def">DOM</span>
+    <Link href="/" className="hub-logo" aria-label="Stikaboom lobby">
+      <span className="hub-logo-atk">STIKA</span><span className="hub-logo-def">BOOM</span>
     </Link>
   );
 }

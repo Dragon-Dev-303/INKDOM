@@ -21,6 +21,7 @@ export interface Sound { t: number; name: SfxName; param?: number; gain?: number
 
 /** Clock of the film; the presenter times its banners with performance.now(). */
 let clock = 0;
+export const setClock = (ms: number) => { clock = ms; };
 performance.now = () => clock;
 // Battles are filmed at double size, so the close-ups stay sharp.
 Object.defineProperty(window, 'devicePixelRatio', { value: 2 });
@@ -28,15 +29,16 @@ Object.defineProperty(window, 'devicePixelRatio', { value: 2 });
 const SCORE: Partial<Record<GameEvent['type'], number>> = { HIT: 1, KO: 9, EXPLODE: 6, SHOT: 0.35, DOOR: 1.2, BREAK: 1.5, HEADSHOT: 5 };
 
 /** A stretch of a real battle, `ticks` long, with as much going on as possible around the followed player. */
-class Footage {
+export class Footage {
   private state: MatchState;
   private fx = new Fx();
   private renderer: Renderer;
   private presenter: MatchPresenter;
   private canvas = document.createElement('canvas');
   private follow: number[];
+  private out: { w: number; h: number };
 
-  constructor(mode: string, over: Partial<ModeChoices>, ticks: number, opt: { cast?: Partial<MatchConfig['players'][number]>[]; follow: number[]; seeds?: number; from?: number; log: (name: SfxName, param?: number) => void }) {
+  constructor(mode: string, over: Partial<ModeChoices>, ticks: number, opt: { cast?: Partial<MatchConfig['players'][number]>[]; follow: number[]; seeds?: number; from?: number; /** Size of the finished picture; another shape is cut out of the wide one. */ out?: { w: number; h: number }; /** How far two followed fighters may be from each other, in metres. */ apart?: number; log: (name: SfxName, param?: number) => void }) {
     const base = defaultConfig(mode, over);
     const r = random(11);
     const drawn = drawFighters({ ...base, players: base.players.map((p) => ({ ...p, controller: 'CPU' as const })) }, r);
@@ -52,7 +54,7 @@ class Footage {
         const near = (e: GameEvent) => !('x' in e) || me.some((f) => Math.hypot(f.pos.x - e.x, f.pos.y - e.y) < 6);
         // Everybody on screen and alive, or the picture is empty.
         const apart = me.length > 1 ? Math.abs(me[0].pos.x - me[1].pos.x) + 2 * Math.abs(me[0].pos.y - me[1].pos.y) : 0;
-        marks.push(ev.reduce((n, e) => n + (near(e) ? SCORE[e.type] ?? 0 : 0), 0) - (me.some((f) => f.action === 'DEAD') ? 0.06 : 0) - (apart > 8 ? 0.06 : 0));
+        marks.push(ev.reduce((n, e) => n + (near(e) ? SCORE[e.type] ?? 0 : 0), 0) - (me.some((f) => f.action === 'DEAD') ? 0.06 : 0) - (apart > (opt.apart ?? 8) ? (opt.apart ? 0.3 : 0.06) : 0));
       }
       let sum = 0;
       for (let t = 0; t < marks.length; t++) {
@@ -65,6 +67,7 @@ class Footage {
     document.body.append(this.canvas);
     this.renderer = new Renderer(this.canvas, getLevel(config.map));
     this.follow = opt.follow;
+    this.out = opt.out ?? { w: W, h: H };
     this.fx.shakeEnabled = true;
     let live = false;
     this.presenter = new MatchPresenter(this.fx, { play: (n: SfxName, p?: number) => { if (live) opt.log(n, p); } } as unknown as Sfx);
@@ -97,22 +100,23 @@ class Footage {
     const py = (me.reduce((n, f) => n + f.pos.y + 1, 0) / me.length - a.y) / (b.y - a.y);
     // Two fighters far apart need a wider picture.
     const span = me.length > 1 ? Math.abs(me[0].pos.x - me[1].pos.x) / (b.x - a.x) : 0;
-    const z = Math.max(1.05, Math.min(zoom, 0.62 / Math.max(0.01, span)));
+    const { w: ow, h: oh } = this.out; const wide = (oh * W) / H;
+    const z = Math.max(ow === W ? 1.05 : 1, Math.min(zoom, (0.62 * ow) / wide / Math.max(0.01, span)));
     this.at = this.at ? { x: this.at.x + (px - this.at.x) * 0.12, y: this.at.y + (py - this.at.y) * 0.12 } : { x: px, y: py };
     this.zoom = this.zoom ? this.zoom + (z - this.zoom) * 0.12 : z;
-    const w = W * this.zoom; const h = H * this.zoom;
-    const x = Math.min(0, Math.max(W - w, W / 2 - this.at.x * w)); const y = Math.min(0, Math.max(H - h, H * drop - this.at.y * h));
+    const w = wide * this.zoom; const h = oh * this.zoom;
+    const x = Math.min(0, Math.max(ow - w, ow / 2 - this.at.x * w)); const y = Math.min(0, Math.max(oh - h, oh * drop - this.at.y * h));
     ctx.drawImage(this.canvas, x, y, w, h);
   }
   private zoom = 0;
 }
 
-const ease = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
-const back = (t: number) => { const u = Math.min(1, Math.max(0, t)) - 1; return 1 + 2.7 * u ** 3 + 1.7 * u ** 2; };
+export const ease = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
+export const back = (t: number) => { const u = Math.min(1, Math.max(0, t)) - 1; return 1 + 2.7 * u ** 3 + 1.7 * u ** 2; };
 const DISPLAY = 'Display';
 
 /** Lettering with an ink rim that slams onto the screen. */
-function slam(ctx: C2D, parts: readonly (readonly [string, string])[], x: number, y: number, size: number, t: number, tilt = -0.05, align: 'left' | 'center' = 'center') {
+export function slam(ctx: C2D, parts: readonly (readonly [string, string])[], x: number, y: number, size: number, t: number, tilt = -0.05, align: 'left' | 'center' = 'center') {
   if (t < 0) return;
   const k = t < 0.1 ? 2.4 - 1.5 * (t / 0.1) : t < 0.2 ? 0.9 + 0.1 * ((t - 0.1) / 0.1) : 1 + (t - 0.2) * 0.02;
   ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.transform(1, 0, -0.1, 1, 0, 0); ctx.scale(k, k); ctx.globalAlpha = Math.min(1, t / 0.06);
@@ -135,8 +139,8 @@ function wipe(ctx: C2D, t: number) {
   const x = t * W * 1.5;
   [['#ff5a36', 170], ['#ffd23f', 90], [INK, 0]].forEach(([c, d]) => { ctx.fillStyle = c as string; const q = x + (d as number) * (t < 0 ? 1 : -1); ctx.beginPath(); ctx.moveTo(q - 40, -10); ctx.lineTo(q + W + 260, -10); ctx.lineTo(q + W, H + 10); ctx.lineTo(q - 300, H + 10); ctx.closePath(); ctx.fill(); });
 }
-function flash(ctx: C2D, a: number, color = '#fff7e3') { if (a > 0) { ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = color; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } }
-function rays(ctx: C2D, x: number, y: number, t: number, color: string, n = 18) { ctx.save(); ctx.translate(x, y); ctx.rotate(t); ctx.fillStyle = color; for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, W * 1.2, (i / n) * Math.PI * 2, ((i + 0.5) / n) * Math.PI * 2); ctx.fill(); } ctx.restore(); }
+export function flash(ctx: C2D, a: number, color = '#fff7e3') { if (a > 0) { ctx.globalAlpha = Math.min(1, a); ctx.fillStyle = color; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.globalAlpha = 1; } }
+export function rays(ctx: C2D, x: number, y: number, t: number, color: string, n = 18) { ctx.save(); ctx.translate(x, y); ctx.rotate(t); ctx.fillStyle = color; for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 1920, (i / n) * Math.PI * 2, ((i + 0.5) / n) * Math.PI * 2); ctx.fill(); } ctx.restore(); }
 
 /** 120 beats a minute: every cut falls on a beat. */
 const CUT = [0, 2, 4, 6, 6.5, 7, 7.5, 8.2];
@@ -232,11 +236,11 @@ export class Film {
     const r = random(8); for (let i = 0; i < 60; i++) { const a = r() * 6.28; const d = (130 + r() * 640) * ease(u / 0.45); const q = (6 + r() * 24) * Math.max(0, 1 - u * 0.5); ctx.fillStyle = i % 3 ? (Math.cos(a) < 0 ? '#ff5a36' : '#3b9bff') : '#ffd23f'; ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(W / 2 + Math.cos(a) * d, H * 0.27 + Math.sin(a) * d * 0.6, q, 0, 7); if (q > 0.5) { ctx.fill(); ctx.stroke(); } }
     // White rim, ink rim, two colours: the name as on the banner.
     const s = u < 0.12 ? 3 - 2.1 * (u / 0.12) : u < 0.24 ? 0.9 + 0.12 * ((u - 0.12) / 0.12) : 1.02 - 0.02 * Math.min(1, (u - 0.24) / 0.1);
-    ctx.save(); ctx.translate(W / 2, H * 0.27); ctx.rotate(-0.045); ctx.transform(1, 0, -0.12, 1, 0, 0); ctx.scale(s, s); ctx.font = `400 270px ${DISPLAY}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
-    const a = ctx.measureText('INK').width; const b = ctx.measureText('DOM').width; const x = -(a + b) / 2;
-    ctx.strokeStyle = INK; ctx.lineWidth = 84; for (const dy of [0, 10, 20]) ctx.strokeText('INKDOM', x, dy);
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 44; ctx.strokeText('INKDOM', x, 0);
-    ctx.fillStyle = '#ff5a36'; ctx.fillText('INK', x, 0); ctx.fillStyle = '#3b9bff'; ctx.fillText('DOM', x + a, 0);
+    ctx.save(); ctx.translate(W / 2, H * 0.27); ctx.rotate(-0.045); ctx.transform(1, 0, -0.12, 1, 0, 0); ctx.scale(s, s); ctx.font = `400 200px ${DISPLAY}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
+    const a = ctx.measureText('STIKA').width; const b = ctx.measureText('BOOM').width; const x = -(a + b) / 2;
+    ctx.strokeStyle = INK; ctx.lineWidth = 66; for (const dy of [0, 9, 18]) ctx.strokeText('STIKABOOM', x, dy);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 34; ctx.strokeText('STIKABOOM', x, 0);
+    ctx.fillStyle = '#ff5a36'; ctx.fillText('STIKA', x, 0); ctx.fillStyle = '#3b9bff'; ctx.fillText('BOOM', x + a, 0);
     ctx.restore();
     slam(ctx, [['Take the ', '#fff'], ['roof', '#ff7a50'], ['. Hold the ', '#fff'], ['flag', '#62b2ff'], ['.', '#fff']], W / 2, H * 0.525, 64, u - 0.5, -0.03);
     for (const c of this.confetti) { const y = c.y + c.v * u * 1.5; if (y < -20 || y > H) continue; ctx.save(); ctx.translate(c.x + Math.sin(u * 3 + c.a) * 26, y); ctx.rotate(c.a + u * 4); ctx.scale(1, Math.cos(u * 8 + c.a)); ctx.fillStyle = c.c; ctx.fillRect(-c.s, -c.s * 0.6, c.s * 2, c.s * 1.2); ctx.restore(); }
