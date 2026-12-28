@@ -15,6 +15,7 @@ export interface RewardInfo { reward: Reward; before: Career; after: Career }
 
 function reasonText(r: MatchResults): string {
   if (r.objective === 'TRAINING') return 'Training session complete';
+  if (r.objective === 'STORY') return r.winner ? 'The big boss is beaten. The end… for now.' : 'To be continued…';
   if (r.objective === 'SIEGE') return r.reason === 'CAPTURE' ? 'Flag captured' : 'Building held';
   if (r.reason === 'SCORE') return `${OBJECTIVE_INFO[r.objective].label}: score limit reached`;
   return `${OBJECTIVE_INFO[r.objective].label}: time up`;
@@ -132,9 +133,9 @@ export default function ModeResults(props: {
           </aside>
         </div>
         <div className={css.actions} style={{ justifyContent: 'center' }}>
-          <button className={css.start} onClick={props.onRematch} autoFocus>{r.objective === 'TRAINING' ? 'TRAIN AGAIN' : 'REMATCH'}</button>
+          <button className={css.start} onClick={props.onRematch} autoFocus>{r.objective === 'TRAINING' ? 'TRAIN AGAIN' : r.objective === 'STORY' ? 'PLAY AGAIN' : 'REMATCH'}</button>
           {props.onSwap && <button className="btn" onClick={props.onSwap}>SWAP SIDES</button>}
-          <button className="btn" onClick={props.onFighters}>CHANGE FIGHTERS</button>
+          <button className="btn" onClick={props.onFighters}>{r.objective === 'STORY' ? 'ALL STORIES' : 'CHANGE FIGHTERS'}</button>
           <button className="btn" onClick={props.onModes}>CHANGE MODE</button>
           <button className="btn" onClick={props.onHome}>HUB</button>
         </div>

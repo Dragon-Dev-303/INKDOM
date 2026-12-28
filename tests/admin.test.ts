@@ -10,7 +10,9 @@ import { FEATURES, featuresByGroup } from '@/features/registry';
 import { isAdminUser, parseAdminEmails } from '@/lib/server/admin/access';
 import { toCsv } from '@/lib/server/admin/csv';
 import { ROOM_TYPE_IDS } from '@/game/config/rooms';
-import { parseGameSettings, parsePaymentAction, parsePlayerAction, parseServerAction } from '@/lib/server/admin/actions';
+import { cleanHighlights } from '@/lib/highlights';
+import { HIGHLIGHT_GROUPS, HIGHLIGHT_KEYS } from '@/lib/highlightTargets';
+import { parseGameSettings, parseHighlights, parsePaymentAction, parsePlayerAction, parseServerAction } from '@/lib/server/admin/actions';
 import { callGameServer, gameServerAdminBase } from '@/lib/server/admin/gameServer';
 import { pageOf, usernameFragment } from '@/lib/server/admin/query';
 
@@ -137,6 +139,20 @@ describe('game settings, messages and export', () => {
     expect(() => parseGameSettings({ ...ok, closedModes: undefined })).toThrow();
     expect(() => parseGameSettings({ ...ok, closedRooms: [...ROOM_TYPE_IDS] })).toThrow(/at least one/);
     expect(() => parseGameSettings({ ...ok, motd: 'x'.repeat(281) })).toThrow();
+  });
+  it('highlights: a known badge on a known tab, mode or story', () => {
+    const items = { 'menu:play': 'NEW', 'mode:story': 'HOT', 'story:monday': 'NEW' };
+    expect(parseHighlights({ items })).toEqual(items);
+    expect(parseHighlights({ items: {} })).toEqual({});
+    expect(() => parseHighlights({ items: { 'story:nope': 'NEW' } })).toThrow(/Unknown item/);
+    expect(() => parseHighlights({ items: { 'menu:admin': 'NEW' } })).toThrow(/Unknown item/);
+    expect(() => parseHighlights({ items: { 'mode:duel': '<b>' } })).toThrow(/Unknown badge/);
+    expect(() => parseHighlights({ items: [] })).toThrow();
+    expect(HIGHLIGHT_KEYS.size).toBe(HIGHLIGHT_GROUPS.reduce((n, g) => n + g.targets.length, 0));
+    // A badge on everything still fits in the table.
+    expect(JSON.stringify(Object.fromEntries([...HIGHLIGHT_KEYS].map((k) => [k, 'UPDATED']))).length).toBeLessThan(6000);
+    expect(cleanHighlights({ items: { ...items, 'mode:duel': 'x', bad: 'NEW' } })).toEqual(items);
+    expect(cleanHighlights(null)).toEqual({});
   });
   it('messages go to a room or a player', () => {
     expect(parseServerAction({ action: 'end_match', code: 'abcdef' })).toEqual({ action: 'end_match', code: 'ABCDEF' });

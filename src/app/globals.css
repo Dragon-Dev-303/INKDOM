@@ -252,3 +252,12 @@ td.minus { color: #fca5a5; font-weight: 700; }
   .cosmetics { grid-template-columns: 1fr; }
   .loadout-preview { position: static; }
 }
+
+/* Badges chosen in the admin panel (components/Highlight.tsx). */
+.hl-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: 0.1em; line-height: 1.5; white-space: nowrap; vertical-align: middle; color: #1a1005; background: #facc15; animation: hl-pulse 1.8s ease-in-out infinite; }
+.hl-hot { background: #fb7185; }
+.hl-updated { background: #7dd3fc; }
+.hl-event { background: #c4b5fd; }
+.hl-best { background: #86efac; }
+@keyframes hl-pulse { 50% { box-shadow: 0 0 12px 1px rgba(250, 204, 21, 0.55); } }
+@media (prefers-reduced-motion: reduce) { .hl-badge { animation: none; } }

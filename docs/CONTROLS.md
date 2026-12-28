@@ -19,6 +19,16 @@ Keys can be changed in **Settings → Controls**. Fwd/Back are relative to the w
 | Squad command (FOLLOW → HOLD → ATTACK) | **Q** |
 | Change gear: fighting method, weapon, gun or nothing | **C** |
 
+## Story Mode
+
+Open **Game modes → Story Mode**, choose the difficulty and click a story. The keys are the single-player keys above.
+
+- Go right. Hold **W** on a ladder to climb; press **A** or **D** to let go of it.
+- **W** jumps up through thin platforms; **S + W** drops down through them.
+- Red walls of light close the road during a fight. Beat everybody and it opens again.
+- Every chapter hands you its own weapon, so **C** (change gear) does nothing here.
+- After a KO or a fall you stand up at the last checkpoint. There is no limit.
+
 ## Combos
 
 | Move | Input | Notes |

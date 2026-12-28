@@ -29,11 +29,12 @@ import ModeResults, { type RewardInfo } from './modes/ModeResults';
 import ModeSelect from './modes/ModeSelect';
 import ModeSetup from './modes/ModeSetup';
 import { bladesHere } from './modes/SkillList';
+import StorySelect from './modes/StorySelect';
 import SquadSelect, { hasSquads } from './modes/SquadSelect';
 import ToolSelect from './modes/ToolSelect';
 import { FeedbackScreen, HomeScreen, HowToScreen, PauseMenu, SettingsScreen } from './screens';
 
-type Screen = 'home' | 'howto' | 'settings' | 'modes' | 'setup' | 'fighters' | 'squad' | 'shop' | 'game' | 'results' | 'feedback';
+type Screen = 'home' | 'howto' | 'settings' | 'modes' | 'stories' | 'setup' | 'fighters' | 'squad' | 'shop' | 'game' | 'results' | 'feedback';
 
 /** Preselect the remembered fighter type and squad for the first human slot. */
 function withFavourites(c: ModeChoices, character: CharacterId, style: StyleId, squad: BotTypeId[], tools: ToolId[]): ModeChoices {
@@ -99,7 +100,7 @@ export default function GameApp() {
     setFavouriteTools(loadTools());
     setTouchOnly(window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(pointer: fine)').matches);
     const q = new URLSearchParams(window.location.search).get('mode');
-    if (q && isModeId(q)) { setModeId(q); setScreen('setup'); }
+    if (q && isModeId(q)) { setModeId(q); setScreen(q === 'story' ? 'stories' : 'setup'); }
     /* eslint-enable react-hooks/set-state-in-effect */
     const unlock = () => sfx.unlock();
     window.addEventListener('pointerdown', unlock);
@@ -233,7 +234,7 @@ export default function GameApp() {
     const next = buildConfig(resultMode, { ...swapped, slots: swapped.slots.map((s, i) => ({ ...s, character: drawn[i]?.character, style: drawn[i]?.style, squad: drawn[i]?.squad, tools: s.controller === 'HUMAN' ? s.tools : undefined })) }, bladesHere());
     startMatch(drawFighters(next));
   };
-  const canSwap = new Set(slotTeams(choices.teamCount, choices.slotsPerTeam)).size === 2 && config.mode === modeId;
+  const canSwap = config.rules.objective !== 'STORY' && new Set(slotTeams(choices.teamCount, choices.slotsPerTeam)).size === 2 && config.mode === modeId;
 
   return (
     <main className="app">
@@ -251,7 +252,13 @@ export default function GameApp() {
       {screen === 'howto' && <HowToScreen onBack={() => go(returnTo)} />}
       {screen === 'settings' && <SettingsScreen settings={settings} onChange={updateSettings} onBack={() => go(returnTo)} />}
       {screen === 'modes' && (
-        <ModeSelect career={career} onPick={(id) => { setModeId(id); go('setup'); }} onBack={() => router.push('/')} />
+        <ModeSelect career={career} onPick={(id) => { setModeId(id); go(id === 'story' ? 'stories' : 'setup'); }} onBack={() => router.push('/')} />
+      )}
+      {screen === 'stories' && (
+        <StorySelect
+          career={career} ai={choices.ai} onAi={(ai) => { sfx.play('click'); setChoices({ ...choices, ai }); }} onBack={() => go('modes')}
+          onPlay={(map) => startMatch(drawFighters(buildConfig(mode, normalizeChoices(mode, { ...choices, map }))))}
+        />
       )}
       {screen === 'setup' && (
         <ModeSetup
@@ -299,7 +306,7 @@ export default function GameApp() {
           uploadStatus={uploadStatus}
           onRematch={() => startMatch(config)}
           onSwap={canSwap ? swapSides : null}
-          onFighters={() => go('fighters')}
+          onFighters={() => go(config.rules.objective === 'STORY' ? 'stories' : 'fighters')}
           onModes={() => go('modes')}
           onHome={() => router.push('/')}
           onFeedback={() => { setReturnTo('results'); go('feedback'); }}
@@ -364,7 +371,7 @@ function GameView(props: {
       <canvas ref={canvasRef} className="game-canvas" aria-label="Inkdom battle" />
       {ctrl && !props.paused && (
         <AvatarBar board={ctrl.emotes} isDown={(slot) => ctrl.isDown(slot)} onEmote={(slot, id) => ctrl.emote(slot, id)}
-          players={props.config.players.map((p, slot) => ({ slot, name: playerLabel({ config: props.config }, slot), team: p.team, character: p.character, mine: p.controller === 'HUMAN' }))} />
+          players={props.config.players.map((p, slot) => ({ slot, name: playerLabel({ config: props.config }, slot), team: p.team, character: p.character, mine: p.controller === 'HUMAN' })).filter((p) => p.mine || props.config.rules.objective !== 'STORY')} />
       )}
       {props.paused && (
         <PauseMenu

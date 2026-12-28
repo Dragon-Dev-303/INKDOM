@@ -13,9 +13,9 @@ import type { AiLevel, ArmsRule, Controller, DummyBehavior, MapId, ObjectiveKind
 export type ModeId =
   | 'duel' | 'duo' | 'tdm' | 'ffa'
   | 'siege' | 'ctf' | 'territory' | 'alliance'
-  | 'vs-ai' | 'training' | 'custom' | 'flagrun' | 'showdown' | 'bridgewar' | 'blades';
+  | 'vs-ai' | 'training' | 'custom' | 'flagrun' | 'showdown' | 'bridgewar' | 'blades' | 'story';
 
-export type ModeCategory = 'QUICK' | 'STRATEGIC' | 'PRACTICE';
+export type ModeCategory = 'QUICK' | 'STRATEGIC' | 'PRACTICE' | 'STORY';
 
 /** Experience awarded at the end of a match (§7). Values are XP. */
 export interface RewardConfig {

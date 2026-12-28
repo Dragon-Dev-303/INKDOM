@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { featureHref, featuresByGroup } from '@/features/registry';
+import { HighlightBadge, useHighlights } from '@/components/Highlight';
 import { useAccount } from '@/lib/account/AccountContext';
 import { services } from '@/services';
 import { MESSAGE_KINDS } from '@/services/inbox';
@@ -13,6 +14,7 @@ import { Loading, Meter, Panel, SampleTag, StatusBadge } from './ui';
 /** Main hub (GDD §16): boss card, quick play, daily rewards, notifications, season, every feature. */
 export default function HubHome() {
   const { account } = useAccount();
+  const marks = useHighlights();
   const name = account.signedIn ? ((account as { username?: string }).username ?? account.email ?? 'Player') : null;
   const data = useServiceData('hub-home', () =>
     Promise.all([
@@ -37,7 +39,7 @@ export default function HubHome() {
           <h1 style={{ marginTop: 10 }}>
             Take the <span style={{ color: 'var(--attacker)' }}>roof</span>. Hold the <span style={{ color: 'var(--defender)' }}>flag</span>.
           </h1>
-          <p>Fight as a boss and command your squad across 12 game modes: duels, team battles, siege, capture the flag, territory and more. Solo vs bots, two players on one keyboard, or online.</p>
+          <p>Fight as a boss and command your squad across 16 game modes: funny stories, duels, team battles, siege, capture the flag, territory and more. Solo vs bots, two players on one keyboard, or online.</p>
           <div className="hub-hero-actions">
             <Link href="/play" className="btn primary">⚔ Game modes</Link>
             <Link href="/online" className="btn">🌐 Play online</Link>
@@ -137,7 +139,7 @@ export default function HubHome() {
                 <Link key={f.id} href={featureHref(f)} className="hub-card hub-tile">
                   <StatusBadge status={f.status} />
                   <span className="hub-card-icon" aria-hidden="true">{f.icon}</span>
-                  <span className="hub-tile-title">{f.title}</span>
+                  <span className="hub-tile-title">{f.title} <HighlightBadge items={marks} kind="menu" id={f.id} /></span>
                   <span className="muted">{f.description}</span>
                 </Link>
               ))}

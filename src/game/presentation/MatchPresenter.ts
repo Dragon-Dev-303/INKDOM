@@ -1,3 +1,5 @@
+import { chapterOf, storyHero } from '../sim/story';
+import { storyOf } from '../story/catalog';
 import type { Sfx, SfxName } from '../audio/sfx';
 import { getMove } from '../combat/moves';
 import { baseOf, getWeapon } from '../config/weapons';
@@ -95,6 +97,12 @@ export class MatchPresenter {
     return `${this.playerLabel(state, f.owner)}'s bot`;
   }
 
+  private chapter(state: MatchState): void {
+    const c = chapterOf(state);
+    if (c) this.banner(c.title, '#F4D35E', 3200, c.sub);
+    this.sfx.play('horn');
+  }
+
   handle(state: MatchState, events: readonly GameEvent[], pal: Palette): void {
     this.fx.maxMarkers = state.config.players.length > 8 ? 9 : 28;
     for (const e of events) {
@@ -102,6 +110,7 @@ export class MatchPresenter {
         case 'COUNTDOWN': this.banner(String(e.value), '#F3F4F6', 900); this.sfx.play('countdown'); break;
         case 'MATCH_START':
           if (state.prep.left > 0) { this.banner('TRAP TIME', '#F4D35E', 1500, `${Math.ceil(state.prep.left / 60)} seconds to get ready`); this.sfx.play('horn'); break; }
+          if (state.story) { this.chapter(state); break; }
           if (state.rounds) { this.banner('ROUND 1', '#F3F4F6', 1400, state.config.rules.arms === 'RANDOM' ? 'Random weapons for everybody' : 'Buy your weapons'); this.sfx.play('countdown'); break; }
           this.banner('FIGHT!', '#F4D35E', 900); this.sfx.play('horn'); break;
         case 'ATTACK_START': {
@@ -165,6 +174,16 @@ export class MatchPresenter {
           }
           break;
         }
+        case 'STORY':
+          switch (e.action) {
+            case 'CHAPTER': this.chapter(state); break;
+            case 'FIGHT': this.sfx.play('contested'); break;
+            case 'CLEAR': this.banner('ROAD OPEN!', '#4ade80', 1200, 'Go on ➜'); this.sfx.play('doorUnlock'); break;
+            case 'BOSS': this.banner(storyOf(state.config.map)?.boss.name ?? 'BOSS', '#ef4444', 2600, 'The big boss!'); this.sfx.play('horn'); break;
+            case 'PHASE': this.banner('HE IS ANGRY NOW!', '#fb923c', 1800, `New weapon: ${getWeapon(storyHero(state).weapon).name}`); this.fx.explosion(e.x, e.y + 1.5, 1.6); this.sfx.play('explosion'); break;
+            case 'SPLAT': this.fx.word(e.x, e.y + 1.6, 'SPLAT!', '#a3e635'); this.sfx.play('bonk'); break;
+          }
+          break;
         case 'IMPACT': this.fx.impact(e.x, e.y); break;
         case 'EXPLODE': this.fx.explosion(e.x, e.y, e.r); this.sfx.play('explosion'); break;
         case 'KO': {
@@ -301,7 +320,10 @@ export class MatchPresenter {
         case 'STUCK': if (e.level >= 2) this.fx.puff(e.x, e.y); break;
         case 'MATCH_END': {
           const ms = TUNING.match.endBannerSeconds * 1000 / 0.5;
-          if (state.config.rules.objective === 'SIEGE') {
+          if (state.story) {
+            this.banner('THE END', '#F4D35E', ms, 'You beat the big boss!');
+            this.sfx.play('captured');
+          } else if (state.config.rules.objective === 'SIEGE') {
             const atk = e.winner === 'ATTACKER';
             this.banner(atk ? 'ATTACKERS WIN' : 'DEFENDERS WIN', atk ? pal.attacker : pal.defender, ms, atk ? 'FLAG CAPTURED' : 'BUILDING HELD');
             this.sfx.play(atk ? 'captured' : 'held');

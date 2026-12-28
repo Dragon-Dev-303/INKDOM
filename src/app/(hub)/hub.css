@@ -800,3 +800,6 @@ a.hub-card:hover, button.hub-card:hover { border-color: #4b5670; background: #18
 .adm-rank-n { white-space: nowrap; margin-right: -90px; }
 .adm-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; font-size: 14px; }
 .adm-match { display: grid; gap: 8px; padding: 4px 0; }
+.adm-highlights { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 20px; font-size: 14px; }
+.adm-highlights label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.adm-highlights select { width: 118px; flex: none; }

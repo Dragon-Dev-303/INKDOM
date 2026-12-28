@@ -4,7 +4,7 @@ import type { LevelDef } from './building';
 function validateFreeform(level: LevelDef): string[] {
   const errors: string[] = [];
   const heights = new Set(level.floors.map((f) => f.y));
-  const on = (x: number, y: number) => (y === 0 ? x > level.bounds.x0 && x < level.bounds.x1 : !!level.platforms?.some((p) => p.y1 === y && x > p.x0 + 0.3 && x < p.x1 - 0.3));
+  const on = (x: number, y: number) => (y === 0 ? x > level.bounds.x0 && x < level.bounds.x1 : !!level.platforms?.some((p) => p.y1 === y && x > p.x0 + 0.3 && x < p.x1 - 0.3) || level.solids.slice(3).some((p) => p.y1 === y && x > p.x0 + 0.3 && x < p.x1 - 0.3));
   for (const p of level.platforms ?? []) if (!heights.has(p.y1)) errors.push(`platform at ${p.y1} has no floor`);
   if (level.floors.some((f, i) => f.id !== i || (i > 0 && f.y <= level.floors[i - 1].y))) errors.push('floors must be sorted by height');
   for (const team of ['ATTACKER', 'DEFENDER'] as const) {

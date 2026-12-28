@@ -5,6 +5,8 @@ import type { ServerRules } from '@/game/net/protocol';
 import {
   MAX_POINT_ADJUST, NOTE_MAX, NOTE_MIN, NOTICE_MAX, PLAYER_ACTIONS, SERVER_ACTIONS, type PaymentActionId, type PlayerActionId, type ServerActionId,
 } from '@/lib/admin/rules';
+import { isHighlightLabel, type Highlights } from '@/lib/highlights';
+import { HIGHLIGHT_KEYS } from '@/lib/highlightTargets';
 import { normalizeUsername, usernameProblem } from '@/lib/usernames';
 import { oneOf, str, ValidationError } from '../validate';
 
@@ -91,6 +93,19 @@ export function parseGameSettings(b: Record<string, unknown>): ServerRules {
     closedRooms: ids(b.closedRooms, 'closedRooms', ROOM_TYPE_IDS),
     motd: str(b.motd, 'motd', NOTICE_MAX),
   };
+}
+
+/** Badges: known tabs, modes and stories with a known label. */
+export function parseHighlights(b: Record<string, unknown>): Highlights {
+  const { items } = b;
+  if (!items || typeof items !== 'object' || Array.isArray(items)) throw new ValidationError('items must be an object');
+  const out: Highlights = {};
+  for (const [key, label] of Object.entries(items)) {
+    if (!HIGHLIGHT_KEYS.has(key)) throw new ValidationError(`Unknown item: ${key.slice(0, 60)}`);
+    if (!isHighlightLabel(label)) throw new ValidationError(`Unknown badge for ${key}`);
+    out[key] = label;
+  }
+  return out;
 }
 
 export function parseServerAction(b: Record<string, unknown>): ServerAction {

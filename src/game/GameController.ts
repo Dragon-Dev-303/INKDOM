@@ -236,7 +236,7 @@ export class GameController {
       controlHints: this.hints,
       panels: this.panels,
       mouse: this.mouseOf() ?? undefined,
-      follow: this.settings.closeCamera ? this.humans : undefined,
+      follow: this.settings.closeCamera || this.state.story ? this.humans : undefined,
       emotes: this.emotes,
     });
     this.presenter.prune(nowMs);
@@ -268,7 +268,7 @@ export class GameController {
     this.logger.record(this.state, events, [moved(inputs[0]), moved(inputs[1])]);
     this.presenter.handle(this.state, events, PALETTES[this.settings.colorScheme]);
     this.presenter.tickSounds(this.state);
-    for (const e of events) if (e.type === 'KO') this.react(e.victim, e.killer);
+    for (const e of events) if (e.type === 'KO' && !this.state.story) this.react(e.victim, e.killer);
   }
 
   /** Out of play now (its avatar turns grey). */

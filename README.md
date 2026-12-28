@@ -161,7 +161,7 @@ See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) and [docs/TEST_CHECKLIST.md](do
 
 ## Game modes (0.13.0-alpha)
 
-Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (three categories, keyboard navigable), then a briefing/setup screen per mode, then the fighter select (and the bot squad select where there are bots), then a results screen with XP.
+Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (four categories, keyboard navigable), then a briefing/setup screen per mode, then the fighter select (and the bot squad select where there are bots), then a results screen with XP.
 
 | Category | Modes | Objective |
 |---|---|---|
@@ -187,6 +187,8 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 | Bot types: 14 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |
 | UI | `src/components/modes/` (select, setup, fighter and squad select, results), `src/components/online/OnlineScreen.tsx` |
 | Online protocol v2 (mode rooms, N seats, host settings, per-mode queues with CPU fill) | `src/game/net/protocol.ts`, `server/` · [docs/ONLINE.md](docs/ONLINE.md) |
+
+**Story Mode** (local, one player): `src/game/story/` holds the ten story cards (`catalog.ts`) and one script per story (chapters, weapons, fights, lines, boss). Stories 2–10 are built by `road.ts`, which turns a list of road pieces into the level, the story and the way through; story 1 has its own level, `src/game/level/lastslice.ts`. `sim/story.ts` plays it, `ai/storyBrain.ts` moves the enemies, `render/storyArt.ts` paints it. Add a story: a script like `monday.ts`, the map id in `sim/types.ts`, `level/maps.ts` and the mode's `maps`, and its card. `tests/story.test.ts` and `tests/storyRoads.test.ts` play every story from start to end.
 
 Add a mode: one entry in `registry.ts` (reuse an objective), or a new objective in `sim/objectives.ts` + AI goal in `ai/brain.ts` + drawing in `render/renderer.ts`. Add a battlefield: a `LevelDef` in `level/maps.ts` that passes `validateLevel` (tests check every map). `npm run soak -- 20 1 all` soaks every mode.
 

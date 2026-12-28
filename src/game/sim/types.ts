@@ -5,6 +5,7 @@ import type { StyleId } from '../config/styles';
 import type { ToolId } from '../config/tools';
 import type { CharacterId } from '../config/characters';
 import type { RoomTypeId } from '../config/rooms';
+import type { StoryState } from './story';
 
 /**
  * Teams. Siege uses ATTACKER (red) vs DEFENDER (blue); other modes reuse the same ids as
@@ -209,8 +210,8 @@ export type MatchPhase = 'COUNTDOWN' | 'PLAYING' | 'ENDED';
 export type Controller = 'HUMAN' | 'CPU';
 
 /** Win rules a match runs under (INKDOM_Game_Modes_Plan.md §4.3). */
-export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING' | 'ROUNDS';
-export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING', 'ROUNDS'];
+export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING' | 'ROUNDS' | 'STORY';
+export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING', 'ROUNDS', 'STORY'];
 /** Round matches: weapons are bought with money, or drawn at random every round. */
 export type ArmsRule = 'BUY' | 'RANDOM';
 export const ARMS_RULES: readonly ArmsRule[] = ['BUY', 'RANDOM'];
@@ -220,8 +221,10 @@ export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
 /** Training dummies: stand still, hold block, or fight back (easy AI). */
 export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
 export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
-export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag' | 'bridges';
-export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag', 'bridges'];
+export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag' | 'bridges' | 'lastslice'
+  | 'monday' | 'sock' | 'grandma' | 'chicken' | 'wifi' | 'homework' | 'pirate' | 'vampire' | 'gym';
+export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag', 'bridges', 'lastslice',
+  'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym'];
 export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
 
 /** One player: a boss (human or CPU) plus its squad of bots. */
@@ -414,6 +417,8 @@ export interface MatchState {
   ctf: CtfFlag[];
   /** Round matches only (sim/rounds.ts). */
   rounds: RoundState | null;
+  /** Story mode only (sim/story.ts); local games, never sent online. */
+  story?: StoryState | null;
   zones: ZoneState[];
   /** Siege doors, street to roof; empty in other modes. */
   doors: DoorState[];
@@ -470,6 +475,8 @@ export type GameEvent =
   | { type: 'HEADSHOT'; victim: number; x: number; y: number }
   /** `player` = who bought (or could not); -1 otherwise. */
   | { type: 'ROUND'; action: 'START' | 'LIVE' | 'END' | 'BOUGHT' | 'DENIED'; n: number; winner: Team | null; player: number }
+  /** `n` = chapter, fight or phase number. */
+  | { type: 'STORY'; action: 'CHAPTER' | 'FIGHT' | 'CLEAR' | 'BOSS' | 'PHASE' | 'SPLAT'; n: number; x: number; y: number }
   | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 

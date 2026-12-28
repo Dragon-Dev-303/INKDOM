@@ -11,6 +11,8 @@ import { recordPresses, resolveMove } from '../combat/resolver';
 import { floorFromY, topFloor, type LevelDef } from '../level/building';
 import { getLevel } from '../level/maps';
 import { computeAiInput, createBotMemory, dummyInput } from '../ai/brain';
+import { storyInput } from '../ai/storyBrain';
+import { chapterOf, initStory, tickStory } from './story';
 import { healAllies, isAlive, killFighter, regenHealth, regenStamina, releaseTokensFor, holdStrikes, resolveHits, spendStamina, startMove, updateComboState } from './combat';
 import { stepStunt } from './stunts';
 import { endMatch, initObjective, tickObjective, timeoutWinner } from './objectives';
@@ -241,6 +243,7 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
   initPrep(state, level);
   state.guns = initMounts(state, level);
   initRounds(state);
+  initStory(state, level);
   for (const f of fighters) {
     const at = siegeEntry(state, level, f, true);
     if (at) moveTo(f, at, level);
@@ -517,6 +520,13 @@ function applyInput(state: MatchState, f: Fighter, input: InputFrame, events: Ga
   }
 }
 
+/** The room's rules; a story chapter can change gravity and grip. */
+function roomNow(state: MatchState): RoomTypeDef {
+  const room = getRoomType(state.config.rules.room);
+  const c = chapterOf(state);
+  return c?.gravity || c?.grip ? { ...room, gravity: c.gravity ?? room.gravity, grip: c.grip ?? room.grip } : room;
+}
+
 /** One fighter's own part of a tick: presses, action timers, moves and locomotion. */
 function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: LevelDef, events: GameEvent[], playing: boolean, real = true): void {
   // Presses are recorded even during hit-stop so combos typed on hit are never lost.
@@ -539,7 +549,7 @@ function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: Le
   }
   if (f.crouching) move = { ...move, left: false, right: false, jumpPressed: false };
   const hurry = inPrep(state) && f.team === 'DEFENDER' ? PREP.speed : 1;
-  updateLocomotion(solidView(state, level), f, move, state.tick, events, (n) => ladderOpen(state, level, f, n), state.tick < (walletOf(state, f)?.hasteUntil ?? 0) ? SHOP.haste * hurry : hurry, getRoomType(state.config.rules.room));
+  updateLocomotion(solidView(state, level), f, move, state.tick, events, (n) => ladderOpen(state, level, f, n), state.tick < (walletOf(state, f)?.hasteUntil ?? 0) ? SHOP.haste * hurry : hurry, roomNow(state));
   pullTrigger(state, f, isAlive(f) && playing ? input : EMPTY_INPUT, events, real);
   tickReload(f, state.tick);
   regenStamina(f, state.tick);
@@ -600,6 +610,7 @@ export function stepMatch(
     if (!playing) return EMPTY_INPUT;
     if (f.isBoss && !isAiControlled(state, f)) return playerInputs[f.playerIndex] ?? EMPTY_INPUT;
     if (trainingTeam && f.team !== trainingTeam && rules.dummy !== 'FIGHT') return dummyInput(state, f, rules.dummy);
+    if (state.story) return storyInput(state, f, level);
     // Free-form maps and rooms without bots: a player who lost the connection just stands there.
     if (level.freeform || rules.noBots || (prep && f.team === 'ATTACKER') || roundFrozen(state)) return EMPTY_INPUT;
     return computeAiInput(state, f, level, events);
@@ -697,6 +708,7 @@ export function stepMatch(
     tickDoors(state, level, events);
     tickObjective(state, level, events, firstEvent);
     tickRounds(state, events, firstEvent, (f) => respawnFighter(state, f, level, events));
+    tickStory(state, level, events, firstEvent, (type) => addBot(state, 1, type, level));
     if (state.phase === 'PLAYING' && !state.rounds && rules.timerSeconds > 0) {
       state.timeLeftTicks = Math.max(0, state.timeLeftTicks - 1);
       if (state.timeLeftTicks % 60 === 0) {

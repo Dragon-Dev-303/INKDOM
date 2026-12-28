@@ -11,6 +11,7 @@ import {
   AI_LEVELS, ARMS_RULES, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
   type BladeRule, type MapId, type MatchConfig, type ObjectiveKind, type Team, type WeaponId,
 } from '../sim/types';
+import { storyOf } from '../story/catalog';
 import { getMode } from './registry';
 import type { ModeChoices, ModeDef, SlotChoice } from './types';
 
@@ -40,12 +41,14 @@ export const OBJECTIVE_INFO: Record<ObjectiveKind, ObjectiveInfo> = {
   CTF: { label: 'Capture the Flag', unit: 'captures', scoreLimits: [1, 3, 5], defaultScore: 3, teamCounts: [2], allowUnlimited: false },
   TERRITORY: { label: 'Territory', unit: 'points', scoreLimits: [100, 150, 250], defaultScore: 150, teamCounts: [2], allowUnlimited: false },
   ROUNDS: { label: 'Rounds', unit: 'rounds', scoreLimits: [3, 5, 8, 13], defaultScore: 5, teamCounts: [2], allowUnlimited: false },
+  STORY: { label: 'Story', unit: 'KOs', scoreLimits: [], defaultScore: 0, teamCounts: [2], allowUnlimited: true },
   TRAINING: { label: 'Training', unit: 'KOs', scoreLimits: [], defaultScore: 0, teamCounts: [2], allowUnlimited: true },
 };
 
 /** Can this map host the objective? */
 export function mapSupports(map: MapId, objective: ObjectiveKind, teamCount: number): boolean {
   const L = getLevel(map);
+  if (objective === 'STORY' || storyOf(map)) return objective === 'STORY' && !!storyOf(map);
   if (L.siegeOnly && objective !== 'SIEGE') return false;
   if (teamCount > 2 && !(L.spawns.EMERALD?.length && L.spawns.AMBER?.length)) return false;
   switch (objective) {
@@ -85,7 +88,7 @@ export function optionsFor(mode: ModeDef, c: Pick<ModeChoices, 'objective' | 'te
   const teamCounts = mode.teamCounts.filter((n) => info.teamCounts.includes(n));
   const teamCount = teamCounts.includes(c.teamCount) ? c.teamCount : teamCounts[0] ?? 2;
   const durations = custom && c.objective === 'ROUNDS' ? [60, 90, 120] : mode.durations.filter((d) => d > 0 || info.allowUnlimited);
-  const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING';
+  const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING' || c.objective === 'STORY';
   return {
     objectives: mode.objectives,
     maps: mode.maps.filter((m) => mapSupports(m, c.objective, teamCount)),
@@ -252,7 +255,7 @@ function bladesOnly(config: MatchConfig, blades: BladeRule): MatchConfig {
 function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
   const teams = slotTeams(c.teamCount, c.slotsPerTeam);
   const training = c.objective === 'TRAINING';
-  const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING';
+  const fixedScore = c.objective === 'SIEGE' || c.objective === 'TRAINING' || c.objective === 'STORY';
   return {
     mode: mode.id,
     map: c.map,
@@ -260,7 +263,7 @@ function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
       const s = c.slots[i] ?? CPU_SLOT;
       // Training: the trainee fights alone; the bots are the dummies' squad.
       const bots = c.noBots ? 0 : c.objective === 'SIEGE' ? siegeBots(c.slotsPerTeam) : training && s.controller === 'HUMAN' ? 0 : c.bots;
-      return { team, weapon: s.weapon, controller: s.controller, bots, ...(s.character ? { character: s.character } : {}), ...(s.style ? { style: s.style } : {}), ...(s.squad && bots ? { squad: s.squad } : {}), ...(s.tools && !training ? { tools: s.tools } : {}) };
+      return { team, weapon: s.weapon, controller: s.controller, bots, ...(s.character ? { character: s.character } : {}), ...(s.style ? { style: s.style } : {}), ...(s.squad && bots ? { squad: s.squad } : {}), ...(s.tools && !training && c.objective !== 'STORY' ? { tools: s.tools } : {}) };
     }),
     rules: {
       objective: c.objective,
@@ -289,7 +292,7 @@ export function drawFighters(config: MatchConfig, random: () => number = Math.ra
   const drawn = {
     ...config,
     players: config.players.map((p) => {
-      if (training && p.controller === 'CPU') return p;
+      if ((training || config.rules.objective === 'STORY') && p.controller === 'CPU') return p;
       if (p.bots > 0 && !p.squad) p = { ...p, squad: p.controller === 'CPU' ? drawSquad(random) : [...DEFAULT_SQUAD] };
       if (p.character) return p;
       const free = CHARACTER_IDS.filter((id) => !used.has(id));
@@ -300,7 +303,7 @@ export function drawFighters(config: MatchConfig, random: () => number = Math.ra
     }),
   };
   // CPU bosses also bring a fighting method and tools from the shop.
-  return { ...drawn, players: drawn.players.map((p) => (training || config.rules.blades || p.controller !== 'CPU' ? p : {
+  return { ...drawn, players: drawn.players.map((p) => (training || config.rules.objective === 'STORY' || config.rules.blades || p.controller !== 'CPU' ? p : {
     ...p,
     style: p.style ?? STYLE_IDS[Math.min(STYLE_IDS.length - 1, Math.floor(random() * STYLE_IDS.length))],
     tools: p.tools ?? drawLoadout(random, config.rules.objective, p.team),

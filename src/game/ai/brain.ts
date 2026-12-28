@@ -420,17 +420,9 @@ function watchStep(state: MatchState, f: Fighter, level: LevelDef, input: InputF
   }
 }
 
-function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
-  const mem = (state.bots[f.id] ??= createBotMemory());
-  const input: InputFrame = { ...EMPTY_INPUT };
+/** What a fighter in the middle of something does: go on with a combo, stay down, keep blocking. Null = free. */
+function midAction(state: MatchState, f: Fighter, mem: BotMemory, input: InputFrame, level: LevelDef): InputFrame | null {
   const tick = state.tick;
-
-  if (!isAlive(f)) {
-    if (mem.fsm !== 'DEAD') { mem.fsm = 'DEAD'; releaseTokensFor(state, f.id); mem.targetId = -1; }
-    return input;
-  }
-  if (mem.fsm === 'DEAD') { mem.fsm = 'RESPAWN'; resetStuck(mem, tick); }
-
   // Mid-combo: feed the next button of the routine when the chain window opens.
   if (f.action === 'ATTACK' && mem.routineStep < mem.routine.length && inChainWindow(f)) {
     press(input, mem.routine[mem.routineStep++]);
@@ -445,6 +437,39 @@ function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent
   mem.routineStep = 0;
   if (tick < mem.duckUntil && f.mode === 'GROUND') { if (!nearDescent(level, f)) input.down = true; return input; }
   if (tick < mem.blockUntil) { input.block = true; input.down = mem.blockLow; return input; }
+  return null;
+}
+
+/** Fight this one opponent and nothing else: no orders and no way-finding (ai/storyBrain.ts). */
+export function engage(state: MatchState, f: Fighter, target: Fighter, mem: BotMemory, level: LevelDef): InputFrame {
+  const input: InputFrame = { ...EMPTY_INPUT };
+  const busy = midAction(state, f, mem, input, level);
+  if (busy) return busy;
+  const decide = state.tick >= mem.nextDecisionTick;
+  if (decide) mem.nextDecisionTick = state.tick + AI.decisionInterval;
+  if (decide && f.mode === 'GROUND' && dodgeFire(state, f, mem, input)) return input;
+  if (mem.targetId !== target.id) {
+    const sk = skill(state, f);
+    mem.targetId = target.id;
+    mem.reactionReadyTick = state.tick + randomInt(state, sk.reactionMin, sk.reactionMax);
+  }
+  mem.fsm = 'ATTACK';
+  return fightInput(state, f, target, mem, decide, input, level);
+}
+
+function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
+  const mem = (state.bots[f.id] ??= createBotMemory());
+  const input: InputFrame = { ...EMPTY_INPUT };
+  const tick = state.tick;
+
+  if (!isAlive(f)) {
+    if (mem.fsm !== 'DEAD') { mem.fsm = 'DEAD'; releaseTokensFor(state, f.id); mem.targetId = -1; }
+    return input;
+  }
+  if (mem.fsm === 'DEAD') { mem.fsm = 'RESPAWN'; resetStuck(mem, tick); }
+
+  const busy = midAction(state, f, mem, input, level);
+  if (busy) return busy;
 
   if (gunnerInput(state, level, f, input)) { mem.fsm = 'ATTACK'; resetStuck(mem, tick); return input; }
 

@@ -2,6 +2,16 @@ import type { AABB, MapId, Vec2 } from '../sim/types';
 import { CASTLE, HOTEL, OFFICE, SKYSCRAPER, WAREHOUSE } from './buildings';
 import { BRIDGES } from './bridges';
 import { SKYFLAG } from './skyflag';
+import { LASTSLICE } from './lastslice';
+import { MONDAY } from '../story/monday';
+import { SOCK } from '../story/sock';
+import { GRANDMA } from '../story/grandma';
+import { CHICKEN } from '../story/chicken';
+import { WIFI } from '../story/wifi';
+import { HOMEWORK } from '../story/homework';
+import { PIRATE } from '../story/pirate';
+import { VAMPIRE } from '../story/vampire';
+import { GYM } from '../story/gym';
 import { BUILDING, type LevelDef, type NavEdge, type NavNode } from './building';
 
 /**
@@ -214,10 +224,12 @@ export const CITY: LevelDef = {
   labelX: 26.6,
 };
 
+/** Every battlefield. */
 export const MAPS: Record<MapId, LevelDef> = {
   tower: BUILDING, arena: ARENA, foundry: FOUNDRY, city: CITY,
   office: OFFICE, hotel: HOTEL, warehouse: WAREHOUSE, castle: CASTLE, skyscraper: SKYSCRAPER,
-  skyflag: SKYFLAG, bridges: BRIDGES,
+  skyflag: SKYFLAG, bridges: BRIDGES, lastslice: LASTSLICE,
+  monday: MONDAY.level, sock: SOCK.level, grandma: GRANDMA.level, chicken: CHICKEN.level, wifi: WIFI.level, homework: HOMEWORK.level, pirate: PIRATE.level, vampire: VAMPIRE.level, gym: GYM.level,
 };
 
 /** Siege buildings, in the order they are offered. */

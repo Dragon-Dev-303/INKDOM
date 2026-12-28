@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { featureHref, featuresByGroup, navFeatureForPath, STATUS_LABELS } from '@/features/registry';
+import { HighlightBadge, useHighlights } from '@/components/Highlight';
 import { useAccount } from '@/lib/account/AccountContext';
 
 const GROUPS = featuresByGroup();
@@ -10,6 +11,7 @@ const ADMIN_GROUPS = featuresByGroup({ includeAdmin: true });
 
 /** Grouped navigation generated from the feature registry (admin entries only for admins). */
 export function NavList({ activeId, onNavigate, isAdmin = false }: { activeId: string | null; onNavigate?: () => void; isAdmin?: boolean }) {
+  const marks = useHighlights();
   return (
     <div className="hub-nav">
       {(isAdmin ? ADMIN_GROUPS : GROUPS).map((g) => (
@@ -28,6 +30,7 @@ export function NavList({ activeId, onNavigate, isAdmin = false }: { activeId: s
                   >
                     <span className="hub-nav-icon" aria-hidden="true">{f.icon}</span>
                     <span className="hub-nav-title">{f.title}</span>
+                    <HighlightBadge items={marks} kind="menu" id={f.id} />
                     {f.status === 'planned' && (
                       <span className={`hub-badge hub-badge-${f.status}`}>{STATUS_LABELS[f.status]}</span>
                     )}

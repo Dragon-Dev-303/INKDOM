@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Tabs } from '../hub/Tabs';
 import { HubPage } from '../hub/ui';
+import HighlightsTab from './HighlightsTab';
 import OverviewTab from './OverviewTab';
 import PaymentsTab from './PaymentsTab';
 import PlayersTab from './PlayersTab';
@@ -11,7 +12,7 @@ import ServerTab from './ServerTab';
 import SettingsTab from './SettingsTab';
 import StatsTab from './StatsTab';
 
-export type AdminTab = 'overview' | 'stats' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'audit';
+export type AdminTab = 'overview' | 'stats' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'highlights' | 'audit';
 const TABS: { id: AdminTab; label: string }[] = [
   { id: 'overview', label: '📊 Overview' },
   { id: 'stats', label: '📈 Statistics' },
@@ -21,6 +22,7 @@ const TABS: { id: AdminTab; label: string }[] = [
   { id: 'feedback', label: '📝 Feedback' },
   { id: 'server', label: '🌐 Live server' },
   { id: 'settings', label: '🎛️ Game settings' },
+  { id: 'highlights', label: '✨ Highlights' },
   { id: 'audit', label: '📜 Audit log' },
 ];
 const isTab = (v: string | null): v is AdminTab => TABS.some((t) => t.id === v);
@@ -53,6 +55,7 @@ export default function AdminScreen({ adminEmail }: { adminEmail: string }) {
         {tab === 'feedback' && <FeedbackTab />}
         {tab === 'server' && <ServerTab />}
         {tab === 'settings' && <SettingsTab />}
+        {tab === 'highlights' && <HighlightsTab />}
         {tab === 'audit' && <AuditTab />}
       </Tabs>
     </HubPage>

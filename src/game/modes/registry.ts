@@ -9,12 +9,29 @@ import type { ModeCategory, ModeDef, ModeId } from './types';
 const MIN = 60;
 
 export const MODE_CATEGORIES: Record<ModeCategory, { title: string; subtitle: string; order: number }> = {
+  STORY: { title: 'Story Mode', subtitle: 'Long roads, silly people, one big boss at the end.', order: -1 },
   QUICK: { title: 'Quick Play', subtitle: 'Fast fights. Jump in, score KOs, get out.', order: 0 },
   STRATEGIC: { title: 'Strategic Warfare', subtitle: 'Objectives, squads and map control.', order: 1 },
   PRACTICE: { title: 'Practice & Custom', subtitle: 'Sharpen your combos or build your own battle.', order: 2 },
 };
 
 export const MODES: readonly ModeDef[] = [
+  // ---------------- Story ----------------
+  {
+    id: 'story', category: 'STORY', title: 'Story Mode', glyph: '📖',
+    tagline: 'Ten funny adventures, ten silly bosses. Who stole your pizza?',
+    description: 'Walk, climb and fall through a long story. The world and your weapon change in every chapter, everybody has something to say, and a big boss waits at the end.',
+    objectives: ['STORY'], teamCounts: [2], slotsPerTeam: [1], bots: [0],
+    maps: ['lastslice', 'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym'],
+    durations: [0], defaultDuration: 0,
+    scoreLimits: [], defaultScore: 0, koPoints: { boss: 5, bot: 1 },
+    aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 1 },
+    online: null,
+    rules: ['Go right. Beat everybody who blocks the road and it opens again.', 'Every chapter gives you another weapon.', 'KO? You stand up again at the last checkpoint.'],
+    victory: 'Beat the big boss at the end of the road.',
+    rewards: { win: 120, loss: 20, draw: 20, perKo: 3, perScore: 0, perMinute: 2, maxPerMatch: 260 },
+    ranked: true,
+  },
   // ---------------- Quick Play ----------------
   {
     id: 'duel', category: 'QUICK', title: '1v1 Duel', glyph: '⚔',
