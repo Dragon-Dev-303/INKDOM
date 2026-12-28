@@ -1,4 +1,4 @@
-/* Inkdom looks like its own battles: ink outlines, flat colours, stickers and paper (see docs/DESIGN.md). */
+/* Stikaboom looks like its own battles: ink outlines, flat colours, stickers and paper (see docs/DESIGN.md). */
 :root {
   --ink: #0b0d12;
   --paper: #fff7e3;
@@ -472,6 +472,6 @@ html[data-intro] .intro { display: block; }
 .intro.out { animation: intro-off 0.18s ease-in 0.44s forwards; }
 @keyframes intro-off { to { clip-path: inset(0 0 0 100%); } }
 @media (max-width: 640px) {
-  .intro-logo { top: 64px; left: 0; right: 0; text-align: center; font-size: 74px; }
+  .intro-logo { top: 84px; left: 0; right: 0; text-align: center; font-size: min(15vw, 74px); }
   .intro-load { bottom: 34px; }
 }

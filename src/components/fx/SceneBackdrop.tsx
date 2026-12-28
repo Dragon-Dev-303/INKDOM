@@ -1,5 +1,5 @@
 /**
- * The night city of Inkdom behind every menu: sky, moon, two rows of houses, lit windows, a helicopter
+ * The night city of Stikaboom behind every menu: sky, moon, two rows of houses, lit windows, a helicopter
  * with a searchlight. Plain SVG that the browser draws once; only a few parts move, by transform or opacity.
  */
 function noise(seed: number) {

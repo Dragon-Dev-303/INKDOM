@@ -39,7 +39,7 @@ export default function StorySelect({ career, ai, onAi, onPlay, onBack }: {
       <div className={css.inner} ref={ref}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← MODES</button>
-          <span className={css.wordmark}><span className={css.atk}>INK</span><span className={css.def}>DOM</span></span>
+          <span className={css.wordmark}><span className={css.atk}>STIKA</span><span className={css.def}>BOOM</span></span>
           <span className={css.spacer} />
           <CareerStrip career={career} />
         </header>

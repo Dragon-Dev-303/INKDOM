@@ -229,7 +229,7 @@ export default function ModeSetup({ mode, choices, career, onChange, onNext, onB
       <div className={css.inner}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← MODES</button>
-          <span className={css.wordmark}><span className={css.atk}>INK</span><span className={css.def}>DOM</span></span>
+          <span className={css.wordmark}><span className={css.atk}>STIKA</span><span className={css.def}>BOOM</span></span>
           <span className={css.spacer} />
           <CareerStrip career={career} />
         </header>

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { senderName } from '@/lib/brand';
 import { services } from '@/services';
 import type { InboxData, InboxMessage, MessageKind } from '@/meta/types';
 import { fmtDateTime, fmtRelative } from './format';
@@ -67,7 +68,7 @@ function Inbox({ data, reload }: { data: InboxData; reload: () => void }) {
                     <span aria-hidden="true" style={{ fontSize: 18 }}>{MESSAGE_KINDS[m.kind].icon}</span>
                     <span className="hub-msg-body">
                       <span className="hub-msg-subject">{m.read_at ? '' : <span className="sr-unread">Unread: </span>}{m.subject}</span>
-                      <span className="hub-msg-meta">{m.from_name}{now ? ` · ${fmtRelative(m.created_at, now)}` : ''}</span>
+                      <span className="hub-msg-meta">{senderName(m.from_name)}{now ? ` · ${fmtRelative(m.created_at, now)}` : ''}</span>
                     </span>
                   </button>
                 </li>
@@ -91,7 +92,7 @@ function Inbox({ data, reload }: { data: InboxData; reload: () => void }) {
           <Panel title={open?.subject ?? 'No message selected'} icon={open ? MESSAGE_KINDS[open.kind].icon : '✉'}>
             {open ? (
               <article aria-live="polite">
-                <div className="hub-row" style={{ marginBottom: 10 }}><Chip>{MESSAGE_KINDS[open.kind].label}</Chip><span className="muted small">From {open.from_name} · {fmtDateTime(open.created_at)}</span></div>
+                <div className="hub-row" style={{ marginBottom: 10 }}><Chip>{MESSAGE_KINDS[open.kind].label}</Chip><span className="muted small">From {senderName(open.from_name)} · {fmtDateTime(open.created_at)}</span></div>
                 <p style={{ lineHeight: 1.6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{open.body}</p>
                 <div className="hub-row">
                   {open.action_href && <Link href={open.action_href} className="btn primary small">{open.action_label}</Link>}

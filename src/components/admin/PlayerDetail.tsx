@@ -200,7 +200,7 @@ export default function PlayerDetail({ id }: { id: string }) {
         </ConfirmDialog>
       )}
       {dialog?.kind === 'mail' && (
-        <ConfirmDialog title={`Write to ${name}`} confirmLabel="Send" effect="The message comes from “Inkdom”. They cannot answer it."
+        <ConfirmDialog title={`Write to ${name}`} confirmLabel="Send" effect="The message comes from “Stikaboom”. They cannot answer it."
           onConfirm={async () => { const r = await adminPost('/api/admin/message', { player: p.user_id, ...mail }); if (!r.ok) return r.error; setResult({ ok: true, text: 'Message sent.' }); reload(); return null; }}
           onClose={() => setDialog(null)}>
           <div className="field"><label htmlFor="adm-ms">Subject</label><input id="adm-ms" className="input" maxLength={100} value={mail.subject} onChange={(e) => setMail({ ...mail, subject: e.target.value })} /></div>

@@ -1,4 +1,4 @@
-# Inkdom game server (Node WebSocket). Build from the repo root:
+# Stikaboom game server (Node WebSocket). Build from the repo root:
 #   docker build -f server/Dockerfile -t inkdom-game .
 FROM node:22-slim
 WORKDIR /app

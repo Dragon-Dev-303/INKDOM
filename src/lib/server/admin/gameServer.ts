@@ -28,7 +28,8 @@ export type GameServerResult<T> = { ok: true; data: T } | { ok: false; status: n
 export async function callGameServer<T = Record<string, unknown>>(path: string, body?: Record<string, unknown>, fetchImpl: typeof fetch = fetch): Promise<GameServerResult<T>> {
   const base = gameServerAdminBase();
   const token = process.env.ADMIN_API_TOKEN;
-  if (!base || !token) return { ok: false, status: 503, error: 'Game server admin API is not configured (ADMIN_API_TOKEN and GAME_SERVER_ADMIN_URL)' };
+  if (!base) return { ok: false, status: 503, error: 'The online game server is not connected yet, so online matches do not work. Host it (docs/ONLINE.md, Deploy), then set NEXT_PUBLIC_GAME_SERVER_URL on the website.' };
+  if (!token) return { ok: false, status: 503, error: 'The admin page has no key for the game server. Set the same ADMIN_API_TOKEN on the website and on the game server.' };
   try {
     const res = await fetchImpl(`${base}${path}`, {
       method: body ? 'POST' : 'GET',

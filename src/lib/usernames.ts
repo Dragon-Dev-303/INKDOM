@@ -1,6 +1,6 @@
 /** Username rules shared by the sign-up form and the server (INKDOM_v2_Plan.md §5). */
 export const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
-const RESERVED = new Set(['admin', 'administrator', 'inkdom', 'support', 'moderator', 'mod', 'system', 'root', 'cpu', 'player', 'null', 'undefined']);
+const RESERVED = new Set(['admin', 'administrator', 'inkdom', 'stikaboom', 'support', 'moderator', 'mod', 'system', 'root', 'cpu', 'player', 'null', 'undefined']);
 
 export function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();

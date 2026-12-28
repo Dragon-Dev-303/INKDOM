@@ -54,7 +54,7 @@ export function HomeScreen(props: {
           {a.signedIn ? <>◆ {(a.balance ?? 0).toLocaleString('en-US')} <span className="muted">· {a.email}</span></> : 'Sign in'}
         </button>
       )}
-      <h1 className="title"><span className="atk">INK</span><span className="def">DOM</span></h1>
+      <h1 className="title"><span className="atk">STIKA</span><span className="def">BOOM</span></h1>
       <p className="subtitle">Beta</p>
       {props.touchOnly && <div className="notice">This beta needs a desktop keyboard (two players share one keyboard).</div>}
       <div className="menu">

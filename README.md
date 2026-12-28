@@ -1,4 +1,4 @@
-# Inkdom (Beta MVP)
+# Stikaboom (Beta MVP)
 
 A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a building (six to choose from, 3 to 8 floors). Every floor is closed by a door: attackers smash the front door, and each inner door unlocks only when every defender on that floor is down. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
 

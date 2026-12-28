@@ -4,7 +4,7 @@ import CityScreen from '@/components/hub/CityScreen';
 import { Loading } from '@/components/hub/ui';
 import { worldDef } from '@/meta/world';
 
-export const metadata: Metadata = { title: 'City · Inkdom' };
+export const metadata: Metadata = { title: 'City · Stikaboom' };
 
 type Params = Promise<{ id: string }>;
 

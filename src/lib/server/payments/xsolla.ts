@@ -102,7 +102,7 @@ export async function createXsollaPayment(req: XsollaTokenRequest, fetchImpl: ty
       },
       purchase: {
         checkout: { amount: Number((req.priceCents / 100).toFixed(2)), currency },
-        description: { value: `${req.points} Inkdom Points` },
+        description: { value: `${req.points} Stikaboom Points` },
       },
     };
   }

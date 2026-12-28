@@ -54,13 +54,13 @@ export async function createPayPalOrder(req: PayPalOrderRequest, fetchImpl: type
         reference_id: req.paymentId,
         custom_id: req.paymentId,
         invoice_id: req.paymentId,
-        description: `${req.points} Inkdom Points (in-game currency, no cash value)`,
+        description: `${req.points} Stikaboom Points (in-game currency, no cash value)`,
         amount: { currency_code: req.currency.toUpperCase(), value: (req.priceCents / 100).toFixed(2) },
       }],
       payment_source: {
         paypal: {
           experience_context: {
-            brand_name: process.env.PAYPAL_BRAND_NAME || 'Inkdom',
+            brand_name: process.env.PAYPAL_BRAND_NAME || 'Stikaboom',
             shipping_preference: 'NO_SHIPPING',
             user_action: 'PAY_NOW',
             return_url: req.returnUrl,

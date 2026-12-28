@@ -72,7 +72,7 @@ export default function ToolSelect({ mode, choices, onPick, onStart, onBack }: {
       <div className={css.inner} ref={gridRef}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← BACK</button>
-          <span className={css.wordmark}><span className={css.atk}>INK</span><span className={css.def}>DOM</span></span>
+          <span className={css.wordmark}><span className={css.atk}>STIKA</span><span className={css.def}>BOOM</span></span>
           <span className={css.spacer} />
           <span className={css.kicker}>{mode.title}</span>
         </header>

@@ -73,7 +73,7 @@ for (let i = 0; !(await up(`http://127.0.0.1:${WEB}/online`)) || !(await up(`htt
   await new Promise((r) => setTimeout(r, 500));
 }
 console.log(`
-  INKDOM is running on your network.
+  STIKABOOM is running on your network.
 
   Everyone (this computer too) opens:   ${url}/online
 ${ips.slice(1).map((ip) => `  If that does not open, try:           http://${ip}:${WEB}/online\n`).join('')}

@@ -1,4 +1,4 @@
-# Inkdom: controls and combos
+# Stikaboom: controls and combos
 
 Keys can be changed in **Settings → Controls**. Fwd/Back are relative to the way your fighter faces.
 

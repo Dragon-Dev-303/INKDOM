@@ -1,3 +1,5 @@
+import { senderName } from '@/lib/brand';
+import { usernameProblem } from '@/lib/usernames';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -139,5 +141,16 @@ describe('guided lessons', () => {
     play(1, { down: true });
     expect(coach.snapshot).toEqual(['run', 'jump', 'crouch']);
     expect(coach.finished).toBe(false);
+  });
+});
+
+describe('brand', () => {
+  it('shows the current name for messages the database signed with the first one', () => {
+    expect(senderName('Inkdom')).toBe('Stikaboom');
+    expect(senderName('Ann')).toBe('Ann');
+  });
+  it('keeps both names reserved, so nobody can pose as the game', () => {
+    expect(usernameProblem('Stikaboom')).toBe('That name is reserved');
+    expect(usernameProblem('inkdom')).toBe('That name is reserved');
   });
 });

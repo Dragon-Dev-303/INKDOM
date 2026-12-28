@@ -1,5 +1,5 @@
 @echo off
-title Inkdom - home network game
+title Stikaboom - home network game
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

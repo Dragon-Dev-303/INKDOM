@@ -7,7 +7,7 @@ import { bodyFont, displayFont } from './fonts';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Inkdom',
+  title: 'Stikaboom',
   description: 'Stickman building sieges: fight as a boss, command a squad, capture the rooftop flag. Local and online.',
 };
 

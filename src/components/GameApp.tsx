@@ -244,7 +244,7 @@ export default function GameApp() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `inkdom-match-${log.seed}.json`;
+    a.download = `stikaboom-match-${log.seed}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -404,7 +404,7 @@ function GameView(props: {
 
   return (
     <>
-      <canvas ref={canvasRef} className="game-canvas" aria-label="Inkdom battle" />
+      <canvas ref={canvasRef} className="game-canvas" aria-label="Stikaboom battle" />
       {coach && <LessonPanel coach={coach} onNext={props.onLesson} />}
       {ctrl && !props.paused && (
         <AvatarBar board={ctrl.emotes} isDown={(slot) => ctrl.isDown(slot)} onEmote={(slot, id) => ctrl.emote(slot, id)}
