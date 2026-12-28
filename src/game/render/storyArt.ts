@@ -1,3 +1,4 @@
+import { font } from './fonts';
 import type { LevelDef } from '../level/building';
 import type { AABB } from '../sim/types';
 import type { Bubble } from '../sim/story';
@@ -345,7 +346,7 @@ export function drawBubble(ctx: C2D, w: number, b: Bubble, tick: number, x: numb
   if (alpha <= 0 || pop <= 0) return;
   const icon = fs * 2;
   ctx.save();
-  ctx.font = `700 ${fs}px system-ui, sans-serif`;
+  ctx.font = font(700, fs);
   const lines = wrap(ctx, b.text, fs * 15);
   const tw = Math.max(...lines.map((l) => ctx.measureText(l).width || 0));
   const bw = tw + icon + fs * 1.7;
@@ -382,7 +383,7 @@ export function drawBubble(ctx: C2D, w: number, b: Bubble, tick: number, x: numb
   ctx.fillStyle = '#111827';
   // Lively faces.
   ctx.fillText(b.face, l + icon * 0.5 + fs * 0.45, (t + d) / 2 + Math.sin(age / 7) * fs * 0.12);
-  ctx.font = `700 ${fs}px system-ui, sans-serif`;
+  ctx.font = font(700, fs);
   ctx.textAlign = 'left';
   lines.forEach((line, i) => ctx.fillText(line, l + icon + fs * 0.9, (t + d) / 2 + (i - (lines.length - 1) / 2) * fs * 1.25));
   ctx.restore();

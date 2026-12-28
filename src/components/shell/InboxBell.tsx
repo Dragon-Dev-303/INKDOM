@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { GameIcon } from '@/components/fx/GameIcon';
 import { useNow, useService } from '@/components/hub/hooks';
 import { useAccount } from '@/lib/account/AccountContext';
 import { services } from '@/services';
@@ -20,7 +21,7 @@ export function InboxBell() {
   const n = res.status === 'ready' ? res.data.unread : 0;
   return (
     <Link href="/inbox" className="hub-icon-btn" aria-label={n ? `Inbox, ${n} unread` : 'Inbox'}>
-      <span aria-hidden="true">📬</span>
+      <GameIcon name="mail" size={28} />
       {n > 0 && <span className="hub-dot-count" aria-hidden="true">{n}</span>}
     </Link>
   );

@@ -6,6 +6,8 @@ import { fmtDuration, OBJECTIVE_INFO } from '@/game/modes/build';
 import { modesByCategory } from '@/game/modes/registry';
 import type { ModeCategory, ModeDef, ModeId } from '@/game/modes/types';
 import { HighlightBadge, useHighlights } from '@/components/Highlight';
+import ModeArt from '@/components/fx/ModeArt';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
 export const BAND_COLOR: Record<ModeCategory, string> = {
@@ -86,9 +88,10 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
   const marks = useHighlights();
   return (
     <div className={css.stage}>
+      <SceneBackdrop />
       <div className={css.inner} ref={ref}>
         <header className={css.header}>
-          <button className={css.back} onClick={onBack}>← HUB</button>
+          <button className={css.back} onClick={onBack}>← LOBBY</button>
           <span className={css.wordmark}><span className={css.atk}>INK</span><span className={css.def}>DOM</span></span>
           <span className={css.spacer} />
           <CareerStrip career={career} />
@@ -118,7 +121,7 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
                     onClick={() => onPick(m.id)}
                     aria-label={`${m.title}: ${m.tagline}`}
                   >
-                    <span className={css.glyph} aria-hidden="true">{m.glyph}</span>
+                    <span className={css.scene}><ModeArt scene={m.id} /></span>
                     <span className={css.cardTop}>
                       <HighlightBadge items={marks} kind="mode" id={m.id} />
                       {m.online ? <span className={`${css.badge} ${css.badgeOnline}`}>Online{m.online.quick ? '' : ' rooms'}</span> : <span className={`${css.badge} ${css.badgeLocal}`}>Local</span>}

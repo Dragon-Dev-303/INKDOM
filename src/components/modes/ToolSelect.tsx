@@ -8,6 +8,7 @@ import type { ModeChoices, ModeDef } from '@/game/modes/types';
 import { TEAM_CSS_VAR } from '@/game/sim/teams';
 import type { ObjectiveKind, Team } from '@/game/sim/types';
 import { BAND_COLOR, useCardGrid } from './ModeSelect';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
 /** Shelf of battle tools for one player, paid from the starting coins. */
@@ -67,6 +68,7 @@ export default function ToolSelect({ mode, choices, onPick, onStart, onBack }: {
   const keys = DEFAULT_BINDINGS[humans.length > 1 ? (humans.indexOf(active) === 1 ? 'localP2' : 'localP1') : 'solo'];
   return (
     <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category] } as CSSProperties}>
+      <SceneBackdrop />
       <div className={css.inner} ref={gridRef}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← BACK</button>

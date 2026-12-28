@@ -2,23 +2,23 @@
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 10px; }
 .card {
   appearance: none; display: flex; flex-direction: column; padding: 0; overflow: hidden; text-align: left; cursor: pointer;
-  background: #10141d; border: 2px solid #2b3242; border-radius: 12px; color: var(--text); font: inherit;
+  background: var(--well); border: 4px solid var(--ink); border-radius: 18px; color: var(--text); font: inherit;
   transition: transform 0.15s, border-color 0.15s;
 }
-.card:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--room); }
+.card:hover:not(:disabled) { transform: translateY(-5px) rotate(-1deg); }
 .card:focus-visible { outline: 2px solid var(--room); outline-offset: 2px; }
-.card[aria-pressed='true'] { border-color: var(--room); box-shadow: 0 0 0 1px var(--room), 0 6px 22px -8px var(--room); }
+.card[aria-pressed='true'] { box-shadow: 0 0 0 4px var(--room); }
 .card:disabled { cursor: not-allowed; }
 .card:disabled:not([aria-pressed='true']) { opacity: 0.45; }
-.art { position: relative; display: block; height: 84px; overflow: hidden; background-size: cover; }
+.art { position: relative; display: block; height: 92px; border-bottom: 3px solid var(--ink); overflow: hidden; background-size: cover; }
 .icon { position: absolute; right: 8px; bottom: 4px; font-size: 30px; line-height: 1.2; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6)); }
 .body { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 11px; }
-.name { font-size: 15px; font-weight: 900; color: var(--room); line-height: 1.2; }
+.name { font-family: var(--font-display); font-size: 18px; color: var(--room); line-height: 1.2; }
 .tag { font-size: 12px; line-height: 1.35; color: var(--muted); }
-.rules { margin-top: 10px; padding: 10px 14px; border-left: 3px solid var(--room); background: #10141d; border-radius: 0 10px 10px 0; font-size: 13px; }
-.rules ul { margin: 4px 0 0; padding-left: 18px; color: #d1d5db; }
+.rules { margin-top: 10px; padding: 10px 14px; border-left: 3px solid var(--room); background: var(--well); border-radius: 0 10px 10px 0; font-size: 13px; }
+.rules ul { margin: 4px 0 0; padding-left: 18px; color: #e3e5fb; }
 .tagChip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--room); color: var(--room); font-size: 12px; font-weight: 700; white-space: nowrap; }
-.banner { position: relative; overflow: hidden; border-radius: 12px; border: 1px solid var(--room); margin: 0 0 14px; }
+.banner { position: relative; overflow: hidden; border-radius: 18px; border: 4px solid var(--ink); margin: 0 0 14px; }
 .banner .art { position: absolute; inset: 0; height: auto; }
 .bannerText { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 26px 18px 14px; background: linear-gradient(180deg, transparent, rgba(5, 7, 12, 0.88) 55%); }
 .banner .name { font-size: 26px; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8); }

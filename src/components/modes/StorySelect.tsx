@@ -8,6 +8,8 @@ import { ORIGINS, STORIES } from '@/game/story/catalog';
 import type { StoryCard } from '@/game/story/types';
 import { HighlightBadge, useHighlights } from '@/components/Highlight';
 import { BAND_COLOR, CareerStrip, useCardGrid } from './ModeSelect';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
+import FighterFigure from './FighterFigure';
 import css from './modes.module.css';
 
 /** The stories, big ones and origins: pick one and go. The ones still being written show what they will be about. */
@@ -22,7 +24,7 @@ export default function StorySelect({ career, ai, onAi, onPlay, onBack }: {
     return (
       <button key={s.id} data-card={s.story ? true : undefined} className={css.card} style={{ ...band, ...(who ? { '--band': who.color } : {}), ...(s.story ? {} : { opacity: 0.55, cursor: 'default' }) } as CSSProperties}
         disabled={!s.story} onClick={() => s.story && onPlay(s.story.map)} aria-label={`${who ? `How the ${who.name} began` : `Story ${i + 1}`}: ${s.title}${s.story ? '' : ' (coming soon)'}`}>
-        <span className={css.glyph} aria-hidden="true">{s.icon}</span>
+        <span className={css.scene}>{who ? <FighterFigure id={who.id} team="ATTACKER" /> : <span className={css.glyph} aria-hidden="true">{s.icon}</span>}</span>
         <span className={css.cardTop}><HighlightBadge items={marks} kind="story" id={s.id} /><span className={`${css.badge} ${s.story ? css.badgeOnline : css.badgeLocal}`}>{who ? `${who.badge.icon} ${who.name}` : s.story ? 'Play now' : 'Coming soon'}</span></span>
         <h3 className={css.cardTitle}>{who ? s.title : `${i + 1}. ${s.title}`}</h3>
         <p className={css.cardTag}>{s.blurb}</p>
@@ -33,6 +35,7 @@ export default function StorySelect({ career, ai, onAi, onPlay, onBack }: {
   };
   return (
     <div className={css.stage} style={band}>
+      <SceneBackdrop />
       <div className={css.inner} ref={ref}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← MODES</button>

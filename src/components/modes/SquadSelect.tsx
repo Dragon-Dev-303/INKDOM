@@ -8,6 +8,7 @@ import type { ModeChoices, ModeDef } from '@/game/modes/types';
 import { TEAM_CSS_VAR } from '@/game/sim/teams';
 import { BAND_COLOR, useCardGrid } from './ModeSelect';
 import SquadPicker from './SquadPicker';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
 /** Does any boss in this setup lead bots whose type can be chosen? */
@@ -31,6 +32,7 @@ export default function SquadSelect({ mode, choices, onPick, nextLabel, onStart,
 
   return (
     <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category] } as CSSProperties}>
+      <SceneBackdrop />
       <div className={css.inner} ref={gridRef}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← FIGHTERS</button>

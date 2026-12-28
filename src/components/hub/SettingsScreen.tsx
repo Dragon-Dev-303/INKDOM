@@ -89,6 +89,7 @@ function SettingsForm() {
         {tab === 'game' && (
           <Panel>
             <Toggle label="Show hints" hint="Control hints during matches" checked={s.showHints} onChange={(v) => update('showHints', v)} />
+            <Toggle label="Intro video" hint="The short film when you open the game" checked={s.introVideo} onChange={(v) => update('introVideo', v)} />
             <Toggle label="Close camera" hint="Follows you; off shows the whole building" checked={s.closeCamera} onChange={(v) => update('closeCamera', v)} />
             <Toggle label="Mouse aiming" hint="Click in the battle to aim and shoot with the mouse" checked={s.mouseAim} onChange={(v) => update('mouseAim', v)} />
             <Toggle label="Screen shake" hint="Camera shake on heavy hits" checked={s.screenShake} onChange={(v) => update('screenShake', v)} />
@@ -117,6 +118,7 @@ function SettingsForm() {
               </div>
             </div>
             <Toggle label="Screen shake" checked={s.screenShake} onChange={(v) => update('screenShake', v)} />
+            <Toggle label="Menu animations" hint="Fighters, page changes and effects outside the battle" checked={s.menuMotion} onChange={(v) => update('menuMotion', v)} />
             <Toggle label="Reduced flashes" hint="No bright flashes from hits, shots, explosions and lightning" checked={s.reducedFlashes} onChange={(v) => update('reducedFlashes', v)} />
             <Toggle label="Subtitles" hint="Text for important sounds in the battle" checked={s.subtitles} onChange={(v) => update('subtitles', v)} />
             <div className="hub-setting">

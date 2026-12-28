@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import {
   COSMETIC_SLOTS, COSMETICS, POINT_PACKS, RARITY_COLORS, SLOT_LABELS, findItem, formatUsd, packBonusPct, packPoints, priceOf,
   type CosmeticItem, type Loadout, type PointPack,
@@ -10,6 +10,9 @@ import {
   type AccountState, type BankDetailLine, type BankInstructions, type PayMethod,
 } from '@/lib/account/api';
 import CosmeticPreview from './CosmeticPreview';
+import { fx } from './fx/fx';
+import { GameIcon } from './fx/GameIcon';
+import { GameDialog } from './hub/RewardDialog';
 import { MenuCard } from './screens';
 
 export interface CheckoutNotice { kind: 'info' | 'success' | 'error'; text: string }
@@ -33,6 +36,8 @@ export function ShopScreen(props: {
   const [message, setMessage] = useState<CheckoutNotice | null>(null);
   const [packId, setPackId] = useState<string>(POINT_PACKS[1]?.id ?? POINT_PACKS[0].id);
   const [bank, setBank] = useState<BankInstructions | null>(null);
+  /** Just bought: shown big before the player goes on. */
+  const [unlocked, setUnlocked] = useState<CosmeticItem | null>(null);
   const shown = message ?? props.notice;
 
   if (!account.signedIn) {
@@ -79,6 +84,7 @@ export function ShopScreen(props: {
     if (r.ok) {
       props.onAccountChange({ ...account, balance: r.balance, owned: [...owned, item.id] });
       setMessage({ kind: 'success', text: `${item.name} unlocked! Equip it below.` });
+      setUnlocked(item);
       void props.onRefresh();
     } else {
       setMessage({ kind: 'error', text: r.status === 402 ? `Not enough points: ${item.name} costs ${fmt(priceOf(item, account.catalog))}. Get points in the first tab.` : r.error });
@@ -123,12 +129,13 @@ export function ShopScreen(props: {
           {sale && <div className="notice success" role="status">🎉 <b>{sale.title}</b>: lower prices until {when(sale.endsAt)}.</div>}
           {firstPct > 0 && <div className="notice info" role="status">🎁 Your first purchase brings <b>{firstPct}% extra points</b>.</div>}
           <div className="pack-grid" role="radiogroup" aria-label="Point packs">
-            {POINT_PACKS.map((p) => (
+            {POINT_PACKS.map((p, n) => (
               <button
                 type="button" role="radio" aria-checked={packId === p.id} key={p.id}
                 className={`pack${packId === p.id ? ' selected' : ''}`} onClick={() => { setPackId(p.id); setBank(null); }}
               >
                 {p.bonusPoints > 0 && <span className="bonus">+{packBonusPct(p)}% bonus</span>}
+                <span className="pack-gems" aria-hidden="true">{Array.from({ length: n + 1 }, (_, g) => <GameIcon key={g} name="gem" size={46 + (n - g) * 3} className={`g${g}`} />)}</span>
                 <span className="pack-points">◆ {fmt(packPoints(p))}</span>
                 {extra(p) > 0 && <span className="small plus">+ ◆ {fmt(extra(p))} first purchase</span>}
                 <span className="pack-price">{cost(p) < p.priceCents && <><s className="muted small">{formatUsd(p.priceCents)}</s> </>}{formatUsd(cost(p))}</span>
@@ -162,7 +169,7 @@ export function ShopScreen(props: {
       {tab === 'cosmetics' && (
         <div className="cosmetics">
           <div className="loadout-preview">
-            <CosmeticPreview loadout={loadout} size={110} />
+            <CosmeticPreview loadout={loadout} size={126} />
             <div className="muted small">Your boss in battle</div>
           </div>
           <div className="slots">
@@ -181,8 +188,8 @@ export function ShopScreen(props: {
                     const price = priceOf(item, account.catalog);
                     const on = loadout[slot] === item.id;
                     return (
-                      <div key={item.id} className={`item${on ? ' equipped' : ''}`} style={{ borderColor: RARITY_COLORS[item.rarity] }}>
-                        <CosmeticPreview loadout={{ [slot]: item.id }} size={64} />
+                      <div key={item.id} className={`item${on ? ' equipped' : ''}`} data-rarity={item.rarity} style={{ '--rare': RARITY_COLORS[item.rarity] } as CSSProperties}>
+                        <CosmeticPreview loadout={{ [slot]: item.id }} size={92} />
                         <div className="item-name">{item.name}</div>
                         <div className="rarity" style={{ color: RARITY_COLORS[item.rarity] }}>{item.rarity}</div>
                         <div className="muted tiny">{item.description}</div>
@@ -204,12 +211,28 @@ export function ShopScreen(props: {
       )}
 
       {tab === 'history' && <History account={account} />}
+      {unlocked && <Unlock item={unlocked} onEquip={() => { void equip(unlocked, unlocked.slot); setUnlocked(null); }} onClose={() => setUnlocked(null)} />}
 
       <div className="row spread">
         <button className="btn" onClick={props.onBack}>BACK</button>
         <button className="btn" onClick={() => void props.onRefresh()}>Refresh</button>
       </div>
     </MenuCard>
+  );
+}
+
+/** The new item turns up in a wheel of light. */
+function Unlock({ item, onEquip, onClose }: { item: CosmeticItem; onEquip: () => void; onClose: () => void }) {
+  useEffect(() => { fx.sound('captured'); fx.confetti(); }, []);
+  return (
+    <GameDialog title="New item!" onClose={onClose}>
+      <div className="unlock" style={{ '--rare': RARITY_COLORS[item.rarity] } as CSSProperties}>
+        <div className="unlock-stage"><CosmeticPreview loadout={{ [item.slot]: item.id }} size={170} /></div>
+        <strong>{item.name}</strong>
+        <span className="rarity" style={{ color: RARITY_COLORS[item.rarity] }}>{item.rarity}</span>
+        <div className="row"><button className="btn primary big" onClick={onEquip}>Wear it now</button></div>
+      </div>
+    </GameDialog>
   );
 }
 

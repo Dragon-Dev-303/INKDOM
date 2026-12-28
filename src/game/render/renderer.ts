@@ -1,3 +1,5 @@
+import { font } from './fonts';
+import { bar as hudBar, BarTrail, plate, slam } from './hudArt';
 import { CONTROL_LABELS, type controlLabels } from '../config/controls';
 import { getMove } from '../combat/moves';
 import type { MoveDef } from '../combat/types';
@@ -133,22 +135,24 @@ export interface RenderOptions {
   uiScale?: number;
   /** Emotions shown over the bosses' heads. */
   emotes?: EmoteBoard;
+  /** Film mode: no display, names or arrows, only the battle. */
+  clean?: boolean;
 }
 
 const COLORS = {
-  letterbox: '#0d0f15',
-  skyTop: '#1B1F2A',
-  skyBottom: '#262c3d',
-  skyline: '#20263a',
-  interior: '#343a46',
-  wall: '#6B7280',
-  slab: '#4B5563',
-  pocket: '#3F4652',
-  pocketLine: '#545c69',
+  letterbox: '#0d0c1e',
+  skyTop: '#131130',
+  skyBottom: '#6e2c58',
+  skyline: '#2b1d49',
+  interior: '#353862',
+  wall: '#7a80b4',
+  slab: '#565c94',
+  pocket: '#3f4374',
+  pocketLine: '#5a60a0',
   stair: '#9CA3AF',
   ladder: '#a08a5a',
   door: '#c9a227',
-  street: '#2a2f3a',
+  street: '#24223f',
   flag: '#F4D35E',
   text: '#F3F4F6',
   muted: '#9CA3AF',
@@ -218,6 +222,7 @@ export class Renderer {
   /** The level with the holes that are open now: loose bodies and dropped weapons fall through them. */
   private solid: LevelDef;
   /** Render-only memory per fighter: loose body, swing arcs and celebrations. */
+  private trails = new BarTrail();
   private loose = new Map<number, Loose>();
   /** Render-side pose memory per fighter for crossfades (never read by the simulation). */
   private poseMemory = new Map<number, { key: string; from: Pose; since: number; last: Pose; tick: number; vel: Partial<Record<keyof Pose, number>>; soft: Pose; attacks: number }>();
@@ -354,32 +359,23 @@ export class Renderer {
     const st = state.story!;
     const hero = storyHero(state);
     const boss = storyBoss(state);
-    const bar = (x: number, y: number, bw: number, bh: number, part: number, color: string) => {
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(x, y, bw, bh);
-      ctx.fillStyle = color;
-      ctx.fillRect(x, y, bw * Math.max(0, part), bh);
-    };
+    const bar = (x: number, y: number, bw: number, bh: number, part: number, color: string, lost = 0) => hudBar(ctx, x, y, bw, bh, part, color, lost);
     const pw = Math.min(this.w * 0.26, 320);
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, 10, 8, pw, fs * 3.9, 8);
-    ctx.fill();
+    plate(ctx, 10, 8, pw, fs * 3.9, 8);
     ctx.textAlign = 'left';
-    ctx.font = `800 ${fs * 0.9}px system-ui, sans-serif`;
+    ctx.font = font(800, fs * 0.9);
     ctx.fillStyle = COLORS.text;
     ctx.fillText(isAlive(hero) ? `YOU  ${Math.ceil(hero.hp)} / ${hero.maxHp}` : downText(state, hero), 20, 8 + fs * 0.95);
-    bar(20, 8 + fs * 1.8, pw - 20, fs * 0.9, hero.hp / hero.maxHp, hero.hp < hero.maxHp * 0.25 ? '#ef4444' : '#4ade80');
+    bar(20, 8 + fs * 1.8, pw - 20, fs * 0.9, hero.hp / hero.maxHp, hero.hp < hero.maxHp * 0.25 ? '#ef4444' : '#4ade80', this.trails.at(hero.id, hero.hp / hero.maxHp));
 
     bar(20, 8 + fs * 3, (pw - 28) / 2, fs * 0.42, hero.stamina / TUNING.combat.stamina.max, '#34d399');
     bar(28 + (pw - 28) / 2, 8 + fs * 3, (pw - 28) / 2, fs * 0.42, hero.energy / TUNING.combat.energy.max, '#c084fc');
     this.lessonHud(story.chapters[st.chapter].lessons ?? [], st.learned, pw, fs, L);
 
     const cw = Math.min(this.w * 0.36, fs * 24);
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, this.w / 2 - cw / 2, 8, cw, fs * 2.9, 8);
-    ctx.fill();
+    plate(ctx, this.w / 2 - cw / 2, 8, cw, fs * 2.9, 8);
     ctx.textAlign = 'center';
-    ctx.font = `900 ${fs * 1.1}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 1.1);
     ctx.fillStyle = COLORS.flag;
     ctx.fillText(story.chapters[st.chapter].title, this.w / 2, 8 + fs * 0.95, cw - fs);
     const n = story.chapters.length;
@@ -393,10 +389,8 @@ export class Renderer {
     if (bossAwake(state)) {
       const bw = Math.min(this.w * 0.56, 720);
       const y = 8 + fs * 3.4;
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      roundRect(ctx, this.w / 2 - bw / 2 - 10, y, bw + 20, fs * 2.7, 8);
-      ctx.fill();
-      ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+      plate(ctx, this.w / 2 - bw / 2 - 10, y, bw + 20, fs * 2.7, 8);
+      ctx.font = font(900, fs * 1.05);
       ctx.fillStyle = '#fecaca';
       ctx.fillText(`${story.boss.face} ${story.boss.name}`, this.w / 2, y + fs * 0.85);
       bar(this.w / 2 - bw / 2, y + fs * 1.6, bw, fs * 0.8, boss.hp / boss.maxHp, '#ef4444');
@@ -407,7 +401,7 @@ export class Renderer {
     // The road is open: which way. In a fight: who is outside the picture.
     const fight = fightOf(state);
     if (!fight && st.overAt < 0 && isAlive(hero) && Math.floor(now / 450) % 2) {
-      ctx.font = `900 ${fs * 2.2}px system-ui, sans-serif`;
+      ctx.font = font(900, fs * 2.2);
       ctx.textAlign = 'right';
       ctx.lineWidth = 5;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
@@ -419,7 +413,7 @@ export class Renderer {
       const f = state.fighters[id];
       const x = this.sx(f.pos.x);
       if (!isAlive(f) || (x > 0 && x < this.w)) continue;
-      ctx.font = `800 ${fs * 1.5}px system-ui, sans-serif`;
+      ctx.font = font(800, fs * 1.5);
       ctx.textAlign = x < 0 ? 'left' : 'right';
       ctx.fillStyle = COLORS.text;
       ctx.fillText(x < 0 ? `◀ ${st.faces[id]}` : `${st.faces[id]} ▶`, x < 0 ? 10 : this.w - 10, Math.max(this.h * 0.25, Math.min(this.h * 0.8, this.sy(f.pos.y + 1))));
@@ -433,17 +427,15 @@ export class Renderer {
     const ctx = this.ctx;
     const row = fs * 1.45;
     const y = 8 + fs * 4.3;
-    ctx.fillStyle = 'rgba(8,12,24,0.72)';
-    roundRect(ctx, 10, y, pw, fs * 1.5 + row * list.length, 8);
-    ctx.fill();
+    plate(ctx, 10, y, pw, fs * 1.5 + row * list.length, 8);
     ctx.textAlign = 'left';
-    ctx.font = `800 ${fs * 0.78}px system-ui, sans-serif`;
+    ctx.font = font(800, fs * 0.78);
     ctx.fillStyle = COLORS.flag;
     ctx.fillText(learned.length === list.length ? '📘 ALL LEARNED!' : '📘 TRY THIS', 20, y + fs * 0.85);
     list.forEach((id, i) => {
       const ok = learned.includes(id);
       const at = y + fs * 1.4 + row * (i + 0.5);
-      ctx.font = `800 ${fs * 0.78}px system-ui, sans-serif`;
+      ctx.font = font(800, fs * 0.78);
       const keys = LESSONS[id].keys(L);
       const kw = Math.min(pw * 0.42, ctx.measureText(keys).width + fs * 0.8);
       ctx.fillStyle = ok ? 'rgba(74,222,128,0.25)' : '#e5e7eb';
@@ -452,7 +444,7 @@ export class Renderer {
       ctx.fillStyle = ok ? '#4ade80' : '#111827';
       ctx.fillText(keys, 20 + fs * 0.4, at, kw - fs * 0.8);
       ctx.fillStyle = ok ? '#4ade80' : COLORS.text;
-      ctx.font = `600 ${fs * 0.78}px system-ui, sans-serif`;
+      ctx.font = font(600, fs * 0.78);
       ctx.fillText(`${ok ? '✔ ' : ''}${LESSONS[id].text}`, 28 + kw, at, pw - kw - 28);
     });
   }
@@ -493,8 +485,8 @@ export class Renderer {
     this.drawShots(state, alpha);
     this.drawDrones(state, opt);
     this.drawRepairs(state, opt);
-    this.drawGrabHints(state, opt);
-    this.drawMountHints(state, opt);
+    if (!opt.clean) this.drawGrabHints(state, opt);
+    if (!opt.clean) this.drawMountHints(state, opt);
     this.drawFx(fx);
     this.drawRoomFront(state, opt);
     const story = state.story ? storyOf(this.level.id) : null;
@@ -502,6 +494,7 @@ export class Renderer {
     if (opt.debug) this.drawDebug(state);
     ctx.restore();
 
+    if (opt.clean) return;
     if (opt.follow?.length && !story && !getRoomType(state.config.rules.room).view.sight) this.drawOffscreen(state, opt);
     this.drawHud(state, opt);
   }
@@ -561,8 +554,23 @@ export class Renderer {
     ctx.fillRect(this.sx(cam.x0), this.sy(cam.y1), (cam.x1 - cam.x0) * this.scale, (cam.y1 - cam.y0) * this.scale);
     if (themed) ctx.fillRect(-9, -9, this.w + 18, this.h + 18); // a room type has no letterbox
     if (view.scene) drawScene(this.stage(now), view);
+    else if (!themed && !L.freeform) {
+      // The night of the menus: stars and a moon.
+      const rnd = seeded(41);
+      for (let i = 0; i < 40; i++) {
+        const [x, y, s] = [cam.x0 + rnd() * (cam.x1 - cam.x0), cam.y1 * (0.35 + rnd() * 0.65), 0.03 + rnd() * 0.05];
+        this.rect(x, y, x + s, y + s, i % 3 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.75)');
+      }
+      const [mx, my, mr] = [this.sx(cam.x0 + (cam.x1 - cam.x0) * 0.76), this.sy(cam.y1 * 0.76), Math.min(1.5, cam.y1 * 0.12) * this.scale];
+      for (const [k, c] of [[1.9, 'rgba(255,232,178,0.08)'], [1.4, 'rgba(255,232,178,0.12)'], [1, '#e9d3a6']] as const) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(mx, my, mr * k, 0, Math.PI * 2); ctx.fill(); }
+    }
     // The city stays out of the way of a room type's own scenery.
-    if (!view.scene) for (const [x, hgt] of L.skyline ?? []) if (x < cam.x1) this.rect(x, 0, Math.min(x + 2.2, cam.x1), hgt, C.skyline);
+    if (!view.scene) for (const [x, hgt] of L.skyline ?? []) if (x < cam.x1) {
+      const right = Math.min(x + 2.2, cam.x1);
+      this.rect(x, 0, right, hgt, C.skyline);
+      // Some people are still awake.
+      if (!themed) for (let wy = 0.7, n = 0; wy < hgt - 0.5; wy += 0.75) for (let wx = x + 0.3; wx < right - 0.35; wx += 0.6, n++) if ((Math.floor(x * 7) + n * 5) % 11 < 3) this.rect(wx, wy, wx + 0.22, wy + 0.32, 'rgba(255,214,110,0.3)');
+    }
 
     if (L.freeform) {
       if (!themed) { ctx.fillStyle = g; ctx.fillRect(-9, -9, this.w + 18, this.h + 18); }
@@ -651,13 +659,13 @@ export class Renderer {
     }
     // Floor labels.
     ctx.fillStyle = COLORS.muted;
-    ctx.font = `600 ${Math.max(10, 0.45 * this.scale)}px system-ui, sans-serif`;
+    ctx.font = font(600, Math.max(10, 0.45 * this.scale));
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     if (L.labelX !== undefined) for (const f of L.floors) ctx.fillText(f.name, this.sx(L.labelX), this.sy(f.y + 0.8));
     // How much of each floor is still in one piece.
     if (L.labelX !== undefined && state.parts.length) {
-      ctx.font = `700 ${Math.max(9, 0.32 * this.scale)}px system-ui, sans-serif`;
+      ctx.font = font(700, Math.max(9, 0.32 * this.scale));
       L.floors.slice(0, -1).forEach((f, i) => {
         const pct = Math.ceil(floorCondition(state, L, i) * 100);
         if (pct >= 100) return;
@@ -851,7 +859,7 @@ export class Renderer {
         this.rect(x - 0.7, y - 0.24, x + 0.7, y - 0.06, 'rgba(0,0,0,0.75)');
         this.rect(x - 0.66, y - 0.2, x - 0.66 + 1.32 * g.heat, y - 0.1, g.hot ? '#ef4444' : g.heat > 0.7 ? '#f97316' : '#38bdf8');
       }
-      ctx.font = `800 ${Math.max(11, 0.32 * this.scale)}px system-ui, sans-serif`;
+      ctx.font = font(800, Math.max(11, 0.32 * this.scale));
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3;
@@ -893,7 +901,7 @@ export class Renderer {
     this.rect(x1 - w, 6.9, x1, 8.5, accent);
     this.rect(x1 - w + 0.1, 7, x1 - 0.1, 8.4, '#12161f');
     ctx.fillStyle = accent;
-    ctx.font = `900 ${0.62 * this.scale}px system-ui, sans-serif`;
+    ctx.font = font(900, 0.62 * this.scale);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, this.sx(x1 - w / 2), this.sy(7.68), (w - 0.5) * this.scale);
@@ -1047,7 +1055,7 @@ export class Renderer {
       const labels = opt.controlHints ? opt.controlHints[f.playerIndex] : (f.playerIndex === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
       const s = f.carry >= 0 ? null : grabSpot(state, this.level, f);
       if (!labels || (!s && f.carry < 0)) continue;
-      ctx.font = `700 ${Math.max(10, 0.27 * this.scale)}px system-ui, sans-serif`;
+      ctx.font = font(700, Math.max(10, 0.27 * this.scale));
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3;
@@ -1078,7 +1086,7 @@ export class Renderer {
       } else if (s.hp < s.maxHp * 0.9) {
         const labels = opt.controlHints ? opt.controlHints[f.playerIndex] : (f.playerIndex === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
         if (!labels) continue;
-        ctx.font = `800 ${Math.max(11, 0.36 * this.scale)}px system-ui, sans-serif`;
+        ctx.font = font(800, Math.max(11, 0.36 * this.scale));
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 3;
@@ -1199,7 +1207,7 @@ export class Renderer {
       const ty = this.sy(r.y1 + 0.5);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `800 ${Math.max(10, 0.42 * this.scale)}px system-ui, sans-serif`;
+      ctx.font = font(800, Math.max(10, 0.42 * this.scale));
       if (d.state === 'LOCKED') { ctx.fillStyle = COLORS.text; ctx.fillText('🔒', cx, ty); }
       else {
         this.rect(mx - 0.8, r.y1 + 0.35, mx + 0.8, r.y1 + 0.55, 'rgba(0,0,0,0.65)');
@@ -1258,7 +1266,7 @@ export class Renderer {
         this.pennant(fl.x, fl.y, col, opt.now);
         if (!fl.atHome) {
           const ctx = this.ctx;
-          ctx.font = `800 ${Math.max(9, 0.32 * this.scale)}px system-ui, sans-serif`;
+          ctx.font = font(800, Math.max(9, 0.32 * this.scale));
           ctx.textAlign = 'center';
           ctx.fillStyle = COLORS.text;
           ctx.fillText('DROPPED', this.sx(fl.x + 0.5), this.sy(fl.y + 2.8));
@@ -1283,7 +1291,7 @@ export class Renderer {
       const bw = r.x1 - r.x0;
       this.rect(r.x0, r.y1 + 0.15, r.x1, r.y1 + 0.3, 'rgba(0,0,0,0.6)');
       if (st.capturer) this.rect(r.x0, r.y1 + 0.15, r.x0 + bw * st.progress, r.y1 + 0.3, teamColor(opt.palette, st.capturer));
-      ctx.font = `900 ${Math.max(10, 0.5 * this.scale)}px system-ui, sans-serif`;
+      ctx.font = font(900, Math.max(10, 0.5 * this.scale));
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = owner;
@@ -1502,7 +1510,7 @@ export class Renderer {
     }
     if (f.comboHits >= 2 && isAlive(f)) {
       ctx.save();
-      ctx.font = `900 ${Math.max(12, 0.42 * this.scale)}px system-ui, sans-serif`;
+      ctx.font = font(900, Math.max(12, 0.42 * this.scale));
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#000';
@@ -1852,6 +1860,7 @@ export class Renderer {
   }
 
   private drawMarkers(state: MatchState, f: Fighter, x: number, y: number, j: Joints | null, opt: RenderOptions, a: number) {
+    if (opt.clean) return;
     const ctx = this.ctx;
     const pal = opt.palette;
     const color = teamColor(pal, f.team);
@@ -1877,7 +1886,7 @@ export class Renderer {
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = `700 ${Math.max(9, 0.34 * this.scale)}px system-ui, sans-serif`;
+    ctx.font = font(700, Math.max(9, 0.34 * this.scale));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (f.isBoss) {
@@ -1984,7 +1993,7 @@ export class Renderer {
       // Pops in oversized, then settles.
       const age = m.max - m.life;
       const pop = age < 0.12 ? 0.6 + (age / 0.12) * 0.7 : Math.max(1, 1.3 - (age - 0.12) * 3);
-      ctx.font = `900 ${Math.max(11, m.size * this.scale * pop)}px system-ui, sans-serif`;
+      ctx.font = font(900, Math.max(11, m.size * this.scale * pop));
       ctx.lineWidth = Math.max(3, 0.07 * this.scale);
       ctx.lineJoin = 'round';
       ctx.strokeStyle = '#000';
@@ -2077,11 +2086,9 @@ export class Renderer {
     const secs = Math.ceil(state.timeLeftTicks / 60);
     const timer = unlimited ? 'TRAINING' : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
     const tw = unlimited ? fs * 8 : fs * 5.2;
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, w / 2 - tw / 2, 8, tw, fs * 2.3, 8);
-    ctx.fill();
+    plate(ctx, w / 2 - tw / 2, 8, tw, fs * 2.3, 8);
     ctx.fillStyle = !unlimited && secs <= 30 ? '#ef4444' : COLORS.text;
-    ctx.font = `800 ${fs * (unlimited ? 1.2 : 1.6)}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * (unlimited ? 1.25 : 1.8));
     ctx.textAlign = 'center';
     ctx.fillText(timer, w / 2, 8 + fs * 1.15);
     }
@@ -2090,28 +2097,21 @@ export class Renderer {
     if (inPrep(state) && state.phase === 'PLAYING') {
       const left = Math.ceil(state.prep.left / 60);
       const bw = Math.min(w * 0.3, fs * 20);
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      roundRect(ctx, w / 2 - bw / 2, by, bw, fs * 3.2, 8);
-      ctx.fill();
+      plate(ctx, w / 2 - bw / 2, by, bw, fs * 3.2, 8);
       ctx.fillStyle = left <= 5 ? '#ef4444' : COLORS.flag;
-      ctx.font = `900 ${fs * 1.5}px system-ui, sans-serif`;
+      ctx.font = font(900, fs * 1.5);
       ctx.fillText(`TRAP TIME  0:${String(left).padStart(2, '0')}`, w / 2, by + fs * 1.1);
       ctx.fillStyle = COLORS.text;
-      ctx.font = `600 ${fs * 0.72}px system-ui, sans-serif`;
+      ctx.font = font(600, fs * 0.72);
       ctx.fillText('Defenders set traps · attackers scout with the drone', w / 2, by + fs * 2.5, bw - fs);
     } else if (state.config.rules.objective === 'SIEGE') {
       // The next door while the way up is closed, then the capture bar.
       const cap = state.capture;
       const door = cap.progress > 0 ? undefined : state.doors[doorIdx];
       const bw = Math.min(w * 0.24, 320);
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      roundRect(ctx, w / 2 - bw / 2 - 6, by, bw + 12, fs * 2.2, 6);
-      ctx.fill();
-      ctx.fillStyle = '#374151';
-      ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw, fs * 0.75);
-      ctx.fillStyle = door?.state === 'LOCKED' ? '#6B7280' : cap.state === 'CONTESTED' ? '#ff5577' : COLORS.flag;
-      ctx.fillRect(w / 2 - bw / 2, by + fs * 1.15, bw * (door ? door.hp / door.maxHp : cap.progress), fs * 0.75);
-      ctx.font = `700 ${fs * 0.8}px system-ui, sans-serif`;
+      plate(ctx, w / 2 - bw / 2 - 6, by, bw + 12, fs * 2.2, 6);
+      hudBar(ctx, w / 2 - bw / 2, by + fs * 1.15, bw, fs * 0.75, door ? door.hp / door.maxHp : cap.progress, door?.state === 'LOCKED' ? '#6B7280' : cap.state === 'CONTESTED' ? '#ff5577' : COLORS.flag);
+      ctx.font = font(700, fs * 0.8);
       ctx.fillStyle = COLORS.text;
       const label = cap.state === 'IDLE' ? 'FLAG' : cap.state;
       let text = `${label}  ${Math.round(cap.progress * 100)}%`;
@@ -2127,23 +2127,19 @@ export class Renderer {
 
     // Toasts.
     let ty = by + fs * 3;
-    ctx.font = `700 ${fs * 0.9}px system-ui, sans-serif`;
+    ctx.font = font(700, fs * 0.9);
     for (const t of opt.toasts) {
       if (t.until < opt.now) continue;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
       const tw2 = ctx.measureText(t.text).width + fs * 1.4;
-      roundRect(ctx, w / 2 - tw2 / 2, ty - fs * 0.7, tw2, fs * 1.4, 6);
-      ctx.fill();
+      plate(ctx, w / 2 - tw2 / 2, ty - fs * 0.7, tw2, fs * 1.4, 6);
       ctx.fillStyle = t.color;
       ctx.fillText(t.text, w / 2, ty);
       ty += fs * 1.6;
     }
 
     if (opt.caption) {
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
       const cw = ctx.measureText(opt.caption).width + fs * 1.6;
-      roundRect(ctx, w / 2 - cw / 2, h * 0.8 - fs * 0.8, cw, fs * 1.6, 6);
-      ctx.fill();
+      plate(ctx, w / 2 - cw / 2, h * 0.8 - fs * 0.8, cw, fs * 1.6, 6);
       ctx.fillStyle = '#fff';
       ctx.fillText(opt.caption, w / 2, h * 0.8);
     }
@@ -2162,15 +2158,22 @@ export class Renderer {
       const life = (opt.now - b.start) / (b.until - b.start);
       const alphaB = life < 0.1 ? life / 0.1 : life > 0.8 ? (1 - life) / 0.2 : 1;
       ctx.globalAlpha = Math.max(0, Math.min(1, alphaB));
-      ctx.font = `900 ${fs * 3.2}px system-ui, sans-serif`;
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.strokeText(b.text, w / 2, bannerY);
+      ctx.font = font(900, fs * 4);
+      ctx.lineWidth = fs * 0.85;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#0b0d12';
+      ctx.save();
+      ctx.translate(w / 2, bannerY);
+      const size = document.documentElement?.dataset.motion === 'off' ? 1 : slam(opt.now - b.start);
+      ctx.scale(size, size);
+      ctx.rotate(-0.035);
+      ctx.strokeText(b.text, 0, 0);
       ctx.fillStyle = b.color;
-      ctx.fillText(b.text, w / 2, bannerY);
+      ctx.fillText(b.text, 0, 0);
+      ctx.restore();
       if (b.sub) {
-        ctx.font = `700 ${fs * 1.3}px system-ui, sans-serif`;
-        ctx.lineWidth = 4;
+        ctx.font = font(700, fs * 1.3);
+        ctx.lineWidth = fs * 0.4;
         ctx.strokeText(b.sub, w / 2, bannerY + fs * 2.6);
         ctx.fillStyle = COLORS.text;
         ctx.fillText(b.sub, w / 2, bannerY + fs * 2.6);
@@ -2188,7 +2191,7 @@ export class Renderer {
       ctx.fillText(`${opt.fps.toFixed(0)} fps${extra}`, 12, h - fs * 3.2);
     }
     if (opt.smallWindow) {
-      ctx.font = `600 ${fs * 0.8}px system-ui, sans-serif`;
+      ctx.font = font(600, fs * 0.8);
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fbbf24';
       ctx.fillText('Enlarge your window (1280×720 or more) for the best experience', w / 2, h - fs * 4.4);
@@ -2199,11 +2202,9 @@ export class Renderer {
     const ctx = this.ctx;
     const boss = state.fighters.find((f) => f.team === team && f.isBoss)!;
     const bots = state.fighters.filter((f) => f.team === team && !f.isBoss);
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, x, y, pw, fs * 5.1, 8);
-    ctx.fill();
+    plate(ctx, x, y, pw, fs * 5.1, 8);
     ctx.textAlign = 'left';
-    ctx.font = `800 ${fs}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 1.05);
     ctx.fillStyle = color;
     const shape = TEAM_SHAPE[team];
     const who = playerLabel(state, boss.playerIndex, this.names);
@@ -2212,11 +2213,8 @@ export class Renderer {
     const barX = x + 10;
     const barW = pw - 20;
     const barY = y + fs * 1.7;
-    ctx.fillStyle = '#1f2937';
-    ctx.fillRect(barX, barY, barW, fs * 0.9);
-    ctx.fillStyle = isAlive(boss) ? color : '#4b5563';
-    ctx.fillRect(barX, barY, barW * (boss.hp / boss.maxHp), fs * 0.9);
-    ctx.font = `700 ${fs * 0.75}px system-ui, sans-serif`;
+    hudBar(ctx, barX, barY, barW, fs * 0.9, boss.hp / boss.maxHp, isAlive(boss) ? color : '#4b5563', this.trails.at(boss.id, boss.hp / boss.maxHp));
+    ctx.font = font(700, fs * 0.75);
     ctx.fillStyle = COLORS.text;
     const bossText = isAlive(boss) ? `${Math.ceil(boss.hp)}/${boss.maxHp}` : downText(state, boss);
     ctx.fillText(bossText, barX + 6, barY + fs * 0.47);
@@ -2225,12 +2223,9 @@ export class Renderer {
     const gY = y + fs * 2.95;
     const gW = (barW - 8) / 2;
     const gauge = (gx: number, frac: number, col: string, label: string) => {
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(gx, gY, gW, fs * 0.38);
-      ctx.fillStyle = col;
-      ctx.fillRect(gx, gY, gW * Math.max(0, Math.min(1, frac)), fs * 0.38);
+      hudBar(ctx, gx, gY, gW, fs * 0.38, Math.max(0, frac), col);
       ctx.fillStyle = COLORS.muted;
-      ctx.font = `700 ${fs * 0.5}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.5);
       ctx.fillText(label, gx, gY - fs * 0.25);
     };
     gauge(barX, boss.stamina / TUNING.combat.stamina.max, '#34d399', 'STAMINA');
@@ -2241,12 +2236,9 @@ export class Renderer {
     const pipY = y + fs * 3.95;
     bots.forEach((b, i) => {
       const px = barX + i * (pipW + 8);
-      ctx.fillStyle = '#1f2937';
-      ctx.fillRect(px, pipY, pipW, fs * 0.7);
-      ctx.fillStyle = isAlive(b) ? color : '#4b5563';
-      ctx.fillRect(px, pipY, pipW * (b.hp / b.maxHp), fs * 0.7);
+      hudBar(ctx, px, pipY, pipW, fs * 0.7, b.hp / b.maxHp, isAlive(b) ? color : '#4b5563', this.trails.at(b.id, b.hp / b.maxHp));
       ctx.fillStyle = COLORS.text;
-      ctx.font = `700 ${fs * 0.6}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.6);
       const icon = b.botType && b.botType !== 'basic' ? ` ${getBotType(b.botType).icon}` : '';
       const t = isAlive(b) ? `${b.botIndex}${icon}` : `${b.botIndex} · ${Math.max(0, Math.ceil((b.respawnAt - state.tick) / 60))}s`;
       ctx.fillText(t, px + 4, pipY + fs * 0.36);
@@ -2269,34 +2261,29 @@ export class Renderer {
       const perRow = 8;
       const rowH = big ? fs * 1.05 : fs * 1.55;
       const ph = fs * 1.6 + (big ? Math.ceil(bosses.length / perRow) : bosses.length) * rowH + fs * 0.3;
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      roundRect(ctx, x, y, pw, ph, 8);
-      ctx.fill();
+      plate(ctx, x, y, pw, ph, 8);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.font = `800 ${fs * 0.95}px system-ui, sans-serif`;
+      ctx.font = font(900, fs * 1.05);
       ctx.fillStyle = color;
       ctx.fillText(`${TEAM_SHAPE[team]} ${teamLabel(state, team, this.names)}`, x + 10, y + fs * 0.85);
       ctx.textAlign = 'right';
-      ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+      ctx.font = font(900, fs * 1.05);
       ctx.fillText(String(Math.floor(state.score[team])), x + pw - 10, y + fs * 0.85);
       if (big) {
         // Large teams: one small cell per player, filled by health.
         ctx.textAlign = 'left';
-        ctx.font = `700 ${fs * 0.7}px system-ui, sans-serif`;
+        ctx.font = font(700, fs * 0.7);
         ctx.fillStyle = COLORS.text;
         ctx.fillText(`${bosses.filter((b) => isAlive(b)).length}/${bosses.length} standing`, x + pw * 0.42, y + fs * 0.85);
         const cw = (pw - 20 - (perRow - 1) * 4) / perRow;
         bosses.forEach((b, i) => {
           const cx = x + 10 + (i % perRow) * (cw + 4);
           const cy = y + fs * 1.6 + Math.floor(i / perRow) * rowH;
-          ctx.fillStyle = '#1f2937';
-          ctx.fillRect(cx, cy, cw, fs * 0.75);
-          ctx.fillStyle = color;
-          if (isAlive(b)) ctx.fillRect(cx, cy, cw * (b.hp / b.maxHp), fs * 0.75);
+          hudBar(ctx, cx, cy, cw, fs * 0.75, isAlive(b) ? b.hp / b.maxHp : 0, color, this.trails.at(b.id, b.hp / b.maxHp));
           if (b.playerIndex === opt.you) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(cx, cy, cw, fs * 0.75); }
           ctx.fillStyle = isAlive(b) ? COLORS.text : '#9ca3af';
-          ctx.font = `700 ${fs * 0.5}px system-ui, sans-serif`;
+          ctx.font = font(700, fs * 0.5);
           ctx.fillText(isAlive(b) ? playerLabel(state, b.playerIndex, this.names) : '✕', cx + 3, cy + fs * 0.4, cw - 6);
         });
       } else bosses.forEach((b, i) => {
@@ -2304,19 +2291,16 @@ export class Renderer {
         const barX = x + 10;
         const barW = pw - 20;
         ctx.textAlign = 'left';
-        ctx.font = `700 ${fs * 0.62}px system-ui, sans-serif`;
+        ctx.font = font(700, fs * 0.62);
         ctx.fillStyle = COLORS.muted;
         const bots = state.fighters.filter((f) => f.owner === b.playerIndex && !f.isBoss);
         const up = bots.filter((f) => isAlive(f)).length;
         const name = playerLabel(state, b.playerIndex, this.names);
         ctx.fillText(`${name}${typeTag(b)}${bots.length ? ` · squad ${up}/${bots.length}` : ''} · ${b.stats.kos} KO`, barX, ry + fs * 0.3);
-        ctx.fillStyle = '#1f2937';
-        ctx.fillRect(barX, ry + fs * 0.65, barW, fs * 0.55);
-        ctx.fillStyle = isAlive(b) ? color : '#4b5563';
-        ctx.fillRect(barX, ry + fs * 0.65, barW * (b.hp / b.maxHp), fs * 0.55);
+        hudBar(ctx, barX, ry + fs * 0.65, barW, fs * 0.55, b.hp / b.maxHp, isAlive(b) ? color : '#4b5563', this.trails.at(b.id, b.hp / b.maxHp));
         if (!isAlive(b)) {
           ctx.fillStyle = COLORS.text;
-          ctx.font = `700 ${fs * 0.5}px system-ui, sans-serif`;
+          ctx.font = font(700, fs * 0.5);
           ctx.fillText(downText(state, b), barX + 4, ry + fs * 0.93);
         }
       });
@@ -2340,16 +2324,14 @@ export class Renderer {
       const t = state.config.players.find((p) => p.controller === 'HUMAN')?.team ?? state.teams[0];
       items.splice(0, items.length, { text: `KOs ${state.score[t]}`, color: COLORS.text });
     }
-    ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 1.05);
     const gap = fs * 1.2;
     const widths = items.map((it) => ctx.measureText(it.text).width);
     const total = widths.reduce((a, b) => a + b, 0) + gap * (items.length - 1);
     const bw = Math.max(total + fs * 1.6, fs * (state.rounds ? 16 : 9));
     const extraRow = rules.objective === 'CTF' || (rules.objective === 'TERRITORY' && zones.length > 0);
     const bh = fs * (line2 ? 2.2 : 1.5) + (extraRow ? fs * 1.1 : 0);
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, cx - bw / 2, y, bw, bh, 6);
-    ctx.fill();
+    plate(ctx, cx - bw / 2, y, bw, bh, 6);
     ctx.textBaseline = 'middle';
     let x = cx - total / 2;
     items.forEach((it, i) => {
@@ -2360,13 +2342,13 @@ export class Renderer {
     });
     if (line2) {
       ctx.textAlign = 'center';
-      ctx.font = `700 ${fs * 0.6}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.6);
       ctx.fillStyle = COLORS.muted;
       ctx.fillText(line2, cx, y + fs * 1.65);
     }
     if (!extraRow) return;
     const ry = y + fs * (line2 ? 2.2 : 1.5) + fs * 0.35;
-    ctx.font = `800 ${fs * 0.62}px system-ui, sans-serif`;
+    ctx.font = font(800, fs * 0.62);
     ctx.textAlign = 'center';
     if (rules.objective === 'CTF') {
       const parts = state.ctf.map((fl) => ({
@@ -2404,7 +2386,7 @@ export class Renderer {
       + secs(w.hasteUntil, '🥤') + secs(w.glovesUntil, '🥊') + secs(w.ammoUntil, '🔋') + (w.armor > 0 ? ` · 🦺 ${Math.ceil(w.armor)}` : '') + (w.shield > 0 ? ` · 🛡️ ${Math.ceil(w.shield)}` : '');
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.textBaseline = 'middle';
-    ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+    ctx.font = font(700, fs * 0.85);
     ctx.fillStyle = '#fde68a';
     ctx.fillText(text, x, y);
 
@@ -2416,15 +2398,13 @@ export class Renderer {
     const ph = row * items.length + fs * 3.6;
     const px = side === 0 ? 72 : this.w - pw - 72; // beside the avatars
     const py = y - fs - ph;
-    ctx.fillStyle = 'rgba(10,13,22,0.88)';
-    roundRect(ctx, px, py, pw, ph, 10);
-    ctx.fill();
+    plate(ctx, px, py, pw, ph, 10);
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.textAlign = 'left';
     ctx.fillStyle = '#fbbf24';
-    ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 1.05);
     ctx.fillText('BATTLE SHOP', px + fs, py + fs * 1.1);
     ctx.textAlign = 'right';
     ctx.fillText(`🪙 ${w.coins}`, px + pw - fs, py + fs * 1.1);
@@ -2438,17 +2418,17 @@ export class Renderer {
       }
       ctx.fillStyle = can === 'yes' ? COLORS.text : '#6b7280';
       ctx.textAlign = 'left';
-      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.85);
       ctx.fillText(`${n < 10 ? (n + 1) % 10 : ' '}  ${it.icon} ${it.name}${w.bag[i] ? ` ×${w.bag[i]}` : ''}`, px + fs, ry);
-      ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
+      ctx.font = font(500, fs * 0.68);
       ctx.fillText(it.text, px + fs * 11, ry, pw - fs * 15);
       ctx.textAlign = 'right';
-      ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(800, fs * 0.85);
       ctx.fillText(can === 'full' ? 'MAX' : String(it.cost), px + pw - fs, ry);
     });
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.muted;
-    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.font = font(600, fs * 0.7);
     ctx.fillText(`${L.jumpClimb.split(' / ')[0]}/${L.down.split(' / ')[0]} choose · ${L.punch} buy · ${L.shop} close. The fight goes on!`, px + fs, py + ph - fs * 0.6);
   }
 
@@ -2471,7 +2451,7 @@ export class Renderer {
     ];
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.font = `800 ${fs * 0.9}px system-ui, sans-serif`;
+    ctx.font = font(800, fs * 0.9);
     const gap = fs * 0.6;
     const wide = text.map((p) => ctx.measureText(p.text).width + fs);
     let px = side === 0 ? x : x - wide.reduce((a, b) => a + b + gap, -gap);
@@ -2502,16 +2482,14 @@ export class Renderer {
     const py = Math.max(8 + fs * 7, (this.h - ph) * 0.55);
     const tabW = Math.min(pw * 0.32, fs * 12);
     const coins = state.wallets[player].coins;
-    ctx.fillStyle = 'rgba(10,13,22,0.93)';
-    roundRect(ctx, px, py, pw, ph, 10);
-    ctx.fill();
+    plate(ctx, px, py, pw, ph, 10);
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#fbbf24';
-    ctx.font = `900 ${fs * 1.15}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 1.15);
     ctx.fillText(`BUY · ${Math.ceil(state.rounds.left / 60)}s`, px + fs, py + fs * 1.3);
     ctx.textAlign = 'right';
     ctx.fillText(`$${coins}`, px + pw - fs, py + fs * 1.3);
@@ -2526,7 +2504,7 @@ export class Renderer {
         ctx.fillRect(px + 4, y, tabW - 4, row - 2);
       }
       ctx.fillStyle = COLORS.text;
-      ctx.font = `700 ${fs * 0.82}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.82);
       ctx.fillText(`${i < 10 ? (i + 1) % 10 : ' '}  ${p.icon} ${p.name}`, px + fs * 0.8, y + row / 2, tabW - fs);
     });
     const ix = px + tabW + fs * 0.5;
@@ -2546,7 +2524,7 @@ export class Renderer {
       ctx.globalAlpha = can || it.state === 'own' ? 1 : 0.45;
       ctx.textAlign = 'left';
       ctx.fillStyle = COLORS.text;
-      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.85);
       ctx.fillText(`${i < 10 ? (i + 1) % 10 : ' '}  ${it.weapon ? '' : `${it.icon} `}${it.name}`, ix + fs * 0.5, y + row / 2, iw * 0.42);
       if (it.weapon) {
         const def = getWeapon(it.weapon);
@@ -2557,17 +2535,17 @@ export class Renderer {
         ctx.fill();
         drawWeapon(ctx, it.weapon, ix + iw * 0.52, y + row * 0.42, 0, size, 1, null);
       } else if (it.text) {
-        ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
+        ctx.font = font(500, fs * 0.68);
         ctx.fillText(it.text, ix + iw * 0.36, y + row / 2, iw * 0.46);
       }
       ctx.textAlign = 'right';
-      ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(800, fs * 0.85);
       ctx.fillStyle = it.state === 'own' ? '#4ade80' : can ? '#fde68a' : '#f87171';
       ctx.fillText(it.state === 'own' ? 'YOURS' : it.price ? `$${it.price}` : 'FREE', ix + iw - fs * 0.5, y + row / 2);
       ctx.globalAlpha = 1;
     });
     ctx.textAlign = 'left';
-    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.font = font(600, fs * 0.7);
     const w = items[menu.item]?.weapon;
     const d = w ? getWeapon(w) : null;
     const shot = d && getMove(TRIGGER_MOVE[d.base] ?? '');
@@ -2590,7 +2568,7 @@ export class Renderer {
     if (!m.active) {
       if (!gun || !opt.showHints || !isAlive(f)) return;
       ctx.textAlign = 'center';
-      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.85);
       ctx.fillStyle = '#fde68a';
       ctx.fillText('🖱 Click to aim and shoot with the mouse', this.w / 2, this.h - fs * 5.6);
       return;
@@ -2621,16 +2599,14 @@ export class Renderer {
     const ph = row * rows.length + fs * 3.8;
     const px = side === 0 ? 72 : this.w - pw - 72;
     const py = Math.max(this.h * 0.19, 8 + fs * 9.5); // under the team panel: the fighters stay visible
-    ctx.fillStyle = 'rgba(10,13,22,0.9)';
-    roundRect(ctx, px, py, pw, ph, 10);
-    ctx.fill();
+    plate(ctx, px, py, pw, ph, 10);
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#38bdf8';
-    ctx.font = `900 ${fs * 1.05}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 1.05);
     ctx.fillText('GEAR', px + fs, py + fs * 1.1);
     rows.forEach((r, n) => {
       const ry = py + fs * 2.9 + n * row;
@@ -2640,7 +2616,7 @@ export class Renderer {
       }
       ctx.textAlign = 'left';
       ctx.fillStyle = r.active ? COLORS.text : COLORS.muted;
-      ctx.font = `700 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.85);
       ctx.fillText(`${n + 1}  ${r.name}`, px + fs, ry);
       ctx.fillText(`‹ ${r.icon} ${r.item} ›`, px + fs * 9, ry, pw - fs * 14);
       if (r.active) {
@@ -2651,7 +2627,7 @@ export class Renderer {
     });
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.muted;
-    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.font = font(600, fs * 0.7);
     ctx.fillText(`${L.jumpClimb.split(' / ')[0]}/${L.down.split(' / ')[0]} choose · ${L.punch} next · ${L.kick} previous · ${L.gear} close. The fight goes on!`, px + fs, py + ph - fs * 0.7, pw - fs * 2);
   }
 
@@ -2664,18 +2640,16 @@ export class Renderer {
     const ph = fs * (attacker ? 3.4 : 7);
     const px = side === 0 ? 72 : this.w - pw - 72;
     const py = y - fs * 1.2 - ph;
-    ctx.fillStyle = 'rgba(10,13,22,0.85)';
-    roundRect(ctx, px, py, pw, ph, 10);
-    ctx.fill();
+    plate(ctx, px, py, pw, ph, 10);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.flag;
-    ctx.font = `900 ${fs * 0.95}px system-ui, sans-serif`;
+    ctx.font = font(900, fs * 0.95);
     if (attacker) {
       const up = state.drones[player]?.up;
       ctx.fillText(up ? '🛸 YOUR DRONE' : '🛸 DRONE SHOT DOWN', px + fs * 0.8, py + fs * 1.05);
       ctx.fillStyle = COLORS.text;
-      ctx.font = `600 ${fs * 0.75}px system-ui, sans-serif`;
+      ctx.font = font(600, fs * 0.75);
       ctx.fillText(up ? `${L.move} / ${L.jumpClimb} / ${L.down} fly. Traps you light up stay visible.` : 'The attack starts when the time is up.', px + fs * 0.8, py + fs * 2.35, pw - fs * 1.6);
       return;
     }
@@ -2692,17 +2666,17 @@ export class Renderer {
       ctx.globalAlpha = can ? 1 : 0.4;
       ctx.textAlign = 'center';
       ctx.fillStyle = COLORS.text;
-      ctx.font = `${fs * 1.3}px system-ui, sans-serif`;
+      ctx.font = font(400, fs * 1.3);
       ctx.fillText(`${t.icon}`, cx + cell / 2 - fs * 0.6, py + fs * 2.95);
-      ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+      ctx.font = font(800, fs * 0.85);
       ctx.fillText(String(t.cost), cx + cell / 2 + fs * 1, py + fs * 2.95);
-      ctx.font = `600 ${fs * 0.62}px system-ui, sans-serif`;
+      ctx.font = font(600, fs * 0.62);
       ctx.fillText(t.name, cx + cell / 2, py + fs * 4.3, cell - 8);
       ctx.globalAlpha = 1;
     });
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.muted;
-    ctx.font = `600 ${fs * 0.7}px system-ui, sans-serif`;
+    ctx.font = font(600, fs * 0.7);
     ctx.fillText(TRAPS[pick].text, px + fs * 0.8, py + fs * 5.45, pw - fs * 1.6);
     ctx.fillStyle = '#fde68a';
     ctx.fillText(`[${L.nextTool}] next trap · [${L.useTool}] set it here, or take one back · doors are open to you`, px + fs * 0.8, py + fs * 6.35, pw - fs * 1.6);
@@ -2735,10 +2709,10 @@ export class Renderer {
         ctx.fillRect(x + 6, y + h - 4, (w - 12) * Math.min(1, f.energy / need), 2.5);
       }
       ctx.fillStyle = ready ? '#fde68a' : '#9ca3af';
-      ctx.font = `900 ${fs * 0.9}px system-ui, sans-serif`;
+      ctx.font = font(900, fs * 0.9);
       ctx.fillText(low ? `${L.down} + ${key[k]}` : key[k], x + w / 2, y + h * 0.32, w - 8);
       ctx.fillStyle = COLORS.text;
-      ctx.font = `600 ${fs * 0.66}px system-ui, sans-serif`;
+      ctx.font = font(600, fs * 0.66);
       ctx.fillText(m.name, x + w / 2, y + h * 0.7, w - 8);
     });
     ctx.restore();
@@ -2776,19 +2750,21 @@ export class Renderer {
     const hint = !L ? '' : magic ? `${L.move} move · ${L.jumpClimb} jump · hold ${L.down} for the second row of spells · hold ${L.block} block, tap it for the spell · ${L.dodge} ${evadeOf(boss.character).name.toLowerCase()}` : blade ? `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · hold ${L.block} block, tap it for the skill · ${L.dodge} dodge · after a hit press another skill at once` : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special${own && !state.config.rules.blades ? ` · ${L.down}+${L.special} ${own.name}` : ''} · ${L.kick}+${L.heavy} 360 kick · ${L.punch}+${L.kick} flip over · hold ${L.block} block · tap ${L.block} or ${L.dodge} ${evadeOf(boss.character).name.toLowerCase()}${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
     const x = side === 0 ? 12 : this.w - 12;
     ctx.textAlign = side === 0 ? 'left' : 'right';
-    ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;
+    ctx.font = font(800, fs * 0.85);
     ctx.fillStyle = color;
     const showHint = opt.showHints && ctrl === 'HUMAN' && !!hint;
     ctx.fillText(main, x, this.h - fs * (showHint ? 2.0 : 1.0));
     if (call) {
       ctx.fillStyle = r.left > 0 && wait <= 0 ? COLORS.flag : COLORS.muted;
-      ctx.font = `700 ${fs * 0.8}px system-ui, sans-serif`;
+      ctx.font = font(700, fs * 0.8);
       ctx.fillText(call, x, this.h - fs * (showHint ? 3.2 : 2.2));
     }
     if (showHint) {
-      ctx.font = `500 ${fs * 0.68}px system-ui, sans-serif`;
+      ctx.font = font(500, fs * 0.68);
       ctx.fillStyle = COLORS.muted;
-      ctx.fillText(hint, x, this.h - fs * 0.85);
+      // The other side of the line belongs to the opponent, or online to the menu button.
+      const shared = !opt.controlHints && state.config.players.length === 2 && state.config.players.every((p) => p.controller === 'HUMAN');
+      ctx.fillText(hint, x, this.h - fs * 0.85, shared ? this.w * 0.48 : this.w - fs * 20);
     }
   }
 }

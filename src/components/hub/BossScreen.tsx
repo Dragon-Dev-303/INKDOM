@@ -1,7 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import FighterFigure from '@/components/modes/FighterFigure';
+import { resolveLoadout } from '@/game/config/shop';
 import { ATTRIBUTE_IDS, ATTRIBUTE_RULES, attributeBonus, attributeBudget, ATTRIBUTES, allocationTotal, BASE_ATTRIBUTES, fitAllocation, NO_POINTS, type AttributeId } from '@/game/config/attributes';
 import { CHARACTERS, getCharacter } from '@/game/config/characters';
 import { evadeOf } from '@/game/config/evades';
@@ -14,7 +16,6 @@ import { useAccount } from '@/lib/account/AccountContext';
 import { services } from '@/services';
 import { ToolPicker } from '../modes/ToolSelect';
 import { useAction, useService } from './hooks';
-import { StickFigure } from './StickFigure';
 import { Chip, HubPage, Loading, Meter, Panel, Pips, ResultLine } from './ui';
 
 const local = (): BossBuild => ({ character: loadFighter(), style: loadStyle(), allocation: loadAttributes(), tools: loadTools() });
@@ -45,6 +46,8 @@ function Editor({ build, level }: { build: BossBuild; level: number }) {
   const [b, setB] = useState<BossBuild>({ ...build, allocation: fitAllocation(build.allocation, budget) });
   const [saved, setSaved] = useState(JSON.stringify(b));
   const act = useAction();
+  const look = account.signedIn ? account.loadout : null;
+  const cosmetics = useMemo(() => resolveLoadout(look), [look]);
   const who = getCharacter(b.character)!;
   const base = BASE_ATTRIBUTES[b.character];
   const left = budget - allocationTotal(b.allocation);
@@ -61,24 +64,30 @@ function Editor({ build, level }: { build: BossBuild; level: number }) {
     <div className="hub-stack">
       <ResultLine result={act.result} onClose={act.clear} />
       <div className="hub-row spread">
-        <span className="muted">Preselected before every battle. Level {level}.</span>
+        <span className="muted">This fighter is picked for you before every battle.</span>
         <div className="hub-row">
           <Link href="/shop" className="btn">🎨 Cosmetics</Link>
           <button className="btn primary" disabled={act.busy || saved === JSON.stringify(b)} onClick={save}>{saved === JSON.stringify(b) ? 'Saved' : 'Save boss'}</button>
         </div>
       </div>
-      <Panel title="Fighter" icon="🎭">
-        <div className="hub-auto-grid tight" role="radiogroup" aria-label="Fighter type">
-          {CHARACTERS.map((c) => (
-            <button key={c.id} role="radio" aria-checked={c.id === b.character} className={`hub-card${c.id === b.character ? ' selected' : ''}`} onClick={() => setB({ ...b, character: c.id })}>
-              <span className="hub-card-icon" aria-hidden="true">{c.icon}</span>
-              <strong>{c.name}</strong>
-              <span className="muted">{c.role}</span>
-              <Pips value={c.difficulty} max={3} label="Difficulty" />
-            </button>
-          ))}
+      <div className="boss-top">
+        <div className="boss-stage" style={{ '--who': who.color } as CSSProperties}>
+          <div className="boss-stage-name"><strong>{who.name}</strong><Chip tone="accent">Level {level} · {who.role}</Chip></div>
+          <FighterFigure key={`${b.character}-${b.style}`} id={b.character} team="ATTACKER" style={b.style} cosmetics={cosmetics} animate />
         </div>
-      </Panel>
+        <Panel title="Fighter" icon="🎭">
+          <div className="fighter-pick" role="radiogroup" aria-label="Fighter type">
+            {CHARACTERS.map((c) => (
+              <button key={c.id} role="radio" aria-checked={c.id === b.character} className={`hub-card${c.id === b.character ? ' selected' : ''}`} onClick={() => setB({ ...b, character: c.id })}>
+                <FighterFigure id={c.id} team="ATTACKER" />
+                <strong>{c.name}</strong>
+                <span className="muted">{c.role}</span>
+                <Pips value={c.difficulty} max={3} label="Difficulty" />
+              </button>
+            ))}
+          </div>
+        </Panel>
+      </div>
 
       <div className="hub-grid hub-grid-main">
         <Panel title="Attributes" icon="📊" actions={<button className="btn small" onClick={() => setB({ ...b, allocation: { ...NO_POINTS } })}>Take all back</button>}>
@@ -109,10 +118,7 @@ function Editor({ build, level }: { build: BossBuild; level: number }) {
         </Panel>
         <div className="hub-stack">
           <Panel title={who.name} icon={who.icon}>
-            <div className="hub-row" style={{ alignItems: 'center', flexWrap: 'nowrap' }}>
-              <StickFigure className="hub-boss-figure" pose="fight" accent={who.color} label={who.name} />
-              <p style={{ margin: 0 }}>{who.tagline}</p>
-            </div>
+            <p>{who.tagline}</p>
             <ul className="small" style={{ paddingLeft: 18, lineHeight: 1.6 }}>
               <li><b>{who.passive.name}:</b> {who.passive.text}</li>
               <li><b>{who.badge.name}:</b> {who.badge.text}</li>

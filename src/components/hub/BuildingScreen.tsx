@@ -10,6 +10,7 @@ import { rankOf } from '@/meta/team';
 import { BUILDING_ARCHETYPES, defenceAi, findBuilding, findCity, worldOf } from '@/meta/world';
 import { sideIn, siegeOffer, viewCity } from '@/meta/view';
 import { AttackChip } from './CityScreen';
+import { BuildingArt } from '@/components/fx/BuildingArt';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fmtDateTime, fmtDuration, fmtNum, fmtRelative, pad2, WEEKDAYS } from './format';
 import { useAction, useService } from './hooks';
@@ -143,8 +144,8 @@ export default function BuildingScreen({ id }: { id: string }) {
 
         <div className="hub-stack">
           <Panel title="Floors" icon="🏢">
-            <div className="hub-tower" style={fc}>
-              <div className="hub-tower-roof" aria-label="Rooftop flag">🚩</div>
+            <div className="hub-building-big"><BuildingArt big kind={def.archetype} floors={def.floors} color={owner?.color ?? null} emblem={owner?.emblem} fight={b.siege?.status === 'playing'} /></div>
+            <div className="hub-tower hub-mt" style={fc}>
               {Array.from({ length: def.floors }, (_, i) => def.floors - i).map((lvl) => (
                 <div key={lvl} className="hub-tower-floor" style={fc}><span>{lvl === 1 ? 'Ground floor' : `Floor ${lvl}`}</span><span className="muted small">{lvl === 1 ? 'Front door' : lvl === def.floors ? 'Way to the roof' : 'Locked door'}</span></div>
               ))}

@@ -82,7 +82,6 @@ export default function MovesScreen() {
                           <span>Active <b>{m.active}f</b></span>
                           <span>Recovery <b>{m.recovery}f</b></span>
                         </div>
-                        <div className="muted small">Motion: {m.source}</div>
                       </div>
                     </div>
                   ))}

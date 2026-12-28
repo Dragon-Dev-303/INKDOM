@@ -20,6 +20,10 @@ export interface Settings {
   showLatency: boolean;
   /** Size of menus and of the display in the battle, 0.8 to 1.5. */
   uiScale: number;
+  /** Moving menus: the lobby, page changes, bursts. Off shows everything still. */
+  menuMotion: boolean;
+  /** The short film after the loading screen. */
+  introVideo: boolean;
 }
 
 /** Fired on `window` after every save, so open pages follow. */
@@ -40,6 +44,8 @@ export const DEFAULT_SETTINGS: Settings = {
   subtitles: false,
   showLatency: true,
   uiScale: 1,
+  menuMotion: true,
+  introVideo: true,
 };
 
 const KEY = 'inkdom.settings.v1';
