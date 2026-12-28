@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { PAGE_SIZE } from '@/lib/admin/rules';
 import type { Loadable } from '../hub/hooks';
 import { Chip, type ChipTone } from '../hub/ui';
@@ -42,6 +42,10 @@ export const fmtSpan = (seconds: number) => {
 /** Time from `then` to `now` (both epoch ms; `now` comes from the server response, keeping render pure). */
 export const fmtSince = (then: number, now: number) => fmtSpan((now - then) / 1000);
 
+/** ISO time ↔ value of a datetime-local field (the admin's own time zone). */
+export const toLocal = (iso: string): string => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+export const fromLocal = (v: string): string => { const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toISOString() : ''; };
+
 const STATUS_TONE: Record<string, ChipTone> = { paid: 'good', pending: 'warn', failed: 'bad', expired: 'neutral', refunded: 'info' };
 export const PaymentStatusChip = ({ status }: { status: string }) => <Chip tone={STATUS_TONE[status] ?? 'neutral'}>{status}</Chip>;
 
@@ -57,80 +61,8 @@ export function Pager({ page, total, onPage }: { page: number; total: number; on
   );
 }
 
-export function ResultNote({ result, onClose }: { result: { ok: boolean; text: string } | null; onClose: () => void }) {
-  if (!result) return null;
-  return (
-    <div className={`notice ${result.ok ? 'success' : 'error'} adm-result`} role={result.ok ? 'status' : 'alert'}>
-      <span>{result.text}</span>
-      <button className="btn small" onClick={onClose} aria-label="Dismiss">✕</button>
-    </div>
-  );
-}
-
-export interface ConfirmProps {
-  title: string;
-  /** What will happen, in plain words. */
-  effect: ReactNode;
-  confirmLabel: string;
-  danger?: boolean;
-  /** Ask for a note/reason (stored in the audit log). */
-  note?: { label: string; required: boolean; placeholder?: string };
-  /** Extra form fields rendered above the note. */
-  children?: ReactNode;
-  /** Return an error string to keep the dialog open, or null when done. */
-  onConfirm: (note: string) => Promise<string | null>;
-  onClose: () => void;
-}
-
-/** Modal confirm step for every state-changing action (native <dialog>: focus trap + Esc). */
-export function ConfirmDialog(p: ConfirmProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) d.showModal();
-    return () => d?.close();
-  }, []);
-
-  const noteOk = !p.note?.required || note.trim().length >= 3;
-  return (
-    <dialog ref={ref} className="adm-dialog" onClose={p.onClose} aria-labelledby="adm-dialog-title">
-      <form
-        method="dialog"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!noteOk || busy) return;
-          setBusy(true);
-          setError(null);
-          const err = await p.onConfirm(note.trim());
-          setBusy(false);
-          if (err) setError(err);
-          else ref.current?.close();
-        }}
-      >
-        <h2 id="adm-dialog-title">{p.title}</h2>
-        <div className="adm-dialog-effect">{p.effect}</div>
-        {p.children}
-        {p.note && (
-          <div className="field">
-            <label htmlFor="adm-note">{p.note.label}{p.note.required ? ' (required)' : ''}</label>
-            <textarea id="adm-note" className="input" rows={2} maxLength={200} value={note} placeholder={p.note.placeholder} onChange={(e) => setNote(e.target.value)} />
-          </div>
-        )}
-        {error && <div className="notice error" role="alert">{error}</div>}
-        <div className="hub-row adm-dialog-actions">
-          <button type="button" className="btn" onClick={() => ref.current?.close()} disabled={busy}>Cancel</button>
-          <button type="submit" className={`btn ${p.danger ? 'adm-danger' : 'primary'}`} disabled={!noteOk || busy}>
-            {busy ? 'Working…' : p.confirmLabel}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
+export { ResultLine as ResultNote } from '../hub/ui';
+export { ConfirmDialog, type ConfirmProps } from '../hub/ConfirmDialog';
 
 /** Key/value rows for detail panels. */
 export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {

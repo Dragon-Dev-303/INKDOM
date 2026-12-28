@@ -9,7 +9,7 @@ import { killFighter, regenHealth, resolveHits, startMove } from '@/game/sim/com
 import { createMatch, stepMatch } from '@/game/sim/match';
 import { runSpeed } from '@/game/sim/physics';
 import { EMPTY_INPUT, type GameEvent, type InputFrame, type MatchState } from '@/game/sim/types';
-import { ARCHETYPES } from '@/services/boss';
+import { BASE_ATTRIBUTES } from '@/game/config/attributes';
 
 /** A 1v1 in progress with both bosses alive and next to each other, facing each other. */
 function duel(a?: CharacterId, b?: CharacterId): MatchState {
@@ -38,12 +38,10 @@ function strike(s: MatchState, move: string): number {
 }
 
 describe('fighter types', () => {
-  it('match the hub boss classes and show a real move', () => {
-    expect([...CHARACTER_IDS]).toEqual(ARCHETYPES.map((a) => a.id));
+  it('all have base attributes and show a real move', () => {
+    expect([...CHARACTER_IDS]).toEqual(Object.keys(BASE_ATTRIBUTES));
     for (const c of CHARACTERS) {
       expect(getMove(c.showMove), c.id).not.toBeNull();
-      const hub = ARCHETYPES.find((a) => a.id === c.id)!;
-      expect([c.name, c.icon]).toEqual([hub.name, hub.icon]);
     }
   });
 
@@ -69,8 +67,8 @@ describe('fighter types', () => {
     expect(strike(s, 'jab')).toBeCloseTo(front * 1.5);
   });
 
-  it('warrior heavies, mage specials and pilot air attacks hit harder', () => {
-    for (const [id, move, bonus] of [['warrior', 'overhand', 1.15], ['mage', 'spin_backfist', 1.3], ['pilot', 'dive_punch', 1.4]] as const) {
+  it('warrior heavies and pilot air attacks hit harder', () => {
+    for (const [id, move, bonus] of [['warrior', 'overhand', 1.15], ['pilot', 'dive_punch', 1.4]] as const) {
       expect(strike(duel(id), move) / strike(duel(), move), id).toBeCloseTo(kitOf(id).damage * bonus);
       expect(strike(duel(id), 'jab') / strike(duel(), 'jab'), id).toBeCloseTo(kitOf(id).damage);
     }
@@ -81,7 +79,7 @@ describe('fighter types', () => {
     const mage = duel('mage');
     strike(plain, 'jab');
     strike(mage, 'jab');
-    expect(mage.fighters[0].energy).toBeCloseTo(plain.fighters[0].energy * 2.5);
+    expect(mage.fighters[0].energy).toBeCloseTo(plain.fighters[0].energy * 2);
   });
 
   it('engineer takes nothing through a block and pays half the stamina', () => {

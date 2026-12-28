@@ -7,6 +7,7 @@ RUN npm ci --omit=dev --ignore-scripts && npm install --no-save tsx@4
 COPY tsconfig.json ./
 COPY server ./server
 COPY src/game ./src/game
+COPY src/meta ./src/meta
 ENV NODE_ENV=production PORT=3001
 EXPOSE 3001
 CMD ["npx", "tsx", "server/index.ts"]

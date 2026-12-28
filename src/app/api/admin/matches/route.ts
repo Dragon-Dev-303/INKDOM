@@ -5,7 +5,7 @@ import { errorResponse, json } from '@/lib/server/http';
 
 /** GET /api/admin/matches?kind=online|playtest&mode=&page= — online results or local playtest logs. */
 export async function GET(req: Request) {
-  const gate = await requireAdmin();
+  const gate = await requireAdmin('moderator');
   if (gate instanceof Response) return gate;
   const { db } = gate;
   const url = new URL(req.url);

@@ -1,3 +1,4 @@
+import { MODERATOR_SERVER_ACTIONS } from '@/lib/admin/rules';
 import { requireAdmin } from '@/lib/server/admin/access';
 import { parseServerAction } from '@/lib/server/admin/actions';
 import { audit } from '@/lib/server/admin/audit';
@@ -7,7 +8,7 @@ import { readJson } from '@/lib/server/validate';
 
 /** GET /api/admin/server — live state of the game server (rooms, players, queue, maintenance). */
 export async function GET() {
-  const gate = await requireAdmin();
+  const gate = await requireAdmin('moderator');
   if (gate instanceof Response) return gate;
   const r = await callGameServer('/admin/state');
   if (!r.ok) return json({ error: r.error, base: gameServerAdminBase() }, r.status === 503 ? 503 : 502);
@@ -18,11 +19,12 @@ export async function GET() {
 export async function POST(req: Request) {
   const bad = requireJson(req);
   if (bad) return bad;
-  const gate = await requireAdmin();
+  const gate = await requireAdmin('moderator');
   if (gate instanceof Response) return gate;
   const { db, admin } = gate;
   try {
     const a = parseServerAction(await readJson(req, 2_000));
+    if (admin.role !== 'admin' && !MODERATOR_SERVER_ACTIONS.includes(a.action)) return json({ error: 'Only admins can do this.' }, 403);
     const call = (() => {
       switch (a.action) {
         case 'close_room': return callGameServer('/admin/rooms/close', { code: a.code, reason: 'closed_by_admin' });

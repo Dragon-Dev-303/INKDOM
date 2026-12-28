@@ -161,12 +161,12 @@ See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) and [docs/TEST_CHECKLIST.md](do
 
 ## Game modes (0.13.0-alpha)
 
-Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (three categories, keyboard navigable), then a briefing/setup screen per mode, then the fighter select (and the bot squad select where there are bots), then a results screen with XP.
+Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (four categories, keyboard navigable), then a briefing/setup screen per mode, then the fighter select (and the bot squad select where there are bots), then a results screen with XP.
 
 | Category | Modes | Objective |
 |---|---|---|
-| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Showdown | Deathmatch: KOs score, score limit or leader at time-out. Showdown: rounds with one life, money and weapons |
-| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War | Rooftop flag hold; flag runs; zone control; big-squad war score |
+| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Showdown, Blade Masters | Deathmatch: KOs score, score limit or leader at time-out. Showdown: rounds with one life, money and weapons |
+| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War, Bridge War | Rooftop flag hold; flag runs; zone control; big-squad war score |
 | Practice & Custom | Player vs AI, Training Mode, Custom Battle Room | Difficulty choice; dummies with no timer; every setting open |
 
 | Part | Where |
@@ -188,6 +188,8 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 | UI | `src/components/modes/` (select, setup, fighter and squad select, results), `src/components/online/OnlineScreen.tsx` |
 | Online protocol v2 (mode rooms, N seats, host settings, per-mode queues with CPU fill) | `src/game/net/protocol.ts`, `server/` · [docs/ONLINE.md](docs/ONLINE.md) |
 
+**Story Mode** (local, one player): `src/game/story/` holds the ten story cards (`catalog.ts`) and one script per story (chapters, weapons, fights, lines, boss). Stories 2–10 are built by `road.ts`, which turns a list of road pieces into the level, the story and the way through; story 1 has its own level, `src/game/level/lastslice.ts`. `sim/story.ts` plays it, `ai/storyBrain.ts` moves the enemies, `render/storyArt.ts` paints it. Add a story: a script like `monday.ts`, the map id in `sim/types.ts`, `level/maps.ts` and the mode's `maps`, and its card. `tests/story.test.ts` and `tests/storyRoads.test.ts` play every story from start to end.
+
 Add a mode: one entry in `registry.ts` (reuse an objective), or a new objective in `sim/objectives.ts` + AI goal in `ai/brain.ts` + drawing in `render/renderer.ts`. Add a battlefield: a `LevelDef` in `level/maps.ts` that passes `validateLevel` (tests check every map). `npm run soak -- 20 1 all` soaks every mode.
 
 ## v2: accounts, online 1v1, real-motion combat (0.11.0-alpha)
@@ -200,7 +202,7 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 | Online 1v1 (quick match, private rooms, reconnect, AI takeover) | `/online`, `server/` (Node WebSocket game server), `src/game/net/` · [docs/ONLINE.md](docs/ONLINE.md) |
 | Combo combat: 27 moves, chains, directional/air/chord moves, counter-hits, damage scaling, juggle limit, stamina, energy, crouch, dodge, unarmed (Fists) | `src/game/combat/` (data-driven) · [docs/CONTROLS.md](docs/CONTROLS.md) |
 | Hand-authored stick-fighter strikes; CMU motion capture for the guard stance (its strikes are kept as a fallback) | `tools/mocap/`, `src/game/anim/` · [docs/MOCAP.md](docs/MOCAP.md) |
-| Full UI template for the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` (mock data, swappable) |
+| All hub screens of the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` · [docs/WORLD.md](docs/WORLD.md) |
 
 ### New scripts
 | Command | What it does |
@@ -215,6 +217,6 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 - **New move:** one entry in `src/game/combat/moves.ts` (plus an optional chain edge and clip). Move list, How to Play and AI pick it up.
 - **New motion:** add a clip in `tools/mocap/build.ts` (mocap) or `src/game/anim/authored.ts`.
 - **New screen:** add an entry to `src/features/registry.ts` plus a page in `src/app/(hub)/`.
-- **Real data instead of mocks:** implement the service interface and call `configureServices()` (`src/services/index.ts`).
+- **New hub data:** a SQL function in a migration, a handler in `src/lib/server/meta/handlers.ts`, a route under `src/app/api/meta/`, one line in `src/services/index.ts`.
 - **New protocol message:** `src/game/net/protocol.ts` + `server/gameServer.ts`.
 - **New control scheme (gamepad, touch):** `src/game/config/controls.ts`. The simulation only sees `InputFrame`s.

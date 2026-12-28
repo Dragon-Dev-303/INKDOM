@@ -4,7 +4,9 @@ import { SIM_HZ, type RoomView } from '../src/game/net/protocol';
 import type { ServerRules } from '../src/game/net/protocol';
 import type { Team } from '../src/game/sim/types';
 import type { RoomManager } from './RoomManager';
+import { cleanPower } from '../src/game/config/power';
 import { parseRules } from './settings';
+import { cleanMaintenance, type MaintenancePlan } from '../src/meta/notices';
 
 /**
  * Admin HTTP API of the game server (INKDOM_Admin_Plan.md §5). Only the web app's admin routes
@@ -16,6 +18,8 @@ import { parseRules } from './settings';
  *   POST /admin/rooms/end    {code}                       end the match now, with a result
  *   POST /admin/message      {code | userId, message, level?}   notice to one room or one player
  *   POST /admin/settings     {closedModes, closedRooms, motd}
+ *   POST /admin/power        {items: {"fighter:mage": {hp, damage, speed}}}
+ *   POST /admin/schedule     {plan: {startsAt, endsAt, message} | null}   planned maintenance
  *   POST /admin/kick         {userId, reason?}
  *   POST /admin/broadcast    {message, level?: 'info'|'warn'}
  *   POST /admin/maintenance  {enabled, message?}
@@ -35,6 +39,7 @@ export interface AdminContext {
   /** Returns how many players got it. */
   message(target: { code: string } | { userId: string }, message: string, level: 'info' | 'warn'): number;
   setRules(rules: ServerRules): void;
+  setPlan(plan: MaintenancePlan | null): void;
   log(msg: string): void;
 }
 
@@ -124,7 +129,7 @@ export async function handleAdminRequest(req: IncomingMessage, res: ServerRespon
     return true;
   }
 
-  const routes = ['/admin/rooms/close', '/admin/rooms/end', '/admin/message', '/admin/settings', '/admin/kick', '/admin/broadcast', '/admin/maintenance'];
+  const routes = ['/admin/rooms/close', '/admin/rooms/end', '/admin/message', '/admin/settings', '/admin/power', '/admin/schedule', '/admin/kick', '/admin/broadcast', '/admin/maintenance'];
   if (!routes.includes(path)) { send(res, 404, { error: 'not found' }); return true; }
   if (req.method !== 'POST') { send(res, 405, { error: 'method not allowed' }); return true; }
   const body = await readBody(req);
@@ -157,6 +162,20 @@ export async function handleAdminRequest(req: IncomingMessage, res: ServerRespon
       if (code && !ctx.rooms.rooms.has(code)) { send(res, 404, { error: 'room not found' }); return true; }
       const delivered = ctx.message(code ? { code } : { userId }, message, body.level === 'warn' ? 'warn' : 'info');
       send(res, 200, { ok: true, delivered });
+      return true;
+    }
+    case '/admin/schedule': {
+      const plan = cleanMaintenance(body.plan);
+      ctx.setPlan(plan);
+      ctx.log(plan ? `maintenance planned: ${plan.startsAt} to ${plan.endsAt}` : 'no maintenance planned');
+      send(res, 200, { ok: true, plan });
+      return true;
+    }
+    case '/admin/power': {
+      const power = cleanPower(body);
+      ctx.rooms.setPower(power);
+      ctx.log(`admin power: ${Object.keys(power).length} types changed`);
+      send(res, 200, { ok: true, power });
       return true;
     }
     case '/admin/settings': {

@@ -1,11 +1,14 @@
+import type { PowerTable } from '../src/game/config/power';
 import { defaultChoices, slotTeams } from '../src/game/modes/build';
 import { getMode } from '../src/game/modes/registry';
 import type { ModeId } from '../src/game/modes/types';
+import type { Team } from '../src/game/sim/types';
 import { ROOM_CODE_ALPHABET, ROOM_LIST_ALL, ROOM_PAGE, type RoomQuery, type RoomSettings, type RoomSummary, type ServerRules } from '../src/game/net/protocol';
 import type { Identity } from './auth';
 import { OPEN_RULES } from './settings';
 import type { MatchStore } from './persistence';
-import { Room, type Conn, type RoomError, type RoomOptions } from './Room';
+import type { SiegeStore, SiegeTicket } from './sieges';
+import { Room, SIEGE_SLOTS, type Conn, type RoomError, type RoomOptions } from './Room';
 
 /** After this long with ≥ 2 players waiting, a quick match opens with CPU bosses in the empty seats. */
 export const QUEUE_FILL_MS = 30_000;
@@ -28,6 +31,8 @@ export class RoomManager {
   private byUser = new Map<string, string>();
   private watching = new Map<string, string>();
   private queues = new Map<ModeId, Waiting[]>();
+  /** Siege id → room code. */
+  private sieges = new Map<string, string>();
 
   constructor(private store: MatchStore, private opts: RoomOptions & { maxRooms?: number; queueFillMs?: number } = {}) {}
 
@@ -38,6 +43,9 @@ export class RoomManager {
       if (!this.rooms.has(c)) return c;
     }
   }
+
+  /** Admin: new strength of fighters and bots, from the next match of every room on. */
+  setPower(power: PowerTable): void { this.opts.power = power; }
 
   roomOf(userId: string): Room | null {
     const code = this.byUser.get(userId);
@@ -93,8 +101,27 @@ export class RoomManager {
   join(conn: Conn, code: string): Room | 'room_not_found' | 'room_full' {
     const room = this.rooms.get(code);
     if (!room || room.isBarred(conn.identity.userId)) return 'room_not_found';
+    // Sieges check the team first (joinSiege).
+    if (room.siege && room.seatOf(conn.identity.userId) < 0) return 'room_not_found';
     if (room.seatOf(conn.identity.userId) < 0 && !room.canEnter()) return 'room_full';
     this.bind(conn, room);
+    return room;
+  }
+
+  /** A seat in a siege of the world map; the first one to come opens the room. */
+  joinSiege(conn: Conn, ticket: SiegeTicket, store: SiegeStore): Room | 'server_full' | 'room_full' {
+    const id = conn.identity.userId;
+    let room = this.rooms.get(this.sieges.get(ticket.id) ?? '');
+    if (!room) {
+      if (this.rooms.size >= (this.opts.maxRooms ?? 500)) return 'server_full';
+      room = new Room(this.newCode(), conn.identity, false, this.store, this.opts, getMode('siege')!, { map: ticket.map, slotsPerTeam: SIEGE_SLOTS, ai: ticket.ai }, { name: `Siege: ${ticket.info.building}` }, { ticket, store });
+      this.rooms.set(room.code, room);
+      this.sieges.set(ticket.id, room.code);
+    }
+    if (room.seatOf(id) < 0 && !room.hasPlace(ticket.side)) return 'room_full';
+    this.bind(conn, room, undefined, ticket.side);
+    // The attackers decide when it starts, whoever came first.
+    room.attackerHosts();
     return room;
   }
 
@@ -116,12 +143,12 @@ export class RoomManager {
     this.watching.delete(userId);
   }
 
-  private bind(conn: Conn, room: Room, seat?: number) {
+  private bind(conn: Conn, room: Room, seat?: number, side?: Team) {
     this.unwatch(conn.identity.userId);
     const prev = this.roomOf(conn.identity.userId);
     if (prev && prev !== room) this.leave(conn.identity.userId);
     this.byUser.set(conn.identity.userId, room.code);
-    room.join(conn, seat);
+    room.join(conn, seat, side);
   }
 
   /** Reconnect: put a returning socket back into its room (if the seat still exists). */
@@ -234,8 +261,13 @@ export class RoomManager {
   private cleanup(room: Room) {
     if (room.seats.every((s) => s === null)) {
       room.close('empty');
-      this.rooms.delete(room.code);
+      this.forget(room);
     }
+  }
+
+  private forget(room: Room) {
+    this.rooms.delete(room.code);
+    if (room.siege) this.sieges.delete(room.siege.ticket.id);
   }
 
   /** Periodic housekeeping: forfeits, idle rooms (2 min with nobody connected). */
@@ -243,6 +275,7 @@ export class RoomManager {
     this.fillQueues(now);
     for (const room of this.rooms.values()) {
       room.sweep(now);
+      if (room.abandoned(now)) room.giveUpSiege();
       if (room.abandoned(now) || (room.isEmpty() && now - room.lastActive > 120_000 && room.phase !== 'PLAYING')) this.closeRoom(room.code, 'idle');
     }
   }
@@ -253,7 +286,7 @@ export class RoomManager {
     if (!room) return false;
     for (const s of room.seats) if (s && this.byUser.get(s.identity.userId) === code) this.byUser.delete(s.identity.userId);
     room.close(reason);
-    this.rooms.delete(code);
+    this.forget(room);
     return true;
   }
 

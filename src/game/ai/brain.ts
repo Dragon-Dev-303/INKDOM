@@ -16,6 +16,9 @@ import type { BaseWeapon } from '../config/arsenal';
 import { getWeapon, gunOf } from '../config/weapons';
 import { inRounds } from '../sim/arms';
 import { muzzleY } from '../sim/shots';
+import { castsSpells } from '../combat/blades';
+import { bladeRange, chooseSkill, chooseSpell, MAGIC_RANGE } from './bladeFight';
+import { gunnerInput } from './gunner';
 import { preferredRange, usableRoutines, type Routine } from './routines';
 import {
   AIM_STEPS, EMPTY_INPUT, type AiLevel, type BotMemory, type DummyBehavior, type Fighter, type FloorId, type GameEvent, type InputFrame,
@@ -162,7 +165,42 @@ function mayEngage(state: MatchState, f: Fighter, target: Fighter, level: LevelD
     }
     case 'ATTACK':
       return isSiege(state) && f.team === 'ATTACKER' ? dx <= AI.engageRange : true;
+    // Falling back: only fight what stands in the way.
+    case 'RETREAT':
+      return dx <= 1.5;
+    // Bodyguard: whoever comes near the friend in need, or near the bot itself.
+    case 'SUPPORT': {
+      const ward = wardOf(state, f);
+      return dx <= AI.holdEngage || (!!ward && ward.floor === target.floor && Math.abs(target.pos.x - ward.pos.x) <= AI.followEngageRange);
+    }
+    case 'PATROL':
+      return dx <= AI.visionRange;
   }
+}
+
+/** The friend a supporting bot looks after: the one in the worst shape on its side, otherwise its boss. */
+function wardOf(state: MatchState, f: Fighter): Fighter | null {
+  const hurt = state.fighters.filter((o) => o.team === f.team && o.id !== f.id && isAlive(o) && o.hp < o.maxHp * 0.6)
+    .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id)[0];
+  if (hurt) return hurt;
+  const b = boss(state, f);
+  return isAlive(b) ? b : null;
+}
+
+/** Where a retreating squad gathers: attackers in front of the building, defenders at the flag; elsewhere at the start. */
+function safePoint(state: MatchState, f: Fighter, level: LevelDef): NavGoal {
+  if (isSiege(state) && f.team === 'DEFENDER') return { floor: topFloor(level), x: (level.flagPoleX ?? 0) + (f.botIndex - 2) * 1.2 };
+  const s = level.spawns[f.team]?.[0] ?? { x: 0, y: 0 };
+  return { floor: Math.max(0, Math.round(s.y / 4)) as FloorId, x: s.x + (f.botIndex - 2) * 0.9 };
+}
+
+/** Patrol: from one end of a floor to the other, then the next floor, ten seconds each. Every bot starts elsewhere. */
+function patrolPoint(state: MatchState, f: Fighter, level: LevelDef): NavGoal {
+  // Attackers cannot pass the closed door, so they scout what is open.
+  const open = isSiege(state) && hasDoors(state) ? Math.min(level.floors.length - 1, Math.max(0, nextDoor(state) < 0 ? level.floors.length - 1 : level.gates![nextDoor(state)].from)) + 1 : level.floors.length;
+  const leg = Math.floor(state.playTicks / 600) + f.botIndex;
+  const fl = level.floors[Math.floor(leg / 2) % Math.max(1, open)];
+  return { floor: fl.id, x: leg % 2 ? fl.x1 - 2 : fl.x0 + 2 };
 }
 
 const carriesFlag = (state: MatchState, f: Fighter) => state.ctf.some((fl) => fl.carrier === f.id);
@@ -293,6 +331,12 @@ function commandGoal(state: MatchState, f: Fighter, level: LevelDef): NavGoal | 
       const prey = nearestEnemyByPath(state, f, level);
       return prey ? { floor: prey.floor, x: prey.pos.x } : { floor: roof, x: flagX + slot * 1.2 };
     }
+    case 'RETREAT': return safePoint(state, f, level);
+    case 'SUPPORT': {
+      const ward = wardOf(state, f);
+      return ward ? { floor: ward.floor, x: ward.pos.x - ward.facing * (1 + 0.7 * f.botIndex) } : null;
+    }
+    case 'PATROL': return patrolPoint(state, f, level);
   }
 }
 
@@ -305,7 +349,7 @@ function doorTask(state: MatchState, f: Fighter, level: LevelDef): { goal: NavGo
   const floor = Math.max(0, g.from) as FloorId;
   const unlocked = state.doors[i].state === 'UNLOCKED';
   let order = f.isBoss ? 'ATTACK' : state.squads[f.owner].command;
-  if (order === 'HOLD') return null;
+  if (order === 'HOLD' || order === 'RETREAT' || order === 'SUPPORT' || order === 'PATROL') return null;
   // The boss climbed on alone: Special Forces go along, everyone else keeps working on the door.
   const lead = boss(state, f);
   if (order === 'FOLLOW' && isAlive(lead) && lead.floor > floor) {
@@ -388,6 +432,11 @@ function forceRespawnBot(state: MatchState, f: Fighter, level: LevelDef): void {
  */
 export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
   const input = think(state, f, level, events);
+  // A flip or a high kick can land somebody on a ledge of the outer wall, where no path begins: step down.
+  const b = level.building;
+  if (isSiege(state) && isAlive(f) && f.action === 'NONE' && f.mode === 'GROUND' && f.pos.y > 1.5) {
+    if (f.pos.x < b.x0 || f.pos.x > b.x1) return { ...EMPTY_INPUT, left: true }; // out on the left, back in on the right
+  }
   if (isSiege(state) && isAlive(f) && f.action === 'NONE' && f.mode === 'GROUND') watchStep(state, f, level, input);
   return input;
 }
@@ -418,17 +467,9 @@ function watchStep(state: MatchState, f: Fighter, level: LevelDef, input: InputF
   }
 }
 
-function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
-  const mem = (state.bots[f.id] ??= createBotMemory());
-  const input: InputFrame = { ...EMPTY_INPUT };
+/** What a fighter in the middle of something does: go on with a combo, stay down, keep blocking. Null = free. */
+function midAction(state: MatchState, f: Fighter, mem: BotMemory, input: InputFrame, level: LevelDef): InputFrame | null {
   const tick = state.tick;
-
-  if (!isAlive(f)) {
-    if (mem.fsm !== 'DEAD') { mem.fsm = 'DEAD'; releaseTokensFor(state, f.id); mem.targetId = -1; }
-    return input;
-  }
-  if (mem.fsm === 'DEAD') { mem.fsm = 'RESPAWN'; resetStuck(mem, tick); }
-
   // Mid-combo: feed the next button of the routine when the chain window opens.
   if (f.action === 'ATTACK' && mem.routineStep < mem.routine.length && inChainWindow(f)) {
     press(input, mem.routine[mem.routineStep++]);
@@ -443,6 +484,41 @@ function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent
   mem.routineStep = 0;
   if (tick < mem.duckUntil && f.mode === 'GROUND') { if (!nearDescent(level, f)) input.down = true; return input; }
   if (tick < mem.blockUntil) { input.block = true; input.down = mem.blockLow; return input; }
+  return null;
+}
+
+/** Fight this one opponent and nothing else: no orders and no way-finding (ai/storyBrain.ts). */
+export function engage(state: MatchState, f: Fighter, target: Fighter, mem: BotMemory, level: LevelDef): InputFrame {
+  const input: InputFrame = { ...EMPTY_INPUT };
+  const busy = midAction(state, f, mem, input, level);
+  if (busy) return busy;
+  const decide = state.tick >= mem.nextDecisionTick;
+  if (decide) mem.nextDecisionTick = state.tick + AI.decisionInterval;
+  if (decide && f.mode === 'GROUND' && dodgeFire(state, f, mem, input)) return input;
+  if (mem.targetId !== target.id) {
+    const sk = skill(state, f);
+    mem.targetId = target.id;
+    mem.reactionReadyTick = state.tick + randomInt(state, sk.reactionMin, sk.reactionMax);
+  }
+  mem.fsm = 'ATTACK';
+  return fightInput(state, f, target, mem, decide, input, level);
+}
+
+function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
+  const mem = (state.bots[f.id] ??= createBotMemory());
+  const input: InputFrame = { ...EMPTY_INPUT };
+  const tick = state.tick;
+
+  if (!isAlive(f)) {
+    if (mem.fsm !== 'DEAD') { mem.fsm = 'DEAD'; releaseTokensFor(state, f.id); mem.targetId = -1; }
+    return input;
+  }
+  if (mem.fsm === 'DEAD') { mem.fsm = 'RESPAWN'; resetStuck(mem, tick); }
+
+  const busy = midAction(state, f, mem, input, level);
+  if (busy) return busy;
+
+  if (gunnerInput(state, level, f, input)) { mem.fsm = 'ATTACK'; resetStuck(mem, tick); return input; }
 
   const decide = tick >= mem.nextDecisionTick;
   if (decide) mem.nextDecisionTick = tick + AI.decisionInterval;
@@ -622,14 +698,29 @@ function fightInput(
     moveAlong(f, f.pos.x < (x0 + x1) / 2 ? 1 : -1, input, level);
     return input;
   }
-  const desired = preferredRange(f);
+  const blades = !!state.config.rules.blades;
+  // Blades: some skills cross the gap, so an opening may come before the feet get there.
+  if (blades && decide && f.facing === towards && f.mode === 'GROUND' && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack * (dist > 2 ? 0.35 : 1)) {
+    const skill = chooseSkill(state, f, dist);
+    if (skill === 'L') { mem.blockUntil = tick + 3; mem.blockLow = false; input.block = true; return input; }
+    if (skill) { startRoutine(mem, f, { buttons: [...skill], weight: 1 }, input); return input; }
+  }
+  // Magic works from far away; a mage only walks when nobody is near enough.
+  const magic = castsSpells(state.config.rules, f);
+  if (magic && f.facing === towards && decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
+    const spell = chooseSpell(state, f, dist);
+    if (spell?.key === 'L') { mem.blockUntil = tick + 3; mem.blockLow = spell.low; input.block = true; input.down = spell.low; return input; }
+    if (spell) { startRoutine(mem, f, { buttons: [spell.key], weight: 1, ...(spell.low ? { open: 'D' as const } : {}) }, input); return input; }
+  }
+  if (magic && dist < 2.6 && f.mode === 'GROUND' && f.id % 2 === Math.floor(tick / 90) % 2) { moveAlong(f, away, input, level); return input; }
+  const desired = magic ? MAGIC_RANGE : blades ? bladeRange(f) : preferredRange(f);
   if (dist > desired + 0.25) {
     moveAlong(f, towards, input, level);
     return input;
   }
   if (f.facing !== towards) { pressFacing(towards, input); return input; }
 
-  if (decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
+  if (!blades && !magic && decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
     const routine = chooseRoutine(state, f, dist);
     if (routine) startRoutine(mem, f, routine, input);
   }

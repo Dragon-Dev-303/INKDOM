@@ -1,6 +1,8 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { services, ServiceError } from '@/services';
+import { cleanRef, clearRef, loadRef, saveRef } from '../referral';
 import { getBrowserSupabase } from '../supabase/browser';
 import { fetchAccount, OFFLINE_ACCOUNT, signOut as apiSignOut, type AccountState } from './api';
 
@@ -39,6 +41,20 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     });
     return () => sub?.data.subscription.unsubscribe();
   }, [refresh]);
+
+  // Invite links work on every page. The code is kept until there is an account to connect it to;
+  // sign-up by email sends it along already, sign-in with Google or a link needs this.
+  useEffect(() => {
+    const code = cleanRef(new URLSearchParams(window.location.search).get('ref'));
+    if (code) saveRef(code);
+  }, []);
+  const { signedIn } = account;
+  useEffect(() => {
+    const code = signedIn ? loadRef() : null;
+    if (!code) return;
+    // "Not a new member" and "unknown code" are final answers; only a failed connection is tried again later.
+    void services.claimRef(code).then(clearRef, (e: unknown) => { if (e instanceof ServiceError && ['code_unknown', 'own_code', 'not_new'].includes(e.code)) clearRef(); });
+  }, [signedIn]);
 
   const signOut = useCallback(async () => {
     await apiSignOut();

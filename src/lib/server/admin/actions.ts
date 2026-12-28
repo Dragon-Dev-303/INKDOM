@@ -5,6 +5,9 @@ import type { ServerRules } from '@/game/net/protocol';
 import {
   MAX_POINT_ADJUST, NOTE_MAX, NOTE_MIN, NOTICE_MAX, PLAYER_ACTIONS, SERVER_ACTIONS, type PaymentActionId, type PlayerActionId, type ServerActionId,
 } from '@/lib/admin/rules';
+import { cleanPower, isPowerValue, POWER_KEYS, POWER_RANGE, POWER_STATS, type PowerKey, type PowerStat, type PowerTable } from '@/game/config/power';
+import { isHighlightLabel, type Highlights } from '@/lib/highlights';
+import { HIGHLIGHT_KEYS } from '@/lib/highlightTargets';
 import { normalizeUsername, usernameProblem } from '@/lib/usernames';
 import { oneOf, str, ValidationError } from '../validate';
 
@@ -91,6 +94,35 @@ export function parseGameSettings(b: Record<string, unknown>): ServerRules {
     closedRooms: ids(b.closedRooms, 'closedRooms', ROOM_TYPE_IDS),
     motd: str(b.motd, 'motd', NOTICE_MAX),
   };
+}
+
+/** Power: known fighter and bot types, whole percentages in range. */
+export function parsePower(b: Record<string, unknown>): PowerTable {
+  const { items } = b;
+  if (!items || typeof items !== 'object' || Array.isArray(items)) throw new ValidationError('items must be an object');
+  for (const [key, p] of Object.entries(items)) {
+    if (!POWER_KEYS.includes(key as PowerKey)) throw new ValidationError(`Unknown type: ${key.slice(0, 60)}`);
+    if (!p || typeof p !== 'object') throw new ValidationError(`${key} must be an object`);
+    for (const [stat, v] of Object.entries(p)) {
+      if (!POWER_STATS.includes(stat as PowerStat)) throw new ValidationError(`Unknown value for ${key}`);
+      const [min, max] = POWER_RANGE[stat as PowerStat];
+      if (!isPowerValue(stat as PowerStat, v)) throw new ValidationError(`${key} ${stat} must be a whole number from ${min} to ${max}`);
+    }
+  }
+  return cleanPower(b);
+}
+
+/** Badges: known tabs, modes and stories with a known label. */
+export function parseHighlights(b: Record<string, unknown>): Highlights {
+  const { items } = b;
+  if (!items || typeof items !== 'object' || Array.isArray(items)) throw new ValidationError('items must be an object');
+  const out: Highlights = {};
+  for (const [key, label] of Object.entries(items)) {
+    if (!HIGHLIGHT_KEYS.has(key)) throw new ValidationError(`Unknown item: ${key.slice(0, 60)}`);
+    if (!isHighlightLabel(label)) throw new ValidationError(`Unknown badge for ${key}`);
+    out[key] = label;
+  }
+  return out;
 }
 
 export function parseServerAction(b: Record<string, unknown>): ServerAction {

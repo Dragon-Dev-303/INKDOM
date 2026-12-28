@@ -74,4 +74,9 @@ export type PlayerActionId = (typeof PLAYER_ACTIONS)[number];
 export const SERVER_ACTIONS = ['close_room', 'end_match', 'message', 'kick', 'broadcast', 'maintenance'] as const;
 export type ServerActionId = (typeof SERVER_ACTIONS)[number];
 
+export type StaffRole = 'admin' | 'moderator';
+/** What a moderator may do; everything else is for admins. */
+export const MODERATOR_PLAYER_ACTIONS: readonly PlayerActionId[] = ['ban', 'unban', 'kick', 'rename'];
+export const MODERATOR_SERVER_ACTIONS: readonly ServerActionId[] = ['close_room', 'kick', 'message'];
+
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

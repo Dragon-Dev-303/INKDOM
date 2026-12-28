@@ -5,9 +5,11 @@ import { levelProgress, type Career } from '@/game/career';
 import { fmtDuration, OBJECTIVE_INFO } from '@/game/modes/build';
 import { modesByCategory } from '@/game/modes/registry';
 import type { ModeCategory, ModeDef, ModeId } from '@/game/modes/types';
+import { HighlightBadge, useHighlights } from '@/components/Highlight';
 import css from './modes.module.css';
 
 export const BAND_COLOR: Record<ModeCategory, string> = {
+  STORY: 'var(--amber)',
   QUICK: 'var(--attacker)',
   STRATEGIC: 'var(--defender)',
   PRACTICE: 'var(--accent)',
@@ -15,6 +17,7 @@ export const BAND_COLOR: Record<ModeCategory, string> = {
 
 /** "1v1", "2v2 + 2 bots each", … */
 export function layoutLabel(m: ModeDef): string {
+  if (m.id === 'story') return '20 stories';
   if (m.id === 'training') return 'Solo vs dummies';
   if (m.id === 'vs-ai') return 'You vs CPU';
   if (m.id === 'custom') return 'Up to 32 players';
@@ -80,6 +83,7 @@ export function useCardGrid(onBack: () => void) {
 /** Game mode selection (INKDOM_Game_Modes_Plan.md §6). */
 export default function ModeSelect({ career, onPick, onBack }: { career: Career; onPick: (id: ModeId) => void; onBack: () => void }) {
   const ref = useCardGrid(onBack);
+  const marks = useHighlights();
   return (
     <div className={css.stage}>
       <div className={css.inner} ref={ref}>
@@ -92,7 +96,7 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
         <section className={css.hero}>
           <div className={css.kicker}>Choose your battle</div>
           <h1 className={css.heroTitle}>Game Modes</h1>
-          <p className={css.heroSub}>Same fighters, same combos, thirteen ways to fight. Pick a mode, set the battlefield, and take it.</p>
+          <p className={css.heroSub}>Same fighters, same combos, fifteen ways to fight and twenty stories. Pick a mode, set the battlefield, and take it.</p>
         </section>
         {modesByCategory().map((band, bi) => (
           <section key={band.category} className={css.band} style={{ '--band': BAND_COLOR[band.category] } as CSSProperties} aria-labelledby={`band-${band.category}`}>
@@ -116,6 +120,7 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
                   >
                     <span className={css.glyph} aria-hidden="true">{m.glyph}</span>
                     <span className={css.cardTop}>
+                      <HighlightBadge items={marks} kind="mode" id={m.id} />
                       {m.online ? <span className={`${css.badge} ${css.badgeOnline}`}>Online{m.online.quick ? '' : ' rooms'}</span> : <span className={`${css.badge} ${css.badgeLocal}`}>Local</span>}
                       {!m.ranked && <span className={`${css.badge} ${css.badgeUnranked}`}>Unranked</span>}
                     </span>

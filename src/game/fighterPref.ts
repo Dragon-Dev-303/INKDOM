@@ -1,3 +1,4 @@
+import { isAllocation, NO_POINTS, type Allocation } from './config/attributes';
 import { DEFAULT_SQUAD, isSquad, type BotTypeId } from './config/botTypes';
 import { isLoadout, type ToolId } from './config/tools';
 import { isStyleId, type StyleId } from './config/styles';
@@ -61,6 +62,26 @@ export function saveTools(tools: readonly ToolId[]): void {
     window.localStorage.setItem(TOOLS_KEY, JSON.stringify(tools));
   } catch {
     // Storage blocked: the pick still applies to this session.
+  }
+}
+
+/** Attribute points of the boss editor. They count in local games. */
+const POINTS_KEY = 'inkdom.attributes.v1';
+
+export function loadAttributes(): Allocation {
+  try {
+    const v: unknown = JSON.parse(window.localStorage.getItem(POINTS_KEY) ?? 'null');
+    return isAllocation(v) ? v : { ...NO_POINTS };
+  } catch {
+    return { ...NO_POINTS };
+  }
+}
+
+export function saveAttributes(a: Allocation): void {
+  try {
+    window.localStorage.setItem(POINTS_KEY, JSON.stringify(a));
+  } catch {
+    // Storage blocked: the account still has them.
   }
 }
 

@@ -4,7 +4,10 @@ import type { BotTypeId } from '../config/botTypes';
 import type { StyleId } from '../config/styles';
 import type { ToolId } from '../config/tools';
 import type { CharacterId } from '../config/characters';
+import type { Traits } from '../config/attributes';
+import type { PowerTable } from '../config/power';
 import type { RoomTypeId } from '../config/rooms';
+import type { StoryState } from './story';
 
 /**
  * Teams. Siege uses ATTACKER (red) vs DEFENDER (blue); other modes reuse the same ids as
@@ -16,7 +19,9 @@ export const teamRecord = <T>(v: T): Record<Team, T> => ({ ATTACKER: v, DEFENDER
 /** FISTS = unarmed (boxing / kickboxing / karate move set). */
 export type { WeaponId };
 export const WEAPON_IDS: readonly WeaponId[] = ['FISTS', ...ARSENAL.map((w) => w.id)];
-export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK';
+/** FOLLOW, HOLD and ATTACK are on the squad key; the commander screen can give all six. */
+export type SquadCommand = 'FOLLOW' | 'HOLD' | 'ATTACK' | 'RETREAT' | 'SUPPORT' | 'PATROL';
+export const SQUAD_COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK', 'RETREAT', 'SUPPORT', 'PATROL'];
 export type FloorId = number; // index into level.floors: 0 = F1, last = the roof of a siege building
 
 export interface Vec2 { x: number; y: number }
@@ -109,6 +114,8 @@ export interface Fighter {
   style: StyleId | null;
   /** Bot type (config/botTypes.ts); null for bosses and plain bots. */
   botType: BotTypeId | null;
+  /** Admin's multipliers (config/power.ts); health is already in maxHp. */
+  boost: { damage: number; speed: number; /** From the boss attributes (config/attributes.ts); omitted = 1. */ stamina?: number; energy?: number; counter?: number };
   scale: number;
 
   pos: Vec2;
@@ -209,8 +216,8 @@ export type MatchPhase = 'COUNTDOWN' | 'PLAYING' | 'ENDED';
 export type Controller = 'HUMAN' | 'CPU';
 
 /** Win rules a match runs under (INKDOM_Game_Modes_Plan.md §4.3). */
-export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING' | 'ROUNDS';
-export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING', 'ROUNDS'];
+export type ObjectiveKind = 'SIEGE' | 'DEATHMATCH' | 'CTF' | 'TERRITORY' | 'TRAINING' | 'ROUNDS' | 'STORY';
+export const OBJECTIVES: readonly ObjectiveKind[] = ['SIEGE', 'DEATHMATCH', 'CTF', 'TERRITORY', 'TRAINING', 'ROUNDS', 'STORY'];
 /** Round matches: weapons are bought with money, or drawn at random every round. */
 export type ArmsRule = 'BUY' | 'RANDOM';
 export const ARMS_RULES: readonly ArmsRule[] = ['BUY', 'RANDOM'];
@@ -220,8 +227,11 @@ export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
 /** Training dummies: stand still, hold block, or fight back (easy AI). */
 export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
 export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
-export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag';
-export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag'];
+export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag' | 'bridges' | 'lastslice'
+  | 'monday' | 'sock' | 'grandma' | 'chicken' | 'wifi' | 'homework' | 'pirate' | 'vampire' | 'gym' | `origin-${CharacterId}`;
+export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag', 'bridges', 'lastslice',
+  'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym',
+  'origin-commander', 'origin-warrior', 'origin-assassin', 'origin-mage', 'origin-engineer', 'origin-medic', 'origin-sniper', 'origin-tank', 'origin-pilot', 'origin-strategist'];
 export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
 
 /** One player: a boss (human or CPU) plus its squad of bots. */
@@ -239,9 +249,13 @@ export interface PlayerSlot {
   squad?: BotTypeId[];
   /** Tools bought before the battle with the starting coins (config/tools.ts). */
   tools?: ToolId[];
+  /** Attributes of the boss editor, local games only (config/attributes.ts). */
+  traits?: Traits;
   /** Joined after the match had started: their fighter comes after all others (sim/match.ts addPlayer). */
   late?: boolean;
 }
+
+export type BladeRule = 'ALL' | 'DEFAULT';
 
 export interface MatchRules {
   objective: ObjectiveKind;
@@ -262,6 +276,8 @@ export interface MatchRules {
   room?: RoomTypeId;
   /** Round matches (sim/rounds.ts): where the weapons come from. `timerSeconds` = length of one round. */
   arms?: ArmsRule;
+  /** Blades only (combat/blades.ts): every blade may be used, or just the standard knife. */
+  blades?: BladeRule;
 }
 
 export interface MatchConfig {
@@ -271,6 +287,8 @@ export interface MatchConfig {
   /** Index = player slot (0 = P1, 1 = P2, …). */
   players: PlayerSlot[];
   rules: MatchRules;
+  /** Strength of fighter and bot types set by the admin (config/power.ts); omitted = normal. */
+  power?: PowerTable;
 }
 
 /** The original two-player siege config; still accepted by createMatch (normalised). */
@@ -369,6 +387,20 @@ export interface Trap {
   readyAt: number;
 }
 
+/** A mounted gun (geometry: level.guns, same index). */
+export interface MountState {
+  /** Fighter id of the gunner, or -1. */
+  user: number;
+  /** Barrel angle, up = positive. */
+  aim: number;
+  /** 0 = cold, 1 = overheated; `hot` = it has to cool down before it fires again. */
+  heat: number;
+  hot: boolean;
+  /** Earliest tick of the next shot, and until when a tapped key keeps firing. */
+  shotAt: number;
+  burstUntil: number;
+}
+
 /** Trap time: ticks left, and trap points and the chosen trap per player slot. */
 export interface PrepState { left: number; points: number[]; pick: number[] }
 
@@ -396,6 +428,8 @@ export interface MatchState {
   ctf: CtfFlag[];
   /** Round matches only (sim/rounds.ts). */
   rounds: RoundState | null;
+  /** Story mode only (sim/story.ts); local games, never sent online. */
+  story?: StoryState | null;
   zones: ZoneState[];
   /** Siege doors, street to roof; empty in other modes. */
   doors: DoorState[];
@@ -403,6 +437,8 @@ export interface MatchState {
   parts: number[];
   prep: PrepState;
   traps: Trap[];
+  /** Mounted guns of the map. */
+  guns: MountState[];
   /** Scout drones per player slot (attackers, during trap time). */
   drones: { x: number; y: number; up: boolean }[];
   /** Reinforcements per player slot. */
@@ -421,7 +457,8 @@ export type GameEvent =
   | { type: 'HIT'; attacker: number; victim: number; attack: string; blocked: boolean; guardBreak: boolean; damage: number; x: number; y: number; heavy: boolean; counter: boolean; combo: number }
   | { type: 'SHOT'; fighter: number; move: string; x: number; y: number; aim: number }
   | { type: 'IMPACT'; x: number; y: number }
-  | { type: 'EXPLODE'; x: number; y: number; r: number }
+  | { type: 'HEAL'; fighter: number; by: number }
+  | { type: 'EXPLODE'; x: number; y: number; r: number; /** A spell or signature move. */ move?: string }
   | { type: 'DODGE'; fighter: number }
   | { type: 'KO'; victim: number; killer: number; x: number; y: number }
   | { type: 'RESPAWN'; fighter: number }
@@ -443,12 +480,15 @@ export type GameEvent =
   | { type: 'TOPPLE'; part: number; x: number; y: number }
   | { type: 'REPAIRED'; by: number; door: number; x: number; y: number }
   | { type: 'TOOL'; player: number; tool: number; action: 'BUY' | 'USE' | 'DENIED' }
+  | { type: 'MOUNT'; fighter: number; action: 'ON' | 'OFF' | 'HOT' }
   | { type: 'GEAR'; fighter: number; gear: number }
   /** A hit stopped by a carried shield, or the hit that broke it. */
   | { type: 'SHIELD'; victim: number; broken: boolean; x: number; y: number }
   | { type: 'HEADSHOT'; victim: number; x: number; y: number }
   /** `player` = who bought (or could not); -1 otherwise. */
   | { type: 'ROUND'; action: 'START' | 'LIVE' | 'END' | 'BOUGHT' | 'DENIED'; n: number; winner: Team | null; player: number }
+  /** `n` = chapter, fight or phase number. */
+  | { type: 'STORY'; action: 'CHAPTER' | 'FIGHT' | 'CLEAR' | 'BOSS' | 'PHASE' | 'SPLAT' | 'LEARN'; n: number; x: number; y: number }
   | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 

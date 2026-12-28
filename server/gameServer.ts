@@ -6,6 +6,8 @@ import { decodeInputPacket } from '../src/game/net/binary';
 import { handleAdminRequest, type AdminContext, type Maintenance } from './admin';
 import type { Authenticator, Identity } from './auth';
 import type { MatchStore } from './persistence';
+import type { SiegeStore } from './sieges';
+import { maintenanceRuns, type MaintenancePlan } from '../src/meta/notices';
 import { CLOSED_TEXT, RoomManager } from './RoomManager';
 import type { Conn, RoomError, RoomOptions } from './Room';
 import { OPEN_RULES } from './settings';
@@ -24,6 +26,10 @@ export interface GameServerOptions extends RoomOptions {
   queueFillMs?: number;
   /** Home-network games: the address other players open (sent to clients for invites). */
   lanUrl?: string;
+  /** Sieges of the world map; without it nobody can join one. */
+  sieges?: SiegeStore;
+  /** Planned maintenance at start (admin panel). */
+  plan?: MaintenancePlan | null;
   /** Closed modes, closed room types and message of the day at start (server/settings.ts). */
   rules?: ServerRules;
 }
@@ -47,6 +53,22 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
   const sockets = new Map<string, { ws: WebSocket; conn: Conn; connectedAt: number }>();
   rooms.rules = opts.rules ?? OPEN_RULES;
   const maintenance: Maintenance = { enabled: false, message: '', since: null };
+  let plan = opts.plan ?? null;
+  /** The plan switched maintenance on, so its end switches it off again. */
+  let planned = false;
+  const followPlan = (now = Date.now()) => {
+    const runs = maintenanceRuns(plan, now);
+    if (runs && !maintenance.enabled && !planned) {
+      Object.assign(maintenance, { enabled: true, message: plan!.message, since: now });
+      planned = true;
+      for (const { conn } of sockets.values()) conn.send({ t: 'notice', message: maintenanceText(), level: 'warn' });
+      log('planned maintenance ON');
+    } else if (!runs && planned) {
+      planned = false;
+      if (maintenance.enabled) Object.assign(maintenance, { enabled: false, message: '', since: null });
+      log('planned maintenance OFF');
+    }
+  };
 
   const admin: AdminContext = {
     rooms,
@@ -76,6 +98,10 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
       const live = users.flatMap((u) => sockets.get(u) ?? []);
       for (const { conn } of live) conn.send({ t: 'notice', message, level });
       return live.length;
+    },
+    setPlan(next) {
+      plan = next;
+      followPlan();
     },
     setRules(rules) {
       rooms.rules = rules;
@@ -183,10 +209,22 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
     if (err) conn.send({ t: 'error', ...err });
   }
 
+  async function joinSiege(conn: Conn, id: string) {
+    const no = (message: string) => conn.send({ t: 'error', code: 'siege', message });
+    if (conn.identity.guest) { no('Sign in to take part in a siege.'); return; }
+    if (!opts.sieges) { no('This server does not run sieges.'); return; }
+    const ticket = await opts.sieges.ticket(id, conn.identity.userId).catch(() => 'The siege could not be loaded. Please try again.');
+    if (sockets.get(conn.identity.userId)?.conn !== conn) return; // gone in the meantime
+    if (typeof ticket === 'string') { no(ticket); return; }
+    const r = rooms.joinSiege(conn, ticket, opts.sieges);
+    if (r === 'room_full') no('All places of your team are taken.');
+    else if (r === 'server_full') conn.send({ t: 'error', code: 'server_full', message: 'Server is full, try again soon.' });
+  }
+
   function handle(conn: Conn, msg: ClientMsg) {
     const uid = conn.identity.userId;
     // Maintenance: no new rooms, joins or queueing. Seated players (and reconnects) are unaffected.
-    if (maintenance.enabled && (msg.t === 'room.create' || msg.t === 'queue.join' || (msg.t === 'room.join' && rooms.roomOf(uid)?.code !== msg.code))) {
+    if (maintenance.enabled && (msg.t === 'room.create' || msg.t === 'siege.join' || msg.t === 'queue.join' || (msg.t === 'room.join' && rooms.roomOf(uid)?.code !== msg.code))) {
       conn.send({ t: 'error', code: 'maintenance', message: maintenanceText() });
       return;
     }
@@ -205,6 +243,7 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
         else if (r === 'room_full') conn.send({ t: 'error', code: 'room_full', message: 'That room is full.' });
         return;
       }
+      case 'siege.join': void joinSiege(conn, msg.id); return;
       case 'room.watch':
         if (!rooms.watch(conn, msg.code)) conn.send({ t: 'error', code: 'room_not_found', message: 'That match is over or cannot be watched.' });
         return;
@@ -226,7 +265,8 @@ export function startGameServer(opts: GameServerOptions): Promise<GameServer> {
     }
   }
 
-  const sweeper = setInterval(() => rooms.sweep(), 5_000);
+  const sweeper = setInterval(() => { rooms.sweep(); followPlan(); }, 5_000);
+  followPlan();
 
   return new Promise((resolve) => {
     http.listen(opts.port, () => {

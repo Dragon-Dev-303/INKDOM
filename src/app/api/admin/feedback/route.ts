@@ -4,7 +4,7 @@ import { errorResponse, json } from '@/lib/server/http';
 
 /** GET /api/admin/feedback?page=&build= — playtest feedback forms, newest first. */
 export async function GET(req: Request) {
-  const gate = await requireAdmin();
+  const gate = await requireAdmin('moderator');
   if (gate instanceof Response) return gate;
   const { db } = gate;
   const url = new URL(req.url);

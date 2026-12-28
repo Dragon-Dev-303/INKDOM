@@ -3,12 +3,14 @@
  * InputFrame ⇄ one whole number below 2^41, MatchState → compact numeric snapshot → applied onto a client
  * MatchState. Only render-relevant fields travel; AI memory, RNG and input logs stay on the server.
  */
+import { BLADE_MOVES } from '../combat/bladeMoves';
+import { MAGIC_MOVES } from '../combat/magicMoves';
 import { MOVES, OBJECT_MOVES, TOOL_MOVES } from '../combat/moves';
 import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
   ActionState, CaptureState, DoorState, EndReason, Fighter, HitReaction, InputFrame, MatchPhase, MatchState, Mode, SquadCommand,
 } from '../sim/types';
-import { AIM_STEPS, EMPTY_INPUT, TEAMS, WEAPON_IDS, type RoundPhase } from '../sim/types';
+import { AIM_STEPS, EMPTY_INPUT, SQUAD_COMMANDS, TEAMS, WEAPON_IDS, type RoundPhase } from '../sim/types';
 import { STYLE_IDS } from '../config/styles';
 import { getLevel } from '../level/maps';
 import { partsOf } from '../sim/damage';
@@ -59,11 +61,11 @@ export function heldOnly(i: InputFrame): InputFrame {
 // ---------------- enums as small integers ----------------
 const PHASES: readonly MatchPhase[] = ['COUNTDOWN', 'PLAYING', 'ENDED'];
 const CAPTURE: readonly CaptureState[] = ['IDLE', 'CAPTURING', 'CONTESTED', 'DECAYING'];
-const COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK'];
+const COMMANDS: readonly SquadCommand[] = SQUAD_COMMANDS;
 const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
-const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES].map((m) => m.id);
+const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES, ...BLADE_MOVES, ...MAGIC_MOVES].map((m) => m.id);
 const ROUND_PHASES: readonly RoundPhase[] = ['BUY', 'LIVE', 'OVER'];
 /** Added to the aim angle while the gun follows the mouse. */
 const AIMING = 10;
@@ -153,6 +155,7 @@ export function encodeState(s: MatchState): EncodedState {
     o.dn = s.drones.map((d) => [r3(d.x), r3(d.y), d.up ? 1 : 0]);
   }
   if (s.traps.length) o.tr = s.traps.map((t) => [t.kind, t.owner, r3(t.x), r3(t.y), r1(t.hp), t.seen ? 1 : 0, t.uses, t.readyAt]);
+  if (s.guns.length) o.mg = s.guns.map((g) => [g.user, r3(g.aim), r3(g.heat), g.hot ? 1 : 0, g.shotAt, g.burstUntil]);
   const started = s.config.players.reduce((n, p) => n + 1 + startingBots(p), 0);
   if (s.fighters.length > started) o.ad = s.fighters.slice(started).map((x) => [x.owner, BOT_TYPE_IDS.indexOf(x.botType ?? 'basic')]);
   const f = s.fighters.map((x) => [
@@ -242,8 +245,17 @@ export function applySnapshot(s: MatchState, e: EncodedState, skip = -1): void {
     }
   }
   applyGear(s, e, (id) => id !== skip);
+  // A player's own view keeps the newest guns itself (net/onlineView.ts).
+  if (skip < 0) applyGuns(s, e);
   e.f.forEach((v, i) => {
     if (s.fighters[i] && i !== skip) applyFighter(s.fighters[i], v);
+  });
+}
+
+/** Mounted guns. */
+export function applyGuns(s: MatchState, e: EncodedState): void {
+  e.o?.mg?.forEach(([user, aim, heat, hot, shotAt, burstUntil], i) => {
+    if (s.guns[i]) Object.assign(s.guns[i], { user, aim, heat, hot: hot === 1, shotAt, burstUntil });
   });
 }
 

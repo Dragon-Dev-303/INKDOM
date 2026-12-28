@@ -1,5 +1,6 @@
 import { getWeapon } from '../config/weapons';
 import { AIM_STEPS, type InputFrame, type MatchState } from '../sim/types';
+import { mountOf } from '../sim/mounts';
 import { muzzleY } from '../sim/shots';
 
 /** Mouse over the battle: position in canvas pixels, buttons and wheel. Clicks between two ticks are kept. */
@@ -63,9 +64,10 @@ export class MouseInput {
     if (this.clicked || this.second) this.active = true;
     const f = state.fighters.find((o) => o.isBoss && o.playerIndex === player);
     if (!this.active || !f) return frame;
-    const gun = !!getWeapon(f.weapon).gun;
+    const manning = mountOf(state, f) >= 0;
+    const gun = manning || !!getWeapon(f.weapon).gun;
     // An empty gun is a club; without a gun the button strikes.
-    const strike = this.clicked && (!gun || f.ammo <= 0);
+    const strike = this.clicked && !manning && (!gun || f.ammo <= 0);
     return {
       ...frame, aim: aimNumber(at.x - f.pos.x, at.y - muzzleY(f)),
       fire: gun && (this.left || this.clicked), weaponPressed: frame.weaponPressed || strike, heavyPressed: frame.heavyPressed || this.second,

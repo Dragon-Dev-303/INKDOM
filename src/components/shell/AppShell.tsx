@@ -1,9 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { AccountChip } from './AccountChip';
+import { useSettings } from '../hub/hooks';
 import { InboxBell } from './InboxBell';
+import { NoticeBar } from './NoticeBar';
 import { ActiveNav, NavList } from './Nav';
 
 /** INKDOM wordmark: INK in attacker red, DOM in defender blue. */
@@ -23,6 +25,7 @@ export function Logo() {
 export default function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  const { uiScale } = useSettings();
 
   useEffect(() => {
     if (!open) return;
@@ -38,7 +41,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }, [open]);
 
   return (
-    <div className="hub-app" data-drawer={open ? 'open' : 'closed'}>
+    <div className="hub-app" data-drawer={open ? 'open' : 'closed'} style={uiScale === 1 ? undefined : ({ '--ui-scale': uiScale } as CSSProperties)}>
       <a href="#hub-main" className="hub-skip">Skip to content</a>
       <header className="hub-topbar">
         <button
@@ -70,6 +73,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {open && <div className="hub-scrim" onClick={close} aria-hidden="true" />}
 
       <main id="hub-main" className="hub-main" tabIndex={-1}>
+        <NoticeBar />
         {children}
       </main>
     </div>

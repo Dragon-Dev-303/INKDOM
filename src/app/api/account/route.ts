@@ -1,9 +1,10 @@
 import { sanitizeLoadout } from '@/game/config/shop';
-import { isAdminUser } from '@/lib/server/admin/access';
+import { staffRole } from '@/lib/server/admin/access';
 import { authConfigured, getServerSupabase, getSessionUser } from '@/lib/server/auth';
 import { errorResponse, json } from '@/lib/server/http';
 import { bankDetails } from '@/lib/server/payments/bank';
 import { configuredProviders } from '@/lib/server/payments/checkout';
+import { loadCatalog, loadOffer } from '@/lib/server/catalog';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 
 /**
@@ -20,7 +21,7 @@ export async function GET() {
   };
   const user = await getSessionUser();
   if (!user) return json({ ...base, signedIn: false });
-  const isAdmin = isAdminUser(user);
+  const isAdmin = staffRole(user) !== null;
   if (!db) {
     // No service key: the wallet is off, but players may read their own profile (row-level security).
     const own = await getServerSupabase();
@@ -36,15 +37,17 @@ export async function GET() {
   }
 
   try {
-    const [profile, owned, payments, ledger] = await Promise.all([
+    const [profile, owned, payments, ledger, catalog, offer] = await Promise.all([
       db.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
       db.from('owned_items').select('item_id').eq('user_id', user.id),
       db.from('payments')
-        .select('id,provider,provider_ref,pack_id,points,amount_cents,currency,status,provider_status,created_at,paid_at')
+        .select('*')
         .eq('user_id', user.id).order('created_at', { ascending: false }).limit(20),
       db.from('point_ledger')
-        .select('id,delta,reason,item_id,payment_id,balance_after,created_at')
+        .select('*')
         .eq('user_id', user.id).order('created_at', { ascending: false }).limit(20),
+      loadCatalog(db),
+      loadOffer(db, user.id),
     ]);
     const err = profile.error ?? owned.error ?? payments.error ?? ledger.error;
     if (err) throw new Error(err.message);
@@ -59,11 +62,21 @@ export async function GET() {
       displayName: (profile.data?.display_name as string | null | undefined) ?? null,
       balance: (profile.data?.balance as number | undefined) ?? 0,
       owned: ownedIds,
+      catalog,
+      sale: offer.sale,
+      firstBuyPct: offer.firstBuyPct,
       loadout: sanitizeLoadout(profile.data?.loadout, ownedIds),
       // Only bank transfers expose their reference (the player must type it into the transfer).
-      payments: (payments.data ?? []).map(({ provider_ref, ...row }) => ({ ...row, reference: row.provider === 'bank' ? provider_ref : null })),
+      payments: (payments.data ?? []).map((y) => ({
+        id: y.id, provider: y.provider, pack_id: y.pack_id, points: y.points, bonus_points: y.bonus_points ?? 0, amount_cents: y.amount_cents, currency: y.currency, status: y.status,
+        provider_status: y.provider_status, created_at: y.created_at, paid_at: y.paid_at, reference: y.provider === 'bank' ? y.provider_ref : null,
+      })),
       bankDetails: p.bank ? bankDetails() : null,
-      ledger: ledger.data ?? [],
+      ledger: (ledger.data ?? []).map((l) => ({
+        id: l.id, delta: l.delta, reason: l.reason, item_id: l.item_id, payment_id: l.payment_id, balance_after: l.balance_after, created_at: l.created_at,
+        // Notes of admin adjustments are internal; rewards and team payments explain themselves with theirs.
+        note: l.reason === 'reward' || l.reason === 'team' || l.reason === 'spend' ? l.note ?? null : null,
+      })),
     });
   } catch (e) {
     return errorResponse(e, 'account');

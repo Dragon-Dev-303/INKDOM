@@ -1,6 +1,8 @@
+import { cleanPower, type PowerTable } from '../src/game/config/power';
 import { ROOM_TYPE_IDS } from '../src/game/config/rooms';
 import { MODES } from '../src/game/modes/registry';
 import type { ServerRules } from '../src/game/net/protocol';
+import { cleanMaintenance, type MaintenancePlan } from '../src/meta/notices';
 import { getAdmin } from './auth';
 
 /**
@@ -20,6 +22,21 @@ export function parseRules(v: unknown): ServerRules | null {
     closedRooms: known(o.closedRooms, ROOM_TYPE_IDS),
     motd: typeof o.motd === 'string' ? o.motd.trim().slice(0, MOTD_MAX) : '',
   };
+}
+
+/** Planned maintenance saved in the admin panel. */
+export async function loadPlan(): Promise<MaintenancePlan | null> {
+  const { data } = (await getAdmin()?.from('game_settings').select('value').eq('key', 'maintenance').maybeSingle()) ?? {};
+  return cleanMaintenance(data?.value);
+}
+
+/** The saved strength of fighters and bots. */
+export async function loadPower(): Promise<PowerTable> {
+  const db = getAdmin();
+  if (!db) return {};
+  const { data, error } = await db.from('game_settings').select('value').eq('key', 'power').maybeSingle();
+  if (error) console.warn('[game] power settings not loaded:', error.message);
+  return cleanPower(data?.value);
 }
 
 /** The saved settings, or null (no database, table not created yet, never saved). */

@@ -1,7 +1,8 @@
 'use client';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { CosmeticSlot, Loadout } from '@/game/config/shop';
+import type { Catalog, CosmeticSlot, Loadout } from '@/game/config/shop';
+import type { Sale } from '@/meta/sale';
 import { getBrowserSupabase } from '../supabase/browser';
 import { DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, type AuthResult } from './flow';
 
@@ -16,6 +17,8 @@ export interface PaymentSummary {
   reference?: string | null;
   pack_id: string;
   points: number;
+  /** Extra points of a first purchase. */
+  bonus_points?: number;
   amount_cents: number;
   currency: string;
   status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded';
@@ -27,7 +30,8 @@ export interface PaymentSummary {
 export interface LedgerEntry {
   id: number;
   delta: number;
-  reason: 'purchase' | 'spend' | 'refund' | 'adjust';
+  reason: 'purchase' | 'spend' | 'refund' | 'adjust' | 'reward' | 'team';
+  note?: string | null;
   item_id: string | null;
   payment_id: string | null;
   balance_after: number;
@@ -71,7 +75,7 @@ export interface AccountState {
   /** Bank details for transfers (signed in and bank transfer configured). */
   bankDetails?: BankDetailLine[] | null;
   signedIn: boolean;
-  /** Listed in ADMIN_EMAILS (shows the Admin entry in the navigation). */
+  /** Listed in ADMIN_EMAILS or MODERATOR_EMAILS (shows the Admin entry in the navigation). */
   isAdmin?: boolean;
   /** Suspended by an admin: cannot buy, equip or play online. */
   banned?: boolean;
@@ -81,6 +85,12 @@ export interface AccountState {
   balance?: number;
   owned?: string[];
   loadout?: Loadout;
+  /** Prices that differ from the normal ones, and items not for sale. */
+  catalog?: Catalog;
+  /** Sale of point packs running now. */
+  sale?: Sale | null;
+  /** Extra points on the next purchase, in %; 0 once something was bought. */
+  firstBuyPct?: number;
   payments?: PaymentSummary[];
   ledger?: LedgerEntry[];
 }
@@ -117,8 +127,8 @@ export async function fetchAccount(): Promise<AccountState> {
  * Creates a checkout. Hosted methods send the browser to the provider's page; a bank transfer
  * returns the instructions to show instead.
  */
-export async function startCheckout(method: PayMethod, packId: string): Promise<{ ok: false; error: string } | { ok: true; bank?: BankInstructions }> {
-  const r = await postJson<{ url?: string; bank?: BankInstructions }>(`/api/checkout/${method}`, { packId });
+export async function startCheckout(method: PayMethod, packId: string, /** What the player saw. */ priceCents?: number): Promise<{ ok: false; error: string } | { ok: true; bank?: BankInstructions }> {
+  const r = await postJson<{ url?: string; bank?: BankInstructions }>(`/api/checkout/${method}`, { packId, priceCents });
   if (!r.ok) return { ok: false, error: r.error };
   if (r.bank) return { ok: true, bank: r.bank };
   if (!r.url) return { ok: false, error: 'The payment provider returned no page' };
@@ -126,7 +136,8 @@ export async function startCheckout(method: PayMethod, packId: string): Promise<
   return { ok: true };
 }
 
-export const buyItem = (itemId: string) => postJson<{ balance: number; itemId: string }>('/api/shop/buy', { itemId });
+/** `price` = what the player saw; the server refuses when it has gone up since. */
+export const buyItem = (itemId: string, price: number) => postJson<{ balance: number; itemId: string }>('/api/shop/buy', { itemId, price });
 export const equipItem = (slot: CosmeticSlot, itemId: string | null) => postJson<{ loadout: Loadout }>('/api/shop/equip', { slot, itemId });
 
 /** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
@@ -184,7 +195,7 @@ export async function checkUsername(u: string): Promise<{ available: boolean | n
   }
 }
 
-export async function signUp(p: { email: string; password: string; username: string; next?: string }): Promise<AuthResult> {
+export async function signUp(p: { email: string; password: string; username: string; next?: string; /** Invite code of a friend. */ ref?: string | null }): Promise<AuthResult> {
   const sb = getBrowserSupabase();
   if (!sb) return { ok: false, error: NOT_CONFIGURED };
   try {
@@ -192,7 +203,7 @@ export async function signUp(p: { email: string; password: string; username: str
       email: p.email,
       password: p.password,
       // The confirmation email's link signs the player in and drops them into the game.
-      options: { emailRedirectTo: callbackUrl(p.next), data: { username: p.username, display_name: p.username } },
+      options: { emailRedirectTo: callbackUrl(p.next), data: { username: p.username, display_name: p.username, ...(p.ref ? { ref: p.ref } : {}) } },
     });
     return interpretSignUp(r);
   } catch (e) {

@@ -15,9 +15,36 @@ Keys can be changed in **Settings → Controls**. Fwd/Back are relative to the w
 | Weapon (elbow when unarmed) | **I** |
 | Special (uses energy) | **O** |
 | Block (hold; add **S** to block low) | **L** |
-| Dodge (invulnerable backstep) | **Space** |
+| Dodge (every fighter has their own, see below) | **Space**, or tap **L** |
 | Squad command (FOLLOW → HOLD → ATTACK) | **Q** |
 | Change gear: fighting method, weapon, gun or nothing | **C** |
+
+## Dodges
+
+Press **Space** or tap **L** (holding **L** still blocks). Hold **A** or **D** to choose the direction. For the mage, **L** casts Blink, so use **Space** to vanish. In Blade Masters, **L** is a blade skill, so use **Space**.
+
+| Fighter | Dodge | What happens |
+|---|---|---|
+| Commander | Combat roll | Rolls away |
+| Warrior | Whirl step | Spins forward past the blow |
+| Assassin | Shadow dash | Runs through the enemy and appears behind them |
+| Mage | Vanish | Disappears and comes back somewhere else |
+| Engineer | Electric dome | Stays put; nothing gets through |
+| Medic | First-aid slide | Slides away and gets 2 HP back |
+| Sniper | Double backflip | The longest way back |
+| Tank | Bulldozer | Walks forward through the blow |
+| Pilot | Jetpack | Shoots up into the air |
+| Strategist | Decoy | Leaves a dummy behind and slips away unseen |
+
+## Story Mode
+
+Open **Game modes → Story Mode**, choose the difficulty and click a story. The keys are the single-player keys above.
+
+- Go right. Hold **W** on a ladder to climb; press **A** or **D** to let go of it.
+- **W** jumps up through thin platforms; **S + W** drops down through them.
+- Red walls of light close the road during a fight. Beat everybody and it opens again.
+- Every chapter hands you its own weapon, so **C** (change gear) does nothing here.
+- After a KO or a fall you stand up at the last checkpoint. There is no limit.
 
 ## Combos
 
@@ -35,7 +62,7 @@ Keys can be changed in **Settings → Controls**. Fwd/Back are relative to the w
 | Back kick | tap Back + K | Turns and kicks; knockdown |
 | Crouching uppercut | Down + J | Anti-air launcher |
 | Leg sweep | Down + K | Low, knockdown |
-| Axe kick | U + K together | Overhead (beats crouch block) |
+| Axe kick | I + O together | Overhead (beats crouch block) |
 | Tornado kick | O | 50 energy, knockdown |
 | Diving punch / Flying kick | J / K in the air | Overheads |
 
@@ -58,7 +85,24 @@ Press the keys at the same moment (three keys may be up to 6 ticks, 0.1 s, apart
 | Flip and throw | J + K + I | Flip over, grab from behind, throw. Cannot be blocked |
 | Helicopter | K + U + I | Handstand with spinning legs. Hits on both sides |
 
-They use stamina, and a miss leaves you open. Moves are in `src/game/combat/stuntMoves.ts`, their motion in `src/game/anim/stunts.ts`.
+### Spinning kicks
+
+| Kick | Keys | What it does |
+|---|---|---|
+| 360 kick | K + U, or K → K → K → K | One full turn |
+| 540 kick | K + O | One and a half turns, knocks down |
+| 720 kick | U + O | Two turns, crushes a block |
+| Hurricane kick | K + U + O | Flies along, turning. Hits on both sides |
+| Spinning hook kick | Forward + K + U | Heel to the head |
+| Spinning sweep | Down + K + U | Takes the legs away on both sides |
+
+### Fighter types: weapons, badges and special moves
+
+Every type may carry only some weapons (`arms` in `src/game/config/characters.ts`, rules in `src/game/config/limits.ts`). The rule of a room comes first. **Down + O** is the special move of the type (`src/game/combat/signatureMoves.ts`). A commander may call one bot with **E**, also without a squad.
+
+The mage carries nothing. The keys J K L I U O cast six spells, and six more with **Down** held (`src/game/combat/magicMoves.ts`).
+
+All of these use stamina or energy, and a miss leaves you open. Moves are in `src/game/combat/stuntMoves.ts`, their motion in `src/game/anim/stunts.ts`.
 
 ### Weapons and guns: five or more attacks each
 
@@ -102,6 +146,25 @@ Works for a player who has the keyboard to themselves (solo and online), in ever
 | Right button | Heavy attack | Heavy attack |
 
 A freely aimed shot to the head counts double. Pressing the weapon key (**I**) goes back to automatic aiming. Settings → "Mouse aiming" turns it off.
+
+## Mounted guns (Bridge War)
+A gun stands inside each building at both of its bridges. Only that building's team can use it, one player at a time.
+
+| Key | What it does |
+|---|---|
+| **G** beside the gun | Take the gun; **G** again lets go |
+| **J** (or hold the left mouse button) | Fire |
+| **W / S** or the mouse | Aim up and down |
+| Jump, dodge or step back | Let go of the gun |
+
+It overheats when you fire for too long, and works again once it has cooled. A hit that knocks you down takes you off the gun.
+
+## Blade Masters
+Only blades: the combat knife, the katana and the electric knife. **J, K, L, I, U and O** are six different skills for each blade; the fighter select lists them. After a hit you can go straight into another skill.
+
+**Tap L** for its skill, **hold L** to block. Some skills cost energy or stamina.
+
+On your computer and on the home network all three blades can be used. On the internet site everybody has the combat knife.
 
 ## Showdown (rounds)
 One life a round; the last team standing wins it.

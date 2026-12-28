@@ -33,11 +33,21 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 | Statistics | Matches, new players and revenue per day; most played modes and room types; average match length | Choose the period |
 | Players | Search by username, exact email or user id; "suspended only" filter | Open a player |
 | Player page | Account, balance, items, payments, points ledger, online matches, admin history | Adjust points · grant or revoke an item (optionally refunding the points paid) · rename · kick · suspend or lift a suspension · payment actions |
+| Reports | What players reported, with the number of other reports about the same player | Resolve · dismiss · open again |
+| Invitations | Who invited whom, first purchases and rewards | For rewards in money: mark as sent · cancel |
+| Teams | Members, treasury and buildings of every team | Rename · change the treasury · close a team |
+| World | Every building of the shared map | Set owner, defence, condition, garrison and protection |
+| Events | Events and seasons | Create, edit and delete events · create seasons · end a season and pay the rewards |
+| Messages | Banner, planned maintenance | Banner on every page · plan maintenance (the game server follows it) · message to every inbox |
+| Prices | Point packs and cosmetics | Plan or end a sale of point packs (name, start, end, price per pack) · change the price of a cosmetic · take one out of the shop |
+| Economy | Prices, incomes and times of teams and territory | Change any number |
 | Payments | All payments, filtered by status, provider and player | **Paid:** refund. **Pending/failed/expired:** credit manually. **Pending:** mark failed or expired · export CSV |
 | Matches | Online results with details per match, local playtest logs | Export CSV |
 | Feedback | Playtest forms with ratings and answers, filterable by build | — |
 | Live server | Rooms, connected players, queue, uptime (auto-refresh every 5 s) | End a match · close a room · message a room or player · kick a player · broadcast a notice · maintenance mode on/off |
 | Game settings | Open and closed game modes and room types, message of the day | Close or open a mode or room type · change the message |
+| Power | Health, damage and speed of every character and bot | Make a type stronger or weaker · put it back to normal |
+| Highlights | Every menu tab, game mode and story with its badge | Choose NEW, HOT, UPDATED, EVENT, BEST or no badge |
 | Audit log | Every admin action: who, when, target, details | — (append-only) |
 
 ## 4. How the actions behave
@@ -53,6 +63,8 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 - **End match:** stops the running match now.
 - **Message:** a notice for one room or one player. It is not stored.
 - **Game settings:** stored in `game_settings` and sent to the game server, which also reads them again when it restarts. Matches already running are not affected.
+- **Power:** stored in `game_settings` under the key `power`, in percent (health and damage 50–200, speed 70–140), and sent to the game server. It counts from the next match; players who have the game open need to reload the page. Story bosses keep their own health.
+- **Highlights:** stored in `game_settings` under the key `highlights`. Players see the badges when they next load the page.
 - **Export CSV:** the newest 5000 rows. Each export is written to the audit log. The files hold personal data: keep them private.
 - **Broadcast:** a banner for everyone connected right now. It is not stored.
 - **Maintenance mode:** blocks new rooms, joins and quick match, and shows your message. Matches already running finish normally. Players who connect while it is on see the message. It is held in memory, so a game-server restart turns it off. Turn it on before a deploy and wait for "playing" to reach 0.
@@ -65,12 +77,19 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 - **The game-server token** is compared in constant time and is never sent to the browser.
 - **Inputs are validated** (`src/lib/server/admin/actions.ts`): ±100 000 points per adjustment, catalog items only, username rules, notes of 3–200 characters, notices of up to 280 characters.
 
-## 6. Troubleshooting
+## 6. Moderators
+
+`MODERATOR_EMAILS` on the web app lists people who help to keep order. They open the same `/admin` page with fewer tabs: Overview, Players, Reports, Matches, Feedback and Live server.
+
+They may rename, kick and suspend players, close rooms, write to rooms and handle reports. They never see emails, balances, payments or the audit log, cannot change settings, and cannot act against admins or other moderators. The server checks this on every request.
+
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | `/admin` shows 404 while signed in | Your email is missing from `ADMIN_EMAILS` (check spelling, then redeploy), or the email is not confirmed |
 | Overview: "Numbers unavailable … Apply …admin.sql" | Run the admin migration |
+| Reports, Teams, World or Events ask for a migration | Apply `20261228000000_meta_game.sql` (docs/WORLD.md) |
 | Statistics or Game settings ask for a migration | Apply `20261226000000_admin_stats_settings.sql` |
 | Live server: "not configured" | `ADMIN_API_TOKEN` is missing on the web app, or there is no game server URL |
 | Live server: "unauthorized" | The tokens on the two services differ |

@@ -45,4 +45,17 @@ export const STUNT_MOVES: readonly MoveDef[] = [
     [44, 5, 27], hit(18, 'mid', 0.9, [0.4, 1.5], 7, 32, 9, 3, { grab: true, behind: true, launch: 10, knockdown: true, word: 'SEE YOU!' }), { at: 6, ticks: 34, by: 2.6, land: 0.7, range: 3.3, evade: [6, 42], about: 38 }),
   make('helicopter', 'Helicopter', 'Upside down on your hands, legs going round. Hits everybody next to you.', on(['K', 'H', 'W']), 25,
     [11, 26, 18], hit(15, 'mid', 0.8, [0.3, 1.7], 8, 26, 7, 2.5, { around: true, knockdown: true, react: 'spin', word: 'HELICOPTER!' }), { at: 5, ticks: 32, floor: true, by: 0.9, land: -0.6, range: 1.6 }),
+  // ---------------- Spinning kicks: once round, once and a half, twice, three times ----------------
+  make('kick_hook', 'Spinning hook kick', 'Turn your back on them, and the heel comes round behind it.', on(['K', 'H'], 'F'), 14,
+    [14, 4, 16], hit(12, 'high', 1.2, [1.1, 1.9], 5, 22, 6, 2, { react: 'spin', knockdown: 'counter', word: 'HOOKED!' }), undefined, { dash: 0.7, chains: { K: ['kick_540'], P: ['cross'] } }),
+  make('kick_wheel', 'Spinning sweep', 'All the way round, close to the floor. Takes the legs away on both sides.', on(['K', 'H'], 'D'), 14,
+    [12, 8, 17], hit(10, 'low', 1.2, [0, 0.5], 3, 24, 6, 2, { around: true, react: 'toe', knockdown: true, word: 'TIMBER!' })),
+  make('kick_360', '360 kick', 'Jump, one full turn, and kick. Comes after three kicks, too.', on(['K', 'H']), 14,
+    [16, 5, 17], hit(13, 'mid', 1.15, [0.4, 1.9], 6, 24, 7, 2, { react: 'spin', word: '360!' }), { at: 5, ticks: 24, by: 1.5, land: -0.95, range: 2.9 }, { chains: { K: ['kick_720'], H: ['kick_540'], P: ['cross'] } }),
+  make('kick_540', '540 kick', 'One and a half turns, high in the air.', on(['K', 'S']), 20,
+    [23, 6, 17], hit(17, 'mid', 1.2, [0.2, 1.9], 8, 26, 8, 2.5, { react: 'spin', knockdown: true, word: '540!!' }), { at: 5, ticks: 32, by: 2, land: -1, range: 3.4 }),
+  make('kick_720', '720 kick', 'Two full turns before they know what is coming. Crushes a block.', on(['H', 'S']), 28,
+    [31, 7, 19], hit(22, 'mid', 1.2, [0, 1.9], 10, 30, 11, 3, { react: 'spin', knockdown: true, launch: 6, guardCrush: 35, word: '720!!!' }), { at: 5, ticks: 42, by: 2.4, land: -1, range: 3.8 }),
+  make('kick_hurricane', 'Hurricane kick', 'Fly along with one leg out, turning and turning. Hits on both sides.', on(['K', 'H', 'S']), 32,
+    [12, 32, 18], hit(18, 'mid', 1.05, [0.2, 1.8], 8, 28, 8, 3, { around: true, react: 'spin', knockdown: true, word: 'HURRICANE!' }), { at: 5, ticks: 42, by: 3.8 }),
 ];

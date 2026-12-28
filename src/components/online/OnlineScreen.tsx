@@ -1,9 +1,11 @@
 'use client';
 
+import { bladeFor } from '@/game/combat/blades';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WEAPONS } from '@/game/config/weapons';
-import { getRoomType, roomWeapon, type RoomTypeId } from '@/game/config/rooms';
+import { weaponFor } from '@/game/config/limits';
+import { getRoomType, type RoomTypeId } from '@/game/config/rooms';
 import RoomTypePicker, { RoomTypeBanner } from '../modes/RoomTypePicker';
 import { getBotType, type BotTypeId } from '@/game/config/botTypes';
 import { TOOLS, toolIndex, type ToolId } from '@/game/config/tools';
@@ -34,9 +36,11 @@ import AvatarBar, { Avatar } from '../modes/Avatars';
 import { EmoteBoard } from '@/game/presentation/EmoteBoard';
 import { EMOTES, type EmoteId } from '@/game/config/emotes';
 import { ModeOptions, RewardsTable, TeamChip } from '../modes/ModeSetup';
+import { BladeOptions, bladesHere, SkillList, SpellList } from '../modes/SkillList';
 import SquadPicker from '../modes/SquadPicker';
 import { WeaponOptions } from '../modes/WeaponPicker';
 import mcss from '../modes/modes.module.css';
+import { useSettings } from '../hub/hooks';
 import RoomBrowser, { sizeLabel } from './RoomBrowser';
 import css from './online.module.css';
 
@@ -68,6 +72,8 @@ export default function OnlineScreen() {
   const [code, setCode] = useState('');
   const [rtt, setRtt] = useState(0);
   const pendingJoin = useRef<string | null>(null);
+  /** Siege of the world map to take part in (/online?siege=…). */
+  const pendingSiege = useRef<string | null>(null);
   /** Match this player looks on at; asked for again after a lost connection. */
   const watching = useRef<string | null>(null);
 
@@ -95,8 +101,10 @@ export default function OnlineScreen() {
     const params = new URLSearchParams(window.location.search);
     const q = params.get('room');
     const wanted = params.get('mode');
+    const siege = params.get('siege');
     /* eslint-disable react-hooks/set-state-in-effect -- reads the URL once after mount */
     setNick(loadNickname());
+    if (siege && /^[0-9a-f-]{36}$/.test(siege)) { pendingSiege.current = siege; setReturnTo(`/online?siege=${siege}`); }
     if (q && isRoomCode(q.toUpperCase())) {
       pendingJoin.current = q.toUpperCase();
       setCode(q.toUpperCase()); // prefill from invite link
@@ -120,7 +128,8 @@ export default function OnlineScreen() {
         case 'welcome':
           setMe({ userId: m.userId, name: m.name, guest: m.guest, lan: m.lan });
           setError(null);
-          if (pendingJoin.current) { client.send({ t: 'room.join', code: pendingJoin.current }); pendingJoin.current = null; }
+          if (pendingSiege.current) { client.send({ t: 'siege.join', id: pendingSiege.current }); pendingSiege.current = null; }
+          else if (pendingJoin.current) { client.send({ t: 'room.join', code: pendingJoin.current }); pendingJoin.current = null; }
           else if (watching.current) client.send({ t: 'room.watch', code: watching.current });
           break;
         case 'error':
@@ -383,7 +392,8 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
   useEffect(() => client.on((m) => { if (m.t === 'emote' && EMOTES[m.e]) board.show(m.seat, EMOTES[m.e].id); }), [client, board]);
   const emote = (id: EmoteId) => { setEmoting(false); send({ t: 'emote', e: EMOTES.findIndex((x) => x.id === id) }); };
   const host = me === room.hostId;
-  const editable = host && !room.quick;
+  const { siege } = room;
+  const editable = host && !room.quick && !siege;
   const choices: ModeChoices = { ...room.settings, slots: room.seats.map((s) => ({ controller: s ? 'HUMAN' : 'CPU', weapon: s?.weapon ?? 'FISTS' })) };
   const onSettings = (next: ModeChoices) => {
     const patch: Partial<RoomSettings> = {};
@@ -401,14 +411,16 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
   const emptySide = noBots && teams.filter((t) => room.seats.some((s, i) => s && room.seatTeams[i] === t)).length < 2;
   const info = OBJECTIVE_INFO[room.settings.objective];
   const type = getRoomType(room.settings.room);
+  const weaponOf = (w: WeaponId, who?: string | null): WeaponId => (mode.blades ? bladeFor(bladesHere(), w) : weaponFor(who, type, w));
   return (
     <div className={css.card}>
       <RoomTypeBanner id={type.id} />
       <h1 className={css.title}>{room.quick ? 'Match found' : room.name}</h1>
+      {siege && <div className="notice info">⚔ {siege.attacker} against {siege.defender ?? 'the computer'}. If the attackers take the roof, the building is theirs. Friends join from the team page or the message in their inbox.</div>}
       <p className={css.sub}>
         {mode.title} · {getModeSummary(room.settings)}{room.settings.scoreLimit ? ` · first to ${room.settings.scoreLimit} ${info.unit}` : ''}
       </p>
-      {!room.quick && (
+      {!room.quick && !siege && (
         <>
           <div className={css.code} aria-label="Room code">{room.code}</div>
           <div className={css.actions} style={{ justifyContent: 'flex-start', marginTop: 0 }}>
@@ -428,7 +440,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
                 {!s ? (
                   <div className={css.empty}>
                     {room.seats.length > 8 ? (noBots ? 'Open ' : 'CPU ') : noBots ? 'Open seat · waiting for a player' : 'Open seat · CPU plays it'}
-                    {mySeat >= 0 && <>{room.seats.length > 8 ? null : <br />}<button className="btn small" onClick={() => send({ t: 'room.update', seat: i })}>{room.seats.length > 8 ? 'Sit here' : 'Take this seat'}</button></>}
+                    {mySeat >= 0 && (!siege || room.seatTeams[mySeat] === team) && <>{room.seats.length > 8 ? null : <br />}<button className="btn small" onClick={() => send({ t: 'room.update', seat: i })}>{room.seats.length > 8 ? 'Sit here' : 'Take this seat'}</button></>}
                   </div>
                 ) : (
                   <>
@@ -440,8 +452,8 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
                     {i === mySeat ? (
                       <>
                         {rounds ? <p className={mcss.hint}>{room.settings.arms === 'RANDOM' ? '🎲 Random weapons every round' : '💰 You buy weapons every round'}</p> : (
-                          <select className="btn small" aria-label="Your weapon" value={roomWeapon(type, s.weapon)} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
-                            <WeaponOptions room={type} />
+                          <select className="btn small" aria-label="Your weapon" value={weaponOf(s.weapon, s.character)} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
+                            {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={type} character={s.character} />}
                           </select>
                         )}
                         <select className="btn small" aria-label="Your fighter" value={s.character ?? ''} onChange={(e) => {
@@ -452,19 +464,20 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
                           <option value="">? Random fighter</option>
                           {CHARACTERS.map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}: {c.role}</option>)}
                         </select>
-                        <select className="btn small" aria-label="Your fighting method" title={getStyle(s.style).blurb} value={s.style} onChange={(e) => {
+                        {getCharacter(s.character) && !mode.blades && <p className={mcss.hint}>{getCharacter(s.character)!.badge.icon} {getCharacter(s.character)!.arms.text}</p>}
+                        {!mode.blades && s.character !== 'mage' && <select className="btn small" aria-label="Your fighting method" title={getStyle(s.style).blurb} value={s.style} onChange={(e) => {
                           const id = e.target.value as StyleId;
                           saveStyle(id);
                           send({ t: 'room.update', style: id });
                         }}>
                           {STYLES.map((x) => <option key={x.id} value={x.id}>{x.icon} {x.name}</option>)}
-                        </select>
+                        </select>}
                         <button className={`btn${s.ready ? '' : ' primary'}`} onClick={() => send({ t: 'room.update', ready: !s.ready })}>{s.ready ? 'Not ready' : 'Ready'}</button>
                       </>
                     ) : (
                       <div className="muted small">
-                        Level {s.level} · {getCharacter(s.character)?.name ?? 'Random'} · {getStyle(s.style).name}{rounds ? '' : ` · ${WEAPONS.find((w) => w.id === roomWeapon(type, s.weapon))?.name}`}{s.connected ? '' : ' · disconnected'}
-                        {room.seats.length === 2 && mySeat >= 0 && <> · <button className="link" onClick={() => send({ t: 'room.update', seat: i })}>swap sides</button></>}
+                        Level {s.level} · {getCharacter(s.character)?.name ?? 'Random'} · {getStyle(s.style).name}{rounds ? '' : ` · ${WEAPONS.find((w) => w.id === weaponOf(s.weapon, s.character))?.name}`}{s.connected ? '' : ' · disconnected'}
+                        {room.seats.length === 2 && !siege && mySeat >= 0 && <> · <button className="link" onClick={() => send({ t: 'room.update', seat: i })}>swap sides</button></>}
                         {editable && <> · <button className="link" onClick={() => send({ t: 'room.kick', seat: i })}>remove</button></>}
                       </div>
                     )}
@@ -484,7 +497,9 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
         </details>
       )}
 
-      {mySeat >= 0 && !rounds && (
+      {mySeat >= 0 && mode.blades && <SkillList weapon={weaponOf(room.seats[mySeat]?.weapon ?? 'COMBAT_KNIFE')} />}
+      {mySeat >= 0 && !mode.blades && room.seats[mySeat]?.character === 'mage' && <details className={css.settings}><summary>✨ Your twelve spells</summary><SpellList /></details>}
+      {mySeat >= 0 && !rounds && !mode.blades && (
         <details className={css.settings}>
           <summary>Battle shop: {tools.map((id) => TOOLS[toolIndex(id)].icon).join(' ') || 'nothing bought yet'}</summary>
           <ToolPicker tools={tools} objective={room.settings.objective} team={room.seatTeams[mySeat]} bots={botsOf(room.settings)} onChange={(t) => { setTools(t); saveTools(t); send({ t: 'room.update', tools: t }); }} />
@@ -496,17 +511,17 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
         <div className={mcss.setup} style={{ display: 'block' }}>
           <ModeOptions mode={mode} choices={choices} onChange={onSettings} disabled={!editable} online closedRooms={closedRooms} />
         </div>
-        {!editable && <p className="muted small">{room.quick ? 'Quick matches use the standard settings.' : 'Only the host (★) can change the settings.'}</p>}
+        {!editable && <p className="muted small">{siege ? 'The building decides the settings.' : room.quick ? 'Quick matches use the standard settings.' : 'Only the host (★) can change the settings.'}</p>}
       </details>
 
       <p className="muted small">
-        {full ? 'The match starts when every player is ready.' : room.quick ? 'The match starts when every player is ready; empty seats are played by the CPU.' : `The match starts when every seat is taken and ready, or when the host starts it (at least 2 players, all ready). ${noBots ? 'No bots: at least two sides need a player, and empty seats stay empty.' : 'Empty seats are played by the CPU.'}`}
+        {siege ? 'An attacker (★) starts the battle once everybody here is ready.' : full ? 'The match starts when every player is ready.' : room.quick ? 'The match starts when every player is ready; empty seats are played by the CPU.' : `The match starts when every seat is taken and ready, or when the host starts it (at least 2 players, all ready). ${noBots ? 'No bots: at least two sides need a player, and empty seats stay empty.' : 'Empty seats are played by the CPU.'}`}
         {' '}{mode.victory}
       </p>
       <div className={css.actions} style={{ justifyContent: 'flex-start' }}>
         {host && !room.quick && !full && (
-          <button className="btn primary" disabled={humans < 2 || !allReady || emptySide} onClick={() => send({ t: 'room.start' })}
-            title={humans < 2 ? 'Waiting for at least one more player' : emptySide ? 'At least two sides need a player' : !allReady ? 'Every seated player must be ready' : noBots ? 'Start with the players who are here' : 'Start with CPU bosses in the open seats'}>
+          <button className="btn primary" disabled={(humans < 2 && !siege) || !allReady || emptySide} onClick={() => send({ t: 'room.start' })}
+            title={humans < 2 && !siege ? 'Waiting for at least one more player' : emptySide ? 'At least two sides need a player' : !allReady ? 'Every seated player must be ready' : noBots ? 'Start with the players who are here' : 'Start with CPU bosses in the open seats'}>
             Start now {noBots ? `(${humans} players)` : `(${room.seats.length - humans} CPU)`}
           </button>
         )}
@@ -592,14 +607,14 @@ function ResultsCard({ ended, room, mySeat, onRematch, onLeave }: {
           {mode?.ranked && <p className="muted small">Online XP is computed by the game server (+25 % online bonus).</p>}
         </aside>
       </div>
-      <p className="muted small">{results.objective === 'SIEGE' ? 'Rematch swaps sides.' : 'Rematch keeps the same seats and settings.'}</p>
+      <p className="muted small">{room.siege ? 'The world map shows the new owner in a moment.' : results.objective === 'SIEGE' ? 'Rematch swaps sides.' : 'Rematch keeps the same seats and settings.'}</p>
       <div className={css.actions}>
-        <button className="btn primary" disabled={!othersHere || mine?.wantsRematch} onClick={onRematch}>
+        {room.siege ? <Link className="btn primary" href={`/world/building/${encodeURIComponent(room.siege.buildingId)}`}>View the building</Link> : <button className="btn primary" disabled={!othersHere || mine?.wantsRematch} onClick={onRematch}>
           {mine?.wantsRematch ? (othersReady ? 'Starting…' : 'Waiting for the others…') : othersReady ? 'Accept rematch' : 'Rematch'}
-        </button>
+        </button>}
         <button className="btn" onClick={onLeave}>Leave</button>
       </div>
-      {!othersHere && <p className="muted small">{others.length ? 'A player left.' : 'Everyone else left.'} Leave to return to the menu, or wait in the room for new players.</p>}
+      {!othersHere && !room.siege && <p className="muted small">{others.length ? 'A player left.' : 'Everyone else left.'} Leave to return to the menu, or wait in the room for new players.</p>}
     </div>
   );
 }
@@ -613,6 +628,7 @@ function MatchView({ onJoin, notice, onNotice, client, start, rtt, conn, myLook,
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [menu, setMenu] = useState(false);
+  const { showLatency } = useSettings();
   const [sfx] = useState(() => new Sfx());
   const [game, setGame] = useState<OnlineGameController | null>(null);
   const watches = start.you < 0;
@@ -655,7 +671,7 @@ function MatchView({ onJoin, notice, onNotice, client, start, rtt, conn, myLook,
       )}
       <div className={css.hud}>
         <span className={`${css.dot} ${conn === 'open' ? (rtt < 120 ? css.dotOk : css.dotWarn) : css.dotBad}`} />
-        <span>{conn === 'open' ? `${rtt} ms` : 'Reconnecting…'}</span>
+        <span>{conn !== 'open' ? 'Reconnecting…' : showLatency ? `${rtt} ms` : ''}</span>
         <span>· {getMode(start.config.mode)?.title ?? start.config.mode} · {watches ? '👁 You are watching' : `You are ${names[start.you]}`}</span>
         {onJoin && <button className="btn small primary" onClick={onJoin}>Join the fight</button>}
         {start.config.players[start.you] && <TeamChip team={start.config.players[start.you].team} objective={start.config.rules.objective} />}

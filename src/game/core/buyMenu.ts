@@ -1,4 +1,5 @@
-import { getRoomType, weaponAllowed } from '../config/rooms';
+import { mayUse } from '../config/limits';
+import { getRoomType } from '../config/rooms';
 import { SLOT_NAMES } from '../config/rounds';
 import { STYLES } from '../config/styles';
 import { TOOLS } from '../config/tools';
@@ -39,17 +40,18 @@ export class BuyMenu {
   private round = 0;
   private was: InputFrame | null = null;
 
-  private static groups(state: MatchState) {
+  private static groups(state: MatchState, player: number) {
     const room = getRoomType(state.config.rules.room);
-    return WEAPON_GROUPS.filter((g) => weaponAllowed(room, g.weapons[0].id));
+    const who = state.config.players[player]?.character;
+    return WEAPON_GROUPS.map((g) => ({ ...g, weapons: g.weapons.filter((w) => mayUse(who, room, w.id)) })).filter((g) => g.weapons.length);
   }
 
-  static pages(state: MatchState): MenuPage[] {
-    return [...BuyMenu.groups(state).map((g) => ({ name: g.name, icon: g.icon })), { name: 'Equipment', icon: '🦺' }, { name: 'Fighting method', icon: '🥋' }];
+  static pages(state: MatchState, player: number): MenuPage[] {
+    return [...BuyMenu.groups(state, player).map((g) => ({ name: g.name, icon: g.icon })), { name: 'Equipment', icon: '🦺' }, { name: 'Fighting method', icon: '🥋' }];
   }
 
   static items(state: MatchState, player: number, page: number): MenuItem[] {
-    const groups = BuyMenu.groups(state);
+    const groups = BuyMenu.groups(state, player);
     if (page < groups.length) {
       return groups[page].weapons.map((w) => ({
         name: w.name, icon: w.icon, price: w.price, weapon: w.id, state: canBuyWeapon(state, player, w.id), gear: gearOfWeapon(w.id), buy: 0,
@@ -74,7 +76,7 @@ export class BuyMenu {
     else if (tapped.shop) this.open = !this.open;
     if (!this.open) return this.change(state, player, frame, tapped.gear, number, mouse);
 
-    const pages = BuyMenu.pages(state).length;
+    const pages = BuyMenu.pages(state, player).length;
     const turn = (frame.right && !before?.right ? 1 : 0) - (frame.left && !before?.left ? 1 : 0);
     if (turn) { this.page = (this.page + turn + pages) % pages; this.item = 0; this.typed = false; }
     this.page = Math.min(this.page, pages - 1);

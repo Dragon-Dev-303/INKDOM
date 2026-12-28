@@ -18,7 +18,7 @@ import type { Fighter, GameEvent, MatchState, PlayerSlot, Wallet } from './types
  */
 export const walletOf = (state: MatchState, f: Fighter): Wallet | undefined => (f.isBoss ? state.wallets[f.playerIndex] : undefined);
 
-export const shopOpen = (state: MatchState): boolean => state.config.rules.objective !== 'TRAINING' && state.config.rules.arms !== 'RANDOM';
+export const shopOpen = (state: MatchState): boolean => state.config.rules.objective !== 'TRAINING' && state.config.rules.objective !== 'STORY' && state.config.rules.arms !== 'RANDOM' && !state.config.rules.blades;
 /** Tools cost more where weapons do too. */
 export const toolCost = (state: MatchState, tool: number): number => TOOLS[tool].cost * (inRounds(state) ? ROUNDS.toolPrice : 1);
 

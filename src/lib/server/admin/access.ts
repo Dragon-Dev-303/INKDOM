@@ -1,5 +1,6 @@
 import { getSessionUser, type SessionUser } from '../auth';
 import { json } from '../http';
+import type { StaffRole } from '@/lib/admin/rules';
 import { getSupabaseAdmin } from '../supabaseAdmin';
 
 /**
@@ -17,23 +18,33 @@ export function isAdminUser(user: Pick<SessionUser, 'email' | 'emailConfirmed'> 
   return allow.has(user.email.trim().toLowerCase());
 }
 
-export interface AdminUser extends SessionUser { email: string }
+/** Moderators keep order: they see players, matches and reports, and may kick and suspend. No money, no settings. */
+export function staffRole(user: Pick<SessionUser, 'email' | 'emailConfirmed'> | null, moderators = parseAdminEmails(process.env.MODERATOR_EMAILS)): StaffRole | null {
+  if (isAdminUser(user)) return 'admin';
+  return isAdminUser(user, moderators) ? 'moderator' : null;
+}
 
-/** The signed-in admin, or null (not signed in, or not on the list). */
-export async function getAdminUser(): Promise<AdminUser | null> {
+export interface AdminUser extends SessionUser { email: string; role: StaffRole }
+
+/** The signed-in admin or moderator, or null (not signed in, or on neither list). */
+export async function getStaffUser(): Promise<AdminUser | null> {
   const user = await getSessionUser();
-  return user && isAdminUser(user) ? (user as AdminUser) : null;
+  const role = staffRole(user);
+  return user && role ? ({ ...user, role } as AdminUser) : null;
 }
 
 /**
  * Gate for every /api/admin route. Returns the admin and the service-role client, or a response:
- * 401 signed out · 404 not an admin (the panel does not advertise itself) · 503 storage missing.
+ * 401 signed out · 404 not on a list (the panel does not advertise itself) · 403 a moderator where
+ * only admins may go (the default) · 503 storage missing.
  */
-export async function requireAdmin(): Promise<{ admin: AdminUser; db: NonNullable<ReturnType<typeof getSupabaseAdmin>> } | Response> {
+export async function requireAdmin(least: StaffRole = 'admin'): Promise<{ admin: AdminUser; db: NonNullable<ReturnType<typeof getSupabaseAdmin>> } | Response> {
   const user = await getSessionUser();
   if (!user) return json({ error: 'Sign in required' }, 401);
-  if (!isAdminUser(user)) return json({ error: 'Not found' }, 404);
+  const role = staffRole(user);
+  if (!role) return json({ error: 'Not found' }, 404);
+  if (least === 'admin' && role !== 'admin') return json({ error: 'Only admins can do this.' }, 403);
   const db = getSupabaseAdmin();
   if (!db) return json({ error: 'SUPABASE_SECRET_KEY is not configured' }, 503);
-  return { admin: user as AdminUser, db };
+  return { admin: { ...user, role } as AdminUser, db };
 }

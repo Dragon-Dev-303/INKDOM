@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { NOTICE_MAX, UUID_RE } from '@/lib/admin/rules';
+import { NOTICE_MAX, UUID_RE, type StaffRole } from '@/lib/admin/rules';
 import { Chip, Empty, ErrorNote, Loading, Panel, Stat } from '../hub/ui';
 import { adminPost, type ServerState } from './api';
 import { ConfirmDialog, fmtSince, fmtSpan, ResultNote, useAdminData } from './shared';
@@ -23,7 +23,8 @@ type Pending =
 
 const PHASE_TONE = { LOBBY: 'info', PLAYING: 'good', ENDED: 'neutral' } as const;
 
-export default function ServerTab() {
+export default function ServerTab({ role }: { role: StaffRole }) {
+  const full = role === 'admin';
   const [res, reload] = useAdminData<ServerState>('/api/admin/server');
   const [auto, setAuto] = useState(true);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -81,7 +82,7 @@ export default function ServerTab() {
         {s.base && <p className="muted small">Endpoint: <code>{s.base}</code></p>}
       </Panel>
 
-      <div className="hub-grid hub-grid-2">
+      {full && <div className="hub-grid hub-grid-2">
         <Panel title="Maintenance mode" icon="🚧">
           <p className="small">
             Status: {s.maintenance.enabled ? <Chip tone="warn">ON for {fmtSince(s.maintenance.since ?? s.now, s.now)}</Chip> : <Chip tone="good">off</Chip>}
@@ -113,7 +114,7 @@ export default function ServerTab() {
             <button className="btn primary" disabled={!message.trim()} onClick={() => setPending({ kind: 'broadcast', message: message.trim(), level })}>Send</button>
           </div>
         </Panel>
-      </div>
+      </div>}
 
       <Panel title={`Rooms (${s.rooms.length})`} icon="🚪">
         {s.rooms.length === 0 ? <Empty title="No rooms open" /> : (
@@ -142,7 +143,7 @@ export default function ServerTab() {
                     <td>
                       <div className="hub-row adm-actions">
                         <button className="btn small" onClick={() => { setDirect(''); setPending({ kind: 'message', code: r.code, name: `room ${r.code}` }); }}>Message</button>
-                        {r.phase === 'PLAYING' && <button className="btn small" onClick={() => setPending({ kind: 'end', code: r.code })}>End match</button>}
+                        {full && r.phase === 'PLAYING' && <button className="btn small" onClick={() => setPending({ kind: 'end', code: r.code })}>End match</button>}
                         <button className="btn small adm-danger" onClick={() => setPending({ kind: 'close', code: r.code })}>Close</button>
                       </div>
                     </td>

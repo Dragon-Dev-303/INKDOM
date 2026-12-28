@@ -90,7 +90,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   );
 }
 
-const COMBO_IDS = ['flip_over', 'leapfrog', 'meteor', 'rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick'];
+const COMBO_IDS = ['flip_over', 'leapfrog', 'meteor', 'rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick', 'kick_360', 'kick_540', 'kick_720', 'kick_hurricane', 'kick_wheel', 'kick_hook'];
 
 function ComboTable() {
   const docs = listMoveDocs().filter((d) => COMBO_IDS.includes(d.id));
@@ -222,6 +222,8 @@ export function SettingsScreen({ settings, onChange, onBack }: { settings: Setti
       <Toggle id="closeCamera" label="Close camera (follows you)" checked={settings.closeCamera} onChange={(v) => set('closeCamera', v)} />
       <Toggle id="mouse" label="Mouse aiming (click in the battle to start)" checked={settings.mouseAim} onChange={(v) => set('mouseAim', v)} />
       <Toggle id="shake" label="Screen shake" checked={settings.screenShake} onChange={(v) => set('screenShake', v)} />
+      <Toggle id="calm" label="Reduced flashes" checked={settings.reducedFlashes} onChange={(v) => set('reducedFlashes', v)} />
+      <Toggle id="subs" label="Captions for sounds" checked={settings.subtitles} onChange={(v) => set('subtitles', v)} />
       <Toggle id="hc" label="High-contrast team colours" checked={settings.colorScheme === 'highContrast'} onChange={(v) => set('colorScheme', v ? 'highContrast' : 'standard')} />
       <Toggle id="fps" label="Show FPS" checked={settings.showFps} onChange={(v) => set('showFps', v)} />
       <Toggle id="share" label="Share anonymous match stats (helps the playtest)" checked={settings.shareStats} onChange={(v) => set('shareStats', v)} />

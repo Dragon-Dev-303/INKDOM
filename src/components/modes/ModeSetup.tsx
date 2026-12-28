@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import type { Career } from '@/game/career';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
-import { getRoomType, roomWeapon, type RoomTypeId } from '@/game/config/rooms';
+import { weaponFor } from '@/game/config/limits';
+import { getRoomType, type RoomTypeId } from '@/game/config/rooms';
 import { getLevel, MAPS } from '@/game/level/maps';
-import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, slotTeams, suggestedTimer, validateChoices } from '@/game/modes/build';
+import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, roomsWithout, slotBlade, slotTeams, suggestedTimer, validateChoices } from '@/game/modes/build';
 import { AI_FACTOR, ONLINE_BONUS } from '@/game/modes/rewards';
 import type { ModeChoices, ModeDef } from '@/game/modes/types';
 import { TEAM_COLOR_NAME, TEAM_CSS_VAR, TEAM_SHAPE } from '@/game/sim/teams';
@@ -14,6 +15,7 @@ import type { Controller, DummyBehavior, Team, WeaponId } from '@/game/sim/types
 import MapPreview from '../MapPreview';
 import { BAND_COLOR, CareerStrip } from './ModeSelect';
 import RoomTypePicker from './RoomTypePicker';
+import { BladeOptions, bladesHere } from './SkillList';
 import { WeaponOptions } from './WeaponPicker';
 import css from './modes.module.css';
 
@@ -88,7 +90,7 @@ export function ModeOptions({ mode, choices, onChange, disabled, online, closedR
     <>
       <div className={css.optRow}>
         <span className={css.optLabel}>Room type</span>
-        <RoomTypePicker value={choices.room} onPick={(room) => set({ room })} disabled={disabled} closed={closedRooms} />
+        <RoomTypePicker value={choices.room} onPick={(room) => set({ room })} disabled={disabled} closed={[...(closedRooms ?? []), ...roomsWithout(mode)]} />
       </div>
       {o.objectives.length > 1 && (
         <Seg label="Objective" value={choices.objective} disabled={disabled} onChange={(v) => set({ objective: v })}
@@ -192,8 +194,8 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
               </td>
               <td>
                 <div className={css.mini}>
-                  <select className={css.miniBtn} aria-label={`Weapon of slot ${i + 1}`} value={roomWeapon(room, s.weapon)} onChange={(e) => setSlot(i, null, e.target.value as WeaponId)}>
-                    <WeaponOptions room={room} />
+                  <select className={css.miniBtn} aria-label={`Weapon of slot ${i + 1}`} value={mode.blades ? slotBlade(bladesHere(), s, i) : weaponFor(s.character, room, s.weapon)} onChange={(e) => setSlot(i, null, e.target.value as WeaponId)}>
+                    {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={room} character={s.character} />}
                   </select>
                 </div>
               </td>

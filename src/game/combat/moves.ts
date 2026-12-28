@@ -5,6 +5,9 @@
  * hand-authored clips. Add a move by adding an entry here (and optional chain edges).
  */
 import { SHOP } from '../config/tools';
+import { BLADE_MOVES } from './bladeMoves';
+import { MAGIC_MOVES } from './magicMoves';
+import { SIGNATURE_MOVES } from './signatureMoves';
 import { ARMED_MOVES } from './armedMoves';
 import { STUNT_MOVES } from './stuntMoves';
 import type { WeaponId } from '../sim/types';
@@ -117,14 +120,15 @@ export const MOVES: readonly MoveDef[] = [
     trigger: null,
     frames: { startup: 9, active: 4, recovery: 16 },
     hit: { damage: 9, height: 'mid', reach: 1.15, yBand: [0.7, 1.45], knockback: 4, hitstun: 18, hitstop: 4, stagger: 1 },
-    chains: { K: ['side_kick'] },
+    chains: { K: ['side_kick'], H: ['kick_360'] },
   },
   {
     id: 'side_kick', name: 'Side kick', category: 'kick', clip: 'side_kick', source: CMU('135_11 Yoko-geri'),
-    description: 'Finisher: piercing side kick with big pushback (K → K → K).',
+    description: 'Piercing side kick (K → K → K). One more K and you spin.',
     trigger: null,
     frames: { startup: 10, active: 4, recovery: 18 },
-    hit: { damage: 10, height: 'mid', reach: 1.25, yBand: MID, knockback: 8, hitstun: 20, hitstop: 5, stagger: 1.5 },
+    hit: { damage: 10, height: 'mid', reach: 1.25, yBand: MID, knockback: 6, hitstun: 22, hitstop: 5, stagger: 1.5 },
+    chains: { K: ['kick_360'], S: ['kick_540'] },
   },
   {
     id: 'low_kick', name: 'Low kick', category: 'kick', clip: 'low_kick', source: AUTHORED + ' (Dutch kickboxing 1-2-low)',
@@ -175,8 +179,8 @@ export const MOVES: readonly MoveDef[] = [
   // ---------------- Chord and special ----------------
   {
     id: 'axe_kick', name: 'Axe kick', category: 'chord', clip: 'axe_kick', source: AUTHORED + ' (kakato-otoshi)',
-    description: 'Heel drops from above: an overhead (U + K together). Beats crouch block.',
-    trigger: { button: 'H', chord: ['K'], air: 'ground' },
+    description: 'Heel drops from above: an overhead (I + O together). Beats crouch block.',
+    trigger: { button: 'W', chord: ['S'], air: 'ground' },
     cost: { stamina: 15 },
     frames: { startup: 13, active: 4, recovery: 18 },
     hit: { damage: 13, height: 'overhead', reach: 1.0, yBand: OVER, knockback: 3, hitstun: 20, react: 'flat', hitstop: 5, stagger: 1.5, knockdown: 'counter' },
@@ -389,6 +393,7 @@ export const MOVES: readonly MoveDef[] = [
   },
   ...ARMED_MOVES,
   ...STUNT_MOVES,
+  ...SIGNATURE_MOVES,
   // ---------------- Fighting styles (config/styles.ts): used instead of the common move on the same buttons ----------------
   {
     id: 'judo_seoi', name: 'Shoulder throw', category: 'heavy', clip: 'throw_over', source: AUTHORED,
@@ -585,9 +590,16 @@ export const TOOL_MOVES: readonly MoveDef[] = [
     hit: { damage: 4, height: 'mid', reach: 8, yBand: MID, knockback: 0.8, hitstun: 8, hitstop: 1, stagger: 0.3 },
     shot: { pellets: 1, speed: 24, range: 9, spread: 0, recoil: 0 },
   },
+  // Mounted guns (sim/mounts.ts).
+  {
+    id: 'mount_gun', name: 'Mounted gun', category: 'weapon', clip: 'object_throw', source: AUTHORED, description: 'Shot by a mounted gun.',
+    trigger: null, frames: { startup: 1, active: 1, recovery: 1 },
+    hit: { damage: 4.5, height: 'mid', reach: 20, yBand: MID, knockback: 2.4, hitstun: 8, hitstop: 1, stagger: 0.3 },
+    shot: { pellets: 1, speed: 30, range: 24, spread: 0.02, recoil: 0 },
+  },
 ];
 
-export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES].map((m) => [m.id, m]));
+export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES, ...BLADE_MOVES, ...MAGIC_MOVES].map((m) => [m.id, m]));
 
 export function getMove(id: string | null | undefined): MoveDef | null {
   return id ? MOVE_BY_ID[id] ?? null : null;

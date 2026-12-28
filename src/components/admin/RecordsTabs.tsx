@@ -233,6 +233,11 @@ export function AuditTab() {
           <option value="payment">Payments</option>
           <option value="room">Rooms</option>
           <option value="server">Server</option>
+          <option value="team">Teams</option>
+          <option value="world">World</option>
+          <option value="event">Events and seasons</option>
+          <option value="shop">Shop</option>
+          <option value="report">Reports</option>
         </select>
         <ExportLink what="audit" />
         <span className="muted small">Every admin action is recorded here. Entries cannot be edited or deleted from the panel.</span>

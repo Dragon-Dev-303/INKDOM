@@ -1,4 +1,5 @@
 import { getMove } from '../combat/moves';
+import { evadeOf } from '../config/evades';
 import { getRoomType } from '../config/rooms';
 import { DT, TUNING } from '../config/tuning';
 import type { Fighter, MatchState } from './types';
@@ -21,6 +22,14 @@ function nearest(state: MatchState, f: Fighter, range: number, ahead: boolean): 
   return best;
 }
 
+/** The end of a dodge: stop there, and look at the enemy again. */
+export function stepEvade(state: MatchState, f: Fighter): void {
+  if (f.action !== 'DODGE' || f.actionTick !== f.actionDuration - 1 || !evadeOf(f.character).about) return;
+  f.vel.x = 0;
+  const target = nearest(state, f, 6, false);
+  if (target && target.pos.x !== f.pos.x) f.facing = target.pos.x > f.pos.x ? 1 : -1;
+}
+
 export function stepStunt(state: MatchState, f: Fighter): void {
   const s = f.action === 'ATTACK' ? getMove(f.moveId)?.stunt : undefined;
   if (!s) return;
@@ -38,6 +47,8 @@ export function stepStunt(state: MatchState, f: Fighter): void {
   }
   if (!s.floor && f.mode === 'AIR' && t >= s.at && t < s.at + s.ticks) f.vel.y -= G * (1 - getRoomType(state.config.rules.room).gravity) * DT;
   if (s.evade && t === s.evade[0]) f.invulnUntil = Math.max(f.invulnUntil, state.tick + s.evade[1] - s.evade[0]);
+  // A step behind somebody ends there, without sliding on.
+  if (s.floor && s.about !== undefined && t === s.at + s.ticks) f.vel.x = 0;
   if (s.about === t) {
     const target = nearest(state, f, 4, false);
     f.facing = (target && target.pos.x !== f.pos.x ? Math.sign(target.pos.x - f.pos.x) : -f.facing) as 1 | -1;

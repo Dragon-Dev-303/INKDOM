@@ -2,6 +2,7 @@
  * Combat data types (INKDOM_v2_Plan.md §2). Pure: no browser or framework code.
  * A move is data; the engine (resolver + sim/combat) never needs code changes to add one.
  */
+import type { CharacterId } from '../config/characters';
 import type { StyleId } from '../config/styles';
 import type { WeaponId } from '../sim/types';
 import type { HitHeight, MoveCategory } from './movelist';
@@ -83,6 +84,14 @@ export interface ShotDef {
   lift?: number;
   /** Rounds used; default 1. */
   rounds?: number;
+  /** Turns towards the nearest enemy, radians per second. */
+  homing?: number;
+  /** Falls on the nearest enemy from this high above their feet. */
+  sky?: number;
+  /** Drags enemies within this distance along. */
+  pull?: number;
+  /** Flies through people; only the end of its way counts. */
+  ghost?: boolean;
   /** Fired from the hip: the gun is not put to the shoulder (drawing only). */
   hip?: boolean;
 }
@@ -116,7 +125,7 @@ export interface MoveDef {
   description: string;
   /** How the move starts from neutral; null = only reachable through a chain. */
   trigger: Trigger | null;
-  requires?: { style?: StyleId; weapons?: readonly WeaponId[]; energy?: number; stamina?: number };
+  requires?: { style?: StyleId; character?: CharacterId; weapons?: readonly WeaponId[]; energy?: number; stamina?: number };
   cost?: { energy?: number; stamina?: number };
   frames: { startup: number; active: number; recovery: number };
   hit: MoveHit;
@@ -125,6 +134,10 @@ export interface MoveDef {
   prop?: boolean;
   /** Thrown from the hand in an arc (shop tools and bot throwables). */
   tool?: boolean;
+  /** Health for the fighter and friends close by, when the active frames begin. */
+  heal?: number;
+  /** Skill of a blade, spell or signature move: no ammunition, and its numbers count as they are. */
+  skill?: boolean;
   /** Forward travel in units spread over the startup frames (lunges). Negative = backwards. */
   dash?: number;
   stunt?: Stunt;

@@ -59,7 +59,7 @@ export const LOADOUT_MAX = 6;
 
 /** Is this tool sold to this side in this kind of match? */
 export function toolSold(t: ToolDef, objective: ObjectiveKind, team: Team, bots: number): boolean {
-  if (objective === 'TRAINING') return false;
+  if (objective === 'TRAINING' || objective === 'STORY') return false;
   if (t.siege && objective !== 'SIEGE') return false;
   if (t.id === 'backup' && bots <= 0) return false;
   return !t.team || t.team === team;

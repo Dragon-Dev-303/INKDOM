@@ -1,202 +1,200 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { services } from '@/services';
-import type { OrderId, SquadOrder, SupportAction, SupportId, TacticalSnapshot, TacticalSquad } from '@/services/support';
-import { useServiceData } from './hooks';
-import { Chip, ErrorNote, HubPage, Loading, Meter, Panel } from './ui';
+import { recordMatch } from '@/game/career';
+import { CommanderBattle } from '@/game/commander';
+import { BOT_TYPE_DEFS, getBotType, type BotTypeId } from '@/game/config/botTypes';
+import { getCharacter } from '@/game/config/characters';
+import { getLevel, MAPS, SIEGE_MAPS } from '@/game/level/maps';
+import { getMode } from '@/game/modes/registry';
+import { computeRewards } from '@/game/modes/rewards';
+import { SUPPORT } from '@/game/sim/support';
+import { isAlive } from '@/game/sim/combat';
+import type { AiLevel, MapId, SquadCommand } from '@/game/sim/types';
+import { fmtDuration } from './format';
+import { Chip, HubPage, Meter, Panel } from './ui';
 
-/** Preview cooldowns run faster than real ones so the demo is watchable. */
-const PREVIEW_SPEED = 10;
+const ORDERS: { id: SquadCommand; icon: string; name: string; text: string }[] = [
+  { id: 'ATTACK', icon: '⚔', name: 'Attack', text: 'Push on towards the goal' },
+  { id: 'HOLD', icon: '🛡', name: 'Defend', text: 'Hold the place where the boss is' },
+  { id: 'FOLLOW', icon: '👣', name: 'Follow', text: 'Stay with the boss' },
+  { id: 'RETREAT', icon: '↩', name: 'Retreat', text: 'Fall back and gather' },
+  { id: 'SUPPORT', icon: '➕', name: 'Support', text: 'Protect whoever is hurt' },
+  { id: 'PATROL', icon: '🔭', name: 'Patrol', text: 'Look around every open floor' },
+];
+const NAMES = ['Alpha', 'Bravo'];
+const LEVELS: { id: AiLevel; name: string }[] = [{ id: 'EASY', name: 'Easy' }, { id: 'NORMAL', name: 'Normal' }, { id: 'HARD', name: 'Hard' }];
 
 export default function CommanderScreen() {
-  const res = useServiceData('commander', () =>
-    Promise.all([services.support.getTacticalPreview(), services.support.listOrders(), services.support.listSupportActions()]),
-  );
+  const [map, setMap] = useState<MapId>('office');
+  const [side, setSide] = useState<'ATTACKER' | 'DEFENDER'>('ATTACKER');
+  const [ai, setAi] = useState<AiLevel>('NORMAL');
+  const [battle, setBattle] = useState<CommanderBattle | null>(null);
   return (
     <HubPage featureId="commander">
-      {res.status === 'loading' && <Loading />}
-      {res.status === 'error' && <ErrorNote error={res.error} />}
-      {res.status === 'ready' && <Commander snap={res.data[0]} orders={res.data[1]} support={res.data[2]} />}
+      {battle ? <Battle battle={battle} onLeave={() => setBattle(null)} /> : (
+        <Panel title="New battle" icon="🗺">
+          <p>You do not fight yourself: two bosses with three bots each follow your orders. You see the enemies they see.</p>
+          <div className="hub-row" style={{ alignItems: 'flex-end' }}>
+            <div className="hub-field"><label htmlFor="cmd-map">Building</label><select id="cmd-map" className="hub-select" value={map} onChange={(e) => setMap(e.target.value as MapId)}>{SIEGE_MAPS.map((m) => <option key={m} value={m}>{MAPS[m].name}</option>)}</select></div>
+            <div className="hub-field"><label htmlFor="cmd-side">Side</label><select id="cmd-side" className="hub-select" value={side} onChange={(e) => setSide(e.target.value as typeof side)}><option value="ATTACKER">Attack</option><option value="DEFENDER">Defend</option></select></div>
+            <div className="hub-field"><label htmlFor="cmd-ai">Difficulty</label><select id="cmd-ai" className="hub-select" value={ai} onChange={(e) => setAi(e.target.value as AiLevel)}>{LEVELS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
+            <div className="hub-field"><button className="btn primary" onClick={() => setBattle(new CommanderBattle(map, side, ai))}>Start</button></div>
+          </div>
+        </Panel>
+      )}
     </HubPage>
   );
 }
 
-const FLOOR_H = 96;
-const LEFT = 96;
 const W = 1000;
-const px = (x: number) => LEFT + (x / 100) * (W - LEFT - 12);
+const FLOOR = 74;
 
-function Commander({ snap, orders, support }: { snap: TacticalSnapshot; orders: SquadOrder[]; support: SupportAction[] }) {
-  const [squads, setSquads] = useState<TacticalSquad[]>(snap.squads);
-  const [selected, setSelected] = useState(snap.squads[0]?.id ?? '');
-  const [cooldowns, setCooldowns] = useState<Partial<Record<SupportId, number>>>({});
-  const [charges, setCharges] = useState<Record<string, number>>(() => Object.fromEntries(support.map((s) => [s.id, s.charges])));
-  const [now, setNow] = useState(0);
-  const [log, setLog] = useState<string[]>([]);
-  const ticking = Object.values(cooldowns).some((end) => (end ?? 0) > now);
+function Battle({ battle, onLeave }: { battle: CommanderBattle; onLeave: () => void }) {
+  const [, draw] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [selected, setSelected] = useState(battle.squads[0]);
+  const [bot, setBot] = useState<BotTypeId>('basic');
+  const [xp, setXp] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!ticking) return;
-    const t = window.setInterval(() => setNow(performance.now()), 200);
-    return () => window.clearInterval(t);
-  }, [ticking]);
+    if (paused || battle.over) return;
+    let raf = 0;
+    let last = performance.now();
+    let acc = 0;
+    let shown = 0;
+    const loop = (now: number) => {
+      acc += Math.min(now - last, 250);
+      last = now;
+      for (let n = 0; acc >= 1000 / 60 && n < 20 && !battle.over; n++) { battle.step(); acc -= 1000 / 60; }
+      if (now - shown > 60) { shown = now; draw((x) => x + 1); }
+      if (!battle.over) { raf = requestAnimationFrame(loop); return; }
+      const reward = computeRewards(battle.results(), getMode('vs-ai')!, battle.squads[0], { ai: battle.state.config.rules.ai });
+      recordMatch('vs-ai', reward);
+      setXp(reward.xp);
+    };
+    raf = requestAnimationFrame(loop);
+    const hide = () => { if (document.hidden) setPaused(true); };
+    document.addEventListener('visibilitychange', hide);
+    return () => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', hide); };
+  }, [battle, paused]);
 
-  const floors = snap.floors.length;
-  const yOf = (level: number) => 16 + (floors - level) * FLOOR_H;
-  const sel = squads.find((s) => s.id === selected);
-  const orderName = (id: OrderId) => orders.find((o) => o.id === id)?.name ?? id;
-
-  const giveOrder = (id: OrderId) => {
-    if (!sel) return;
-    setSquads((all) => all.map((s) => (s.id === sel.id ? { ...s, order: id } : s)));
-    setLog((l) => [`${sel.name}: ${orderName(id)}`, ...l].slice(0, 6));
-  };
-  /** `t` is the click's event.timeStamp (same clock as performance.now()). */
-  const call = (a: SupportAction, t: number) => {
-    setCharges((c) => ({ ...c, [a.id]: (c[a.id] ?? 0) - 1 }));
-    setCooldowns((c) => ({ ...c, [a.id]: t + (a.cooldownSec * 1000) / PREVIEW_SPEED }));
-    setNow(t);
-    setLog((l) => [`Support: ${a.name} requested`, ...l].slice(0, 6));
-  };
+  const s = battle.state;
+  const level = getLevel(s.config.map);
+  const floors = level.floors;
+  const [x0, x1] = [Math.min(...floors.map((f) => f.x0)), Math.max(...floors.map((f) => f.x1))];
+  const px = (x: number) => 96 + ((Math.max(x0, Math.min(x1, x)) - x0) / (x1 - x0)) * (W - 116);
+  const height = floors.length * FLOOR + 20;
+  const py = (y: number) => height - 18 - (y / 4) * FLOOR;
+  const side = battle.side === 'ATTACKER' ? 'var(--attacker)' : 'var(--defender)';
+  const foe = battle.side === 'ATTACKER' ? 'var(--defender)' : 'var(--attacker)';
+  const over = battle.over;
+  const won = s.winner === battle.side;
+  const squadOf = (p: number) => s.fighters.filter((f) => f.owner === p);
 
   return (
     <div className="hub-stack">
+      {over && (
+        <div className={`notice ${won ? 'success' : 'error'} hub-row spread`} role="status">
+          <strong>{won ? 'Victory!' : 'Defeat.'} {s.endReason === 'CAPTURE' ? 'The flag was taken.' : 'The roof was held.'}{xp ? ` +${xp} XP` : ''}</strong>
+          <button className="btn small primary" onClick={onLeave}>New battle</button>
+        </div>
+      )}
       <div className="hub-tactical">
-        <Panel title={snap.buildingName} icon="🗺" actions={<Chip tone="attacker">Attacking</Chip>}>
-          <svg className="hub-floorplan" viewBox={`0 0 ${W} ${floors * FLOOR_H + 32}`} role="group" aria-label="Building floor plan">
-            {snap.floors.map((f) => (
-              <g key={f.level}>
-                <text className="floor-label" x={10} y={yOf(f.level) + FLOOR_H / 2 + 4}>{f.name}</text>
-                {f.rooms.map((r) => (
-                  <g key={r.id}>
-                    <rect className={`room ${r.kind}`} x={px(r.x)} y={yOf(f.level) + 6} width={(r.w / 100) * (W - LEFT - 12) - 4} height={FLOOR_H - 12} rx={6} />
-                    <text className="room-label" x={px(r.x) + 8} y={yOf(f.level) + 22}>{r.name}</text>
-                  </g>
-                ))}
+        <Panel title={MAPS[s.config.map].name} icon="🗺" actions={
+          <div className="hub-row">
+            <Chip tone={battle.side === 'ATTACKER' ? 'attacker' : 'defender'}>{battle.side === 'ATTACKER' ? 'You attack' : 'You defend'}</Chip>
+            <Chip>⏱ {fmtDuration(Math.ceil(s.timeLeftTicks / 60))}</Chip>
+            {!over && <button className="btn small" onClick={() => setPaused(!paused)}>{paused ? 'Continue' : 'Pause'}</button>}
+            {!over && <button className="btn small" onClick={onLeave}>Give up</button>}
+          </div>}>
+          <svg className="hub-floorplan" viewBox={`0 0 ${W} ${height}`} role="group" aria-label="Floor plan">
+            {floors.map((f) => (
+              <g key={f.id}>
+                <rect className={`room${f.id === floors.length - 1 ? ' roof' : ''}`} x={px(f.x0)} y={py(f.y) - FLOOR + 10} width={px(f.x1) - px(f.x0)} height={FLOOR - 8} rx={4} />
+                <text className="floor-label" x={8} y={py(f.y) - FLOOR / 2 + 8}>{f.id === floors.length - 1 ? 'Roof' : f.id === 0 ? 'Ground' : `Floor ${f.id + 1}`}</text>
               </g>
             ))}
-            {/* flag */}
-            <g aria-label={`Flag on ${snap.floors.find((f) => f.level === snap.flag.floor)?.name}`} role="img">
-              <line x1={px(snap.flag.x)} y1={yOf(snap.flag.floor) + 20} x2={px(snap.flag.x)} y2={yOf(snap.flag.floor) + FLOOR_H - 10} stroke="#e5e7eb" strokeWidth={3} />
-              <path d={`M${px(snap.flag.x)} ${yOf(snap.flag.floor) + 20} l30 10 l-30 10 z`} fill="var(--defender)" />
-            </g>
-            {snap.rallyMarkers.map((m) => (
-              <g key={m.id} role="img" aria-label={`Rally marker: ${m.label}`}>
-                <path d={`M${px(m.x)} ${yOf(m.floor) + FLOOR_H - 12} l-9 -18 h18 z`} fill="var(--accent)" />
-                <text x={px(m.x)} y={yOf(m.floor) + FLOOR_H - 34} textAnchor="middle" fill="var(--accent)" fontSize={11} fontWeight={800}>{m.label}</text>
-              </g>
+            {level.stairs.map((st) => <line key={st.id} x1={px(st.foot.x)} y1={py(st.foot.y)} x2={px(st.top.x)} y2={py(st.top.y)} stroke="#475569" strokeWidth={5} strokeDasharray="6 4" />)}
+            {level.gates?.map((g, i) => s.doors[i] && s.doors[i].state !== 'BROKEN' && (
+              <rect key={g.name} x={px(g.rect.x0) - 4} y={py(g.rect.y1)} width={8} height={py(g.rect.y0) - py(g.rect.y1)} rx={2} fill={s.doors[i].state === 'LOCKED' ? '#94a3b8' : 'var(--accent)'}><title>{g.name}: {s.doors[i].state === 'LOCKED' ? 'locked' : 'can be broken'}</title></rect>
             ))}
-            {snap.enemySightings.map((e) => (
-              <g key={e.id} role="img" aria-label={`${e.count} enemies seen ${e.seenSecAgo} s ago`} opacity={Math.max(0.4, 1 - e.seenSecAgo / 20)}>
-                <path d={`M${px(e.x)} ${yOf(e.floor) + 40} l12 22 h-24 z`} fill="var(--danger)" />
-                <text x={px(e.x)} y={yOf(e.floor) + 76} textAnchor="middle" fill="#fca5a5" fontSize={12} fontWeight={800}>×{e.count}</text>
-              </g>
+            <text x={px(level.flagPoleX ?? 0)} y={py(floors[floors.length - 1].y) - 26} textAnchor="middle" fontSize={24}>🚩</text>
+            {battle.sightings().map((e) => (
+              <path key={e.id} d={`M${px(e.x)} ${py(e.y) - 26} l${e.boss ? 13 : 9} ${e.boss ? 24 : 18} h-${e.boss ? 26 : 18} z`} fill={foe} opacity={1 - e.age * 0.7}><title>{e.boss ? 'Enemy boss' : 'Enemy bot'}{e.age > 0.1 ? ' (last seen here)' : ''}</title></path>
             ))}
-            {squads.map((s) => (
-              <g
-                key={s.id}
-                className={`squad${s.id === selected ? ' selected' : ''}`}
-                role="button"
-                tabIndex={0}
-                aria-pressed={s.id === selected}
-                aria-label={`Squad ${s.name}, order ${orderName(s.order)}, ${s.units.length} units`}
-                onClick={() => setSelected(s.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setSelected(s.id);
-                  }
-                }}
-              >
-                <circle cx={px(s.x)} cy={yOf(s.floor) + 54} r={17} fill="var(--attacker)" stroke="#0e1320" strokeWidth={2} />
-                <text x={px(s.x)} y={yOf(s.floor) + 59} textAnchor="middle" fill="#fff" fontSize={14} fontWeight={900}>{s.name[0]}</text>
-                <text x={px(s.x)} y={yOf(s.floor) + 88} textAnchor="middle" fill="#e5e7eb" fontSize={11} fontWeight={700}>{orderName(s.order)}</text>
+            {battle.squads.map((p, n) => squadOf(p).filter(isAlive).map((f) => (
+              <g key={f.id} className={`squad${p === selected ? ' selected' : ''}`} onClick={() => setSelected(p)}>
+                <circle cx={px(f.pos.x)} cy={py(f.pos.y) - 14} r={f.isBoss ? 14 : 9} fill={side} stroke="#0e1320" strokeWidth={2} />
+                <text x={px(f.pos.x)} y={py(f.pos.y) - 9} textAnchor="middle" fill="#fff" fontSize={f.isBoss ? 13 : 9} fontWeight={900}>{NAMES[n][0]}</text>
               </g>
-            ))}
+            )))}
           </svg>
           <div className="hub-legend">
-            <span><span aria-hidden="true" style={{ color: 'var(--attacker)' }}>●</span> Your squads (select)</span>
-            <span><span aria-hidden="true" style={{ color: 'var(--danger)' }}>▲</span> Enemy sighting (fades)</span>
-            <span><span aria-hidden="true" style={{ color: 'var(--accent)' }}>▼</span> Rally marker</span>
-            <span><span aria-hidden="true" style={{ color: 'var(--defender)' }}>⚑</span> Flag</span>
+            <span><span aria-hidden="true" style={{ color: side }}>●</span> Your squads, large = boss</span>
+            <span><span aria-hidden="true" style={{ color: foe }}>▲</span> Enemies in sight, fading when out of sight</span>
+            <span>Grey bar = locked door</span>
           </div>
+          <Meter label="Flag" value={Math.round(s.capture.progress * 100)} tone={battle.side === 'ATTACKER' ? 'good' : 'bad'} />
         </Panel>
 
         <div className="hub-stack">
           <Panel title="Squads" icon="🪖">
             <div className="hub-stack" style={{ gap: 8 }}>
-              {squads.map((s) => (
-                <button key={s.id} className={`hub-card${s.id === selected ? ' selected' : ''}`} onClick={() => setSelected(s.id)} aria-pressed={s.id === selected}>
-                  <span className="hub-card-title">
-                    <span>{s.name}</span>
-                    <Chip>{orderName(s.order)}</Chip>
-                  </span>
-                  <span className="muted small">
-                    {snap.floors.find((f) => f.level === s.floor)?.name} · {s.units.length} units · avg HP{' '}
-                    {Math.round(s.units.reduce((a, u) => a + u.hp, 0) / s.units.length)}%
-                  </span>
-                </button>
-              ))}
+              {battle.squads.map((p, n) => {
+                const all = squadOf(p);
+                const boss = all.find((f) => f.isBoss)!;
+                return (
+                  <button key={p} className={`hub-card${p === selected ? ' selected' : ''}`} onClick={() => setSelected(p)} aria-pressed={p === selected}>
+                    <span className="hub-card-title"><span>{NAMES[n]}</span><Chip>{ORDERS.find((o) => o.id === s.squads[p].command)?.name}</Chip></span>
+                    <span className="muted small">{getCharacter(boss.character)?.name ?? 'Boss'}: {isAlive(boss) ? `${Math.round((boss.hp / boss.maxHp) * 100)}% health` : 'down'} · {all.filter((f) => !f.isBoss && isAlive(f)).length} of {all.length - 1} bots up</span>
+                  </button>
+                );
+              })}
             </div>
           </Panel>
-          <Panel title={`Orders${sel ? ` · ${sel.name}` : ''}`} icon="📣">
+          <Panel title={`Orders for ${NAMES[battle.squads.indexOf(selected)]}`} icon="📣">
             <div className="hub-orders">
-              {orders.map((o) => (
-                <button key={o.id} className={`btn${sel?.order === o.id ? ' active' : ''}`} onClick={() => giveOrder(o.id)} aria-pressed={sel?.order === o.id}>
-                  <span><span aria-hidden="true">{o.icon}</span> {o.name}</span>
-                  <small>{o.behaviour}</small>
+              {ORDERS.map((o) => (
+                <button key={o.id} className={`btn${s.squads[selected].command === o.id ? ' active' : ''}`} disabled={over || s.phase !== 'PLAYING'} aria-pressed={s.squads[selected].command === o.id} onClick={() => { battle.order(selected, o.id); draw((x) => x + 1); }}>
+                  <span><span aria-hidden="true">{o.icon}</span> {o.name}</span><small>{o.text}</small>
                 </button>
               ))}
             </div>
+            <p className="muted small hub-mt">Orders are for the bots. The bosses fight as they see fit.</p>
           </Panel>
         </div>
       </div>
 
       <div className="hub-grid hub-grid-main">
-        <Panel
-          title="Support calls"
-          icon="🚁"
-          actions={<Chip>Reinforcements {snap.reinforcementBudget.used}/{snap.reinforcementBudget.max} · max {snap.reinforcementBudget.maxConcurrentBosses} bosses</Chip>}
-        >
+        <Panel title="Support" icon="🚁">
           <div className="hub-support">
-            {support.map((a) => {
-              const end = cooldowns[a.id] ?? 0;
-              const remaining = Math.max(0, end - now);
-              const total = (a.cooldownSec * 1000) / PREVIEW_SPEED;
-              const left = charges[a.id] ?? 0;
-              const ready = a.unlocked && remaining === 0 && left > 0;
+            {SUPPORT.map((d) => {
+              const { left, wait } = battle.support(d.id);
+              const reserve = s.reserves[selected];
+              const n = d.id === 'insertion' ? reserve.left : left;
+              const w = d.id === 'insertion' ? Math.max(wait, Math.ceil((reserve.readyTick - s.tick) / 60)) : wait;
               return (
-                <div key={a.id} className="hub-support-row">
-                  <span style={{ fontSize: 22 }} aria-hidden="true">{a.icon}</span>
+                <div key={d.id} className="hub-support-row">
+                  <span style={{ fontSize: 22 }} aria-hidden="true">{d.icon}</span>
                   <div className="grow">
-                    <div className="hub-row" style={{ gap: 6 }}>
-                      <strong>{a.name}</strong>
-                      {a.optional && <Chip>Optional</Chip>}
-                      <span className="muted small">{left} left · {a.cooldownSec}s cooldown</span>
-                    </div>
-                    <div className="muted small">{a.effect}. {a.limitation}.</div>
-                    {remaining > 0 && (
-                      <div className="hub-cooldown" role="progressbar" aria-label={`${a.name} cooldown`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((1 - remaining / total) * 100)}>
-                        <span style={{ width: `${(1 - remaining / total) * 100}%` }} />
-                      </div>
-                    )}
+                    <strong>{d.name}</strong> <span className="muted small">{n} left</span>
+                    <div className="muted small">{d.effect}. {d.limit}.</div>
+                    {d.id === 'insertion' && <select className="hub-select" aria-label="Bot type" value={bot} onChange={(e) => setBot(e.target.value as BotTypeId)}>{BOT_TYPE_DEFS.map((t) => <option key={t.id} value={t.id}>{t.icon} {getBotType(t.id).name}</option>)}</select>}
                   </div>
-                  <button className="btn small" disabled={!ready} onClick={(e) => call(a, e.timeStamp)}>
-                    {!a.unlocked ? '🔒' : remaining > 0 ? `${Math.ceil((remaining * PREVIEW_SPEED) / 1000)}s` : left <= 0 ? 'Empty' : 'Call'}
-                  </button>
+                  <button className="btn small" disabled={over || paused || s.phase !== 'PLAYING' || n <= 0 || w > 0} onClick={() => { if (!battle.call(selected, d.id, bot)) battle.note(d.id === 'medevac' ? 'Nobody is down' : `${d.name} is not possible now`); draw((x) => x + 1); }}>{n <= 0 ? 'Used up' : w > 0 ? `${w} s` : 'Call'}</button>
                 </div>
               );
             })}
           </div>
-          <p className="muted small hub-mt">Preview: cooldowns run {PREVIEW_SPEED}× faster. Roof control, weather and anti-air limit air support in real matches.</p>
         </Panel>
-        <Panel title="Command log" icon="📝">
-          <Meter label="Flag capture" value={snap.flag.captureProgress} tone="info" />
-          <ul className="hub-notes hub-mt" aria-live="polite">
-            {log.length === 0 && <li className="muted small">Select a squad and give an order, or call support.</li>}
-            {log.map((l, i) => <li key={`${i}-${l}`} className="hub-note-item"><span className="small">{l}</span></li>)}
+        <Panel title="Reports" icon="📝">
+          <ul className="hub-notes" aria-live="polite">
+            {battle.log.length === 0 && <li className="muted small">Choose a squad and give it an order.</li>}
+            {battle.log.map((l, i) => <li key={`${l.at}-${i}`} className="hub-note-item"><span className="small">{fmtDuration(Math.floor(l.at / 60))} {l.text}</span></li>)}
           </ul>
+          {over && <Link className="btn small" href="/play?mode=siege">Fight a siege yourself</Link>}
         </Panel>
       </div>
     </div>

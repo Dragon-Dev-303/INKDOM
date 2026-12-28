@@ -61,6 +61,16 @@ export const ROUTINES: readonly Routine[] = [
   { buttons: ['P'], weight: 0.25, chord: ['K', 'H'] },
   { buttons: ['P'], weight: 0.25, chord: ['K', 'W'] },
   { buttons: ['K'], weight: 0.25, chord: ['H', 'W'] },
+  // Spinning kicks.
+  { buttons: ['K', 'K', 'K', 'K'], weight: 1.1, weapons: ['FISTS'] },
+  { buttons: ['K'], weight: 0.6, chord: ['H'] },
+  { buttons: ['K', 'K'], weight: 0.4, chord: ['H'], open: 'F' },
+  { buttons: ['K'], weight: 0.4, chord: ['H'], open: 'D' },
+  { buttons: ['K'], weight: 0.4, chord: ['S'] },
+  { buttons: ['H'], weight: 0.3, chord: ['S'] },
+  { buttons: ['K'], weight: 0.25, chord: ['H', 'S'] },
+  // What only this type of fighter can do.
+  { buttons: ['S'], weight: 3, open: 'D', energy: 35 },
 ];
 
 const firstMove = (f: Fighter, r: Routine) => (r.chord ? chordMove(f, [r.buttons[0], ...r.chord], r.open) : starterMove(f, r.buttons[0], r.open));
@@ -71,6 +81,7 @@ export function routineRange(f: Fighter, r: Routine): number {
   if (!m) return 0;
   if (m.stunt?.land !== undefined) return (m.stunt.range ?? 3) - 0.3;
   if (m.shot) return m.hit.reach;
+  if (m.heal && !m.hit.damage) return f.hp < f.maxHp * 0.65 ? 9 : 0;
   return 0.3 + m.hit.reach * reachOf(f.weapon, m) * f.scale + 0.3 + (m.dash ?? 0) * 0.8;
 }
 

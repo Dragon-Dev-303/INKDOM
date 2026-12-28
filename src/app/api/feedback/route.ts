@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getSupabase } from '@/lib/server/supabase';
-import { clientKey, num, oneOf, rateLimited, readJson, str, ValidationError } from '@/lib/server/validate';
+import { limited } from '@/lib/server/rateLimit';
+import { clientKey, num, oneOf, readJson, str, ValidationError } from '@/lib/server/validate';
 
 
 /** POST /api/feedback — store one anonymous playtest feedback form (plan §9.4). */
 export async function POST(req: Request) {
-  if (rateLimited(`fb:${clientKey(req)}`, 10, 10 * 60_000)) {
+  if (await limited(`fb:${clientKey(req)}`, 10, 10 * 60_000)) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
   try {

@@ -1,9 +1,12 @@
 import { CURRENCY, findPack, packPoints } from '@/game/config/shop';
+import { packPrice } from '@/meta/sale';
 import type { SessionUser } from '../auth';
 import { rejectIfBanned } from '../bans';
 import { errorResponse, json, requireJson, requireUser, siteUrl } from '../http';
+import { loadOffer } from '../catalog';
 import { getSupabaseAdmin } from '../supabaseAdmin';
-import { rateLimited, readJson } from '../validate';
+import { limited } from '../rateLimit';
+import { readJson } from '../validate';
 import { bankConfigured, bankDetails, bankExpiryDays, createBankReference } from './bank';
 import type { Provider } from './core';
 import { createInvoice, nowPaymentsConfigured } from './nowpayments';
@@ -34,7 +37,7 @@ const LABEL: Record<Provider, string> = {
 /**
  * Shared POST handler for /api/checkout/{xsolla,stripe,paypal,crypto,bank}: authenticate, validate
  * the pack, create a pending payment row, then ask the provider for its payment page. Prices always
- * come from src/game/config/shop.ts, never from the request.
+ * come from src/game/config/shop.ts and the sale set in the admin panel, never from the request.
  *
  * Reply: {url, paymentId} to redirect to, or for bank transfers {paymentId, bank:{…}} to show.
  */
@@ -48,7 +51,7 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
   if (!configuredProviders()[provider]) return json({ error: `${LABEL[provider]} are not configured yet` }, 503);
   const db = getSupabaseAdmin();
   if (!db) return json({ error: 'Wallet storage is not configured' }, 503);
-  if (rateLimited(`checkout:${user.id}`, 10, 10 * 60_000)) return json({ error: 'Too many checkout attempts, try again in a few minutes' }, 429);
+  if (await limited(`checkout:${user.id}`, 10, 10 * 60_000)) return json({ error: 'Too many checkout attempts, try again in a few minutes' }, 429);
 
   try {
     const banned = await rejectIfBanned(db, user.id);
@@ -57,9 +60,13 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
     const pack = findPack(body.packId);
     if (!pack) return json({ error: 'Unknown pack' }, 400);
     const points = packPoints(pack);
+    const { sale, firstBuyPct } = await loadOffer(db, user.id);
+    const priceCents = packPrice(pack, sale, Date.now());
+    // The page may be older than the sale: never charge more than the player saw.
+    if (typeof body.priceCents === 'number' && body.priceCents < priceCents) return json({ error: 'The price has changed. Reload the shop to see it.' }, 409);
 
     const store = new SupabasePaymentStore(db);
-    const payment = await store.createPending({ userId: user.id, provider, packId: pack.id, points, amountCents: pack.priceCents, currency: CURRENCY });
+    const payment = await store.createPending({ userId: user.id, provider, packId: pack.id, points, amountCents: priceCents, currency: CURRENCY, firstBonusPct: firstBuyPct });
     const base = siteUrl(req);
     const successUrl = `${base}/shop?checkout=success&payment=${payment.id}`;
     const cancelUrl = `${base}/shop?checkout=cancelled&payment=${payment.id}`;
@@ -69,7 +76,7 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
         case 'xsolla': {
           const r = await createXsollaPayment({
             paymentId: payment.id, userId: user.id, email: user.email, packId: pack.id, points,
-            priceCents: pack.priceCents, currency: CURRENCY, returnUrl: successUrl,
+            priceCents, currency: CURRENCY, returnUrl: successUrl, onSale: priceCents !== pack.priceCents,
           });
           if (r.orderId) await store.setProviderRef(payment.id, r.orderId);
           return json({ url: r.url, paymentId: payment.id });
@@ -77,14 +84,14 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
         case 'stripe': {
           const session = await createCheckoutSession({
             paymentId: payment.id, userId: user.id, email: user.email, packId: pack.id, points,
-            priceCents: pack.priceCents, currency: CURRENCY, successUrl, cancelUrl,
+            priceCents, currency: CURRENCY, successUrl, cancelUrl,
           });
           await store.setProviderRef(payment.id, session.id);
           return json({ url: session.url, paymentId: payment.id });
         }
         case 'paypal': {
           const order = await createPayPalOrder({
-            paymentId: payment.id, points, priceCents: pack.priceCents, currency: CURRENCY,
+            paymentId: payment.id, points, priceCents, currency: CURRENCY,
             returnUrl: `${base}/api/checkout/paypal/return?payment=${payment.id}`, cancelUrl,
           });
           await store.setProviderRef(payment.id, order.id);
@@ -92,7 +99,7 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
         }
         case 'nowpayments': {
           const invoice = await createInvoice({
-            priceCents: pack.priceCents, currency: CURRENCY, orderId: payment.id,
+            priceCents, currency: CURRENCY, orderId: payment.id,
             description: `${points} Inkdom Points`, ipnCallbackUrl: `${base}/api/webhooks/nowpayments`, successUrl, cancelUrl,
           });
           await store.setProviderRef(payment.id, invoice.id);
@@ -110,7 +117,7 @@ export async function startCheckout(req: Request, provider: Provider): Promise<R
           await store.mark(payment.id, 'pending', 'bank:awaiting_transfer');
           return json({
             paymentId: payment.id,
-            bank: { reference, amountCents: pack.priceCents, currency: CURRENCY, points, details: bankDetails(), expiresInDays: bankExpiryDays() },
+            bank: { reference, amountCents: priceCents, currency: CURRENCY, points, details: bankDetails(), expiresInDays: bankExpiryDays() },
           });
         }
       }

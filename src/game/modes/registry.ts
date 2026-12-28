@@ -9,12 +9,30 @@ import type { ModeCategory, ModeDef, ModeId } from './types';
 const MIN = 60;
 
 export const MODE_CATEGORIES: Record<ModeCategory, { title: string; subtitle: string; order: number }> = {
+  STORY: { title: 'Story Mode', subtitle: 'Long roads, silly people, one big boss at the end.', order: -1 },
   QUICK: { title: 'Quick Play', subtitle: 'Fast fights. Jump in, score KOs, get out.', order: 0 },
   STRATEGIC: { title: 'Strategic Warfare', subtitle: 'Objectives, squads and map control.', order: 1 },
   PRACTICE: { title: 'Practice & Custom', subtitle: 'Sharpen your combos or build your own battle.', order: 2 },
 };
 
 export const MODES: readonly ModeDef[] = [
+  // ---------------- Story ----------------
+  {
+    id: 'story', category: 'STORY', title: 'Story Mode', glyph: '📖',
+    tagline: 'Ten funny adventures, and ten short ones that teach you every fighter.',
+    description: 'Walk, climb and fall through a long story. The world and your weapon change in every chapter, everybody has something to say, and a big boss waits at the end.',
+    objectives: ['STORY'], teamCounts: [2], slotsPerTeam: [1], bots: [0],
+    maps: ['lastslice', 'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym',
+      'origin-commander', 'origin-warrior', 'origin-assassin', 'origin-mage', 'origin-engineer', 'origin-medic', 'origin-sniper', 'origin-tank', 'origin-pilot', 'origin-strategist'],
+    durations: [0], defaultDuration: 0,
+    scoreLimits: [], defaultScore: 0, koPoints: { boss: 5, bot: 1 },
+    aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 1 },
+    online: null,
+    rules: ['Go right. Beat everybody who blocks the road and it opens again.', 'Every chapter gives you another weapon.', 'KO? You stand up again at the last checkpoint.'],
+    victory: 'Beat the big boss at the end of the road.',
+    rewards: { win: 120, loss: 20, draw: 20, perKo: 3, perScore: 0, perMinute: 2, maxPerMatch: 260 },
+    ranked: true,
+  },
   // ---------------- Quick Play ----------------
   {
     id: 'duel', category: 'QUICK', title: '1v1 Duel', glyph: '⚔',
@@ -51,7 +69,7 @@ export const MODES: readonly ModeDef[] = [
     tagline: 'Big teams, up to 16 against 16.',
     description: 'Big team brawl: 3 to 16 bosses per team. Up to 4 v 4 each boss leads one bot. Boss KOs are worth double.',
     objectives: ['DEATHMATCH'], teamCounts: [2], slotsPerTeam: [3, 4, ...BIG_TEAMS], bots: [1],
-    maps: ['foundry', 'city', 'tower'],
+    maps: ['foundry', 'city', 'tower', 'bridges'],
     durations: [4 * MIN, 5 * MIN, 8 * MIN], defaultDuration: 5 * MIN,
     scoreLimits: [20, 30, 50], defaultScore: 30, koPoints: { boss: 2, bot: 1 },
     aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 2 },
@@ -91,6 +109,21 @@ export const MODES: readonly ModeDef[] = [
     rewards: { win: 180, loss: 70, draw: 100, perKo: 8, perScore: 10, perMinute: 6, maxPerMatch: 420 },
     ranked: true,
   },
+  {
+    id: 'blades', category: 'QUICK', title: 'Blade Masters', glyph: '🗡',
+    tagline: 'No guns, no fists. One blade, six skills.',
+    description: 'A fight with knives only. Every blade has six skills of its own on J, K, L, I, U and O. String them together in any order, and save your energy for the big one on O.',
+    objectives: ['DEATHMATCH'], teamCounts: [2, 4], slotsPerTeam: [1, 2, 3, 4], bots: [0], blades: true,
+    maps: ['arena', 'foundry', 'bridges', 'city'],
+    durations: [2 * MIN, 3 * MIN, 5 * MIN], defaultDuration: 3 * MIN,
+    scoreLimits: [5, 10, 15], defaultScore: 5, koPoints: { boss: 1, bot: 0 },
+    aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 2 },
+    online: { quick: true, private: true },
+    rules: ['Blades only: no guns, no bare hands, no shop.', 'J, K, L, I, U and O are the six skills of your blade. (Keyboard player 2: the same attack keys as always.)', 'L: hold it to block, tap it for the skill.', 'After a hit, press another skill at once to keep the string going.', 'I, U, L and some others use stamina. O needs 40 energy, which you get from hitting and being hit.'],
+    victory: 'First to the KO limit wins. At time-out the higher score wins; a tie is a draw.',
+    rewards: { win: 130, loss: 45, draw: 75, perKo: 9, perScore: 0, perMinute: 5, maxPerMatch: 310 },
+    ranked: true,
+  },
   // ---------------- Strategic Warfare ----------------
   {
     id: 'siege', category: 'STRATEGIC', title: 'Building Siege', glyph: '▲',
@@ -120,6 +153,21 @@ export const MODES: readonly ModeDef[] = [
     rules: ['Touch the enemy flag to pick it up. A KO drops it.', 'Touch your own dropped flag to return it; it also returns by itself after 20 s.', 'You can only score while your own flag is at home.'],
     victory: 'First team to the capture limit wins. At time-out the higher score wins; a tie is a draw.',
     rewards: { win: 200, loss: 70, draw: 110, perKo: 5, perScore: 40, perMinute: 6, maxPerMatch: 450 },
+    ranked: true,
+  },
+  {
+    id: 'bridgewar', category: 'STRATEGIC', title: 'Bridge War', glyph: '⌶',
+    tagline: 'Two buildings, two bridges, four mounted guns.',
+    description: 'Each team owns a small building of three floors. Two bridges join them, with platforms to jump on above. Man the guns at your bridge ends to keep the others out, and steal the flag from their second floor.',
+    objectives: ['CTF', 'DEATHMATCH'], teamCounts: [2], slotsPerTeam: [2, 1, 3, 4, ...BIG_TEAMS], bots: [1, 0, 2, 3],
+    maps: ['bridges'],
+    durations: [4 * MIN, 6 * MIN, 10 * MIN], defaultDuration: 6 * MIN,
+    scoreLimits: [], defaultScore: 0, koPoints: { boss: 2, bot: 1 },
+    aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 2 },
+    online: { quick: true, private: true },
+    rules: ['Each building has a gun inside at both bridge ends. Only its own team can use it: stand at the gun and press the grab key.', 'At the gun: up / down or the mouse aims, any attack key or the mouse button fires. Grab, jump or a step back lets go.', 'The gun never runs out, but it overheats: fire in short bursts.', 'Jump over the bullets from platform to platform, duck under them, or take the way through the courtyard below.', 'Flags: carry the enemy flag to your own while yours is at home. Deathmatch: boss KO = 2 points, bot KO = 1.'],
+    victory: 'First team to the score limit wins. At time-out the higher score wins; a tie is a draw.',
+    rewards: { win: 200, loss: 70, draw: 110, perKo: 5, perScore: 10, perMinute: 6, maxPerMatch: 450 },
     ranked: true,
   },
   {
@@ -203,7 +251,7 @@ export const MODES: readonly ModeDef[] = [
     tagline: 'Your rules, your teams, your battlefield.',
     description: 'Pick the objective, teams, squad sizes, battlefield, timer, score limit and AI skill. Play locally or open a private online room.',
     objectives: ['DEATHMATCH', 'ROUNDS', 'SIEGE', 'CTF', 'TERRITORY'], teamCounts: [2, 4], slotsPerTeam: [1, 2, 3, 4, ...BIG_TEAMS], bots: [0, 1, 2, 3],
-    maps: ['arena', 'foundry', 'city', ...SIEGE_MAPS],
+    maps: ['arena', 'foundry', 'city', 'bridges', ...SIEGE_MAPS],
     durations: [2 * MIN, 3 * MIN, 5 * MIN, 8 * MIN, 12 * MIN, 0], defaultDuration: 5 * MIN,
     scoreLimits: [], defaultScore: 0, koPoints: { boss: 1, bot: 1 },
     aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 0, max: 2 },

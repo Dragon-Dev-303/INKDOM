@@ -13,9 +13,9 @@ import type { AiLevel, ArmsRule, Controller, DummyBehavior, MapId, ObjectiveKind
 export type ModeId =
   | 'duel' | 'duo' | 'tdm' | 'ffa'
   | 'siege' | 'ctf' | 'territory' | 'alliance'
-  | 'vs-ai' | 'training' | 'custom' | 'flagrun' | 'showdown';
+  | 'vs-ai' | 'training' | 'custom' | 'flagrun' | 'showdown' | 'bridgewar' | 'blades' | 'story';
 
-export type ModeCategory = 'QUICK' | 'STRATEGIC' | 'PRACTICE';
+export type ModeCategory = 'QUICK' | 'STRATEGIC' | 'PRACTICE' | 'STORY';
 
 /** Experience awarded at the end of a match (§7). Values are XP. */
 export interface RewardConfig {
@@ -63,6 +63,8 @@ export interface ModeDef {
   humans: { min: number; max: number };
   /** Players only: no bots, no CPU bosses. Local: one player a side; online: empty seats stay empty. */
   playersOnly?: boolean;
+  /** Only blades and their skills (combat/blades.ts). */
+  blades?: boolean;
   /** Online matchmaking (null = local only). */
   online: { quick: boolean; private: boolean } | null;
   /** Rules and victory text shown in the briefing. */

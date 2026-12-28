@@ -29,7 +29,7 @@ export const ACTION_LABELS: Record<Action, { name: string; hint: string }> = {
   weapon: { name: 'Weapon / elbow', hint: 'Elbow when unarmed' },
   special: { name: 'Special', hint: 'Uses energy' },
   block: { name: 'Block (hold)', hint: 'Add down to block low' },
-  dodge: { name: 'Dodge', hint: 'Invulnerable backstep, costs stamina' },
+  dodge: { name: 'Dodge', hint: 'Get out of the way; every fighter has their own. Tapping block does it too' },
   command: { name: 'Squad command', hint: 'Cycles FOLLOW → HOLD → ATTACK' },
   addBot: { name: 'Call a bot', hint: 'Adds a reinforcement to your squad during the match' },
   nextBot: { name: 'Next bot type', hint: 'Changes which bot type joins next' },

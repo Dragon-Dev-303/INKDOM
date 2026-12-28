@@ -39,7 +39,7 @@ export default function PlayersTab() {
                       {p.display_name && p.display_name !== p.username && <div className="muted small">{p.display_name}</div>}
                     </td>
                     <td className="hub-hide-sm small">{p.email ?? '—'}</td>
-                    <td className={`num ${p.balance < 0 ? 'hub-down' : ''}`}>◆ {fmtNum(p.balance)}</td>
+                    <td className={`num ${(p.balance ?? 0) < 0 ? 'hub-down' : ''}`}>{p.balance === null ? '—' : `◆ ${fmtNum(p.balance)}`}</td>
                     <td className="hub-hide-sm small">{fmtWhen(p.created_at)}</td>
                     <td className="hub-hide-sm small">{fmtWhen(p.last_sign_in_at)}</td>
                     <td>{p.banned_at ? <Chip tone="bad" title={p.ban_reason ?? ''}>suspended</Chip> : <Chip tone="good">active</Chip>}</td>

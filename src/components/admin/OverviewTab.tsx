@@ -2,12 +2,13 @@
 
 import { fmtNum } from '../hub/format';
 import { Chip, ErrorNote, Loading, Panel, Stat } from '../hub/ui';
+import type { StaffRole } from '@/lib/admin/rules';
 import type { Overview } from './api';
 import { fmtUsd, useAdminData } from './shared';
 
 const Flag = ({ on, label }: { on: boolean; label: string }) => <Chip tone={on ? 'good' : 'bad'}>{on ? '✓' : '✕'} {label}</Chip>;
 
-export default function OverviewTab({ go }: { go: (tab: 'players' | 'payments' | 'server' | 'feedback') => void }) {
+export default function OverviewTab({ go, role }: { go: (tab: 'players' | 'payments' | 'server' | 'feedback' | 'reports') => void; role: StaffRole }) {
   const [res, reload] = useAdminData<Overview>('/api/admin/overview');
   if (res.status === 'loading') return <Loading />;
   if (res.status === 'error') return <ErrorNote error={res.error} />;
@@ -20,6 +21,11 @@ export default function OverviewTab({ go }: { go: (tab: 'players' | 'payments' |
           {warnings.map((w) => <div key={w}>⚠ {w}</div>)}
         </div>
       )}
+
+      {res.data.openReports > 0 && (
+        <div className="notice" role="note">{res.data.openReports} open {res.data.openReports === 1 ? 'report' : 'reports'} about players. <button className="btn small" onClick={() => go('reports')}>Review reports</button></div>
+      )}
+      {role === 'moderator' && <p className="muted">Look at open reports first, then at the live server.</p>}
 
       <Panel title="Configuration" icon="🧩" actions={<button className="btn small" onClick={reload}>Refresh</button>}>
         <div className="hub-chips">

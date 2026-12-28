@@ -1,5 +1,6 @@
 import { findItem } from '@/game/config/shop';
-import { requireAdmin } from '@/lib/server/admin/access';
+import { MODERATOR_PLAYER_ACTIONS } from '@/lib/admin/rules';
+import { requireAdmin, staffRole } from '@/lib/server/admin/access';
 import { parsePlayerAction } from '@/lib/server/admin/actions';
 import { audit } from '@/lib/server/admin/audit';
 import { callGameServer } from '@/lib/server/admin/gameServer';
@@ -12,9 +13,10 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /** GET /api/admin/players/:id — everything about one player. */
 export async function GET(_req: Request, ctx: Ctx) {
-  const gate = await requireAdmin();
+  const gate = await requireAdmin('moderator');
   if (gate instanceof Response) return gate;
-  const { db } = gate;
+  const { db, admin } = gate;
+  const money = admin.role === 'admin';
   const { id } = await ctx.params;
   if (!isUuid(id)) return json({ error: 'Invalid player id' }, 400);
   try {
@@ -23,10 +25,10 @@ export async function GET(_req: Request, ctx: Ctx) {
       db.from('profiles').select('*').eq('user_id', id).maybeSingle(),
       db.from('owned_items').select('item_id,price_paid,acquired_at').eq('user_id', id).order('acquired_at', { ascending: false }),
       db.from('payments')
-        .select('id,provider,provider_ref,provider_payment_intent,pack_id,points,amount_cents,currency,status,provider_status,created_at,paid_at')
+        .select('*')
         .eq('user_id', id).order('created_at', { ascending: false }).limit(50),
       db.from('point_ledger').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(50),
-      db.from('online_matches').select('*').or(`attacker_user.eq.${id},defender_user.eq.${id}`).order('created_at', { ascending: false }).limit(20),
+      db.from('online_matches').select('*').or(`attacker_user.eq.${id},defender_user.eq.${id},details->players.cs.[{"user":"${id}"}]`).order('created_at', { ascending: false }).limit(20),
       db.from('admin_audit').select('id,created_at,admin_email,action,details').eq('target_type', 'player').eq('target_id', id)
         .order('created_at', { ascending: false }).limit(30),
     ]);
@@ -37,19 +39,22 @@ export async function GET(_req: Request, ctx: Ctx) {
     return json({
       player: {
         user_id: id,
-        email: u?.email ?? null,
+        email: money ? u?.email ?? null : null,
         email_confirmed: Boolean(u?.email_confirmed_at),
         providers: (u?.identities ?? []).map((i) => i.provider),
         created_at: u?.created_at ?? profile.data?.created_at ?? null,
         last_sign_in_at: u?.last_sign_in_at ?? null,
         auth_banned_until: (u as { banned_until?: string | null } | null)?.banned_until ?? null,
         ...(profile.data ?? {}),
+        ...(money ? {} : { balance: null }),
       },
-      owned: owned.data ?? [],
-      payments: payments.data ?? [],
-      ledger: ledger.data ?? [],
+      owned: money ? owned.data ?? [] : [],
+      // Moderators see no money.
+      payments: money ? payments.data ?? [] : [],
+      ledger: money ? ledger.data ?? [] : [],
+      role: admin.role,
       matches: matches.error ? [] : matches.data ?? [],
-      audit: history.error ? [] : history.data ?? [],
+      audit: (history.error ? [] : history.data ?? []).filter((h) => money || (MODERATOR_PLAYER_ACTIONS as readonly string[]).includes(h.action as string)),
       stripeApi: Boolean(getStripe()),
     });
   } catch (e) {
@@ -61,7 +66,7 @@ export async function GET(_req: Request, ctx: Ctx) {
 export async function POST(req: Request, ctx: Ctx) {
   const bad = requireJson(req);
   if (bad) return bad;
-  const gate = await requireAdmin();
+  const gate = await requireAdmin('moderator');
   if (gate instanceof Response) return gate;
   const { db, admin } = gate;
   const { id } = await ctx.params;
@@ -69,8 +74,11 @@ export async function POST(req: Request, ctx: Ctx) {
 
   try {
     const a = parsePlayerAction(await readJson(req, 4_000));
+    if (admin.role !== 'admin' && !MODERATOR_PLAYER_ACTIONS.includes(a.action)) return json({ error: 'Only admins can do this.' }, 403);
     const { data: user } = await db.auth.admin.getUserById(id);
     if (!user?.user) return json({ error: 'Player not found' }, 404);
+    // Moderators cannot act against the people who run the game.
+    if (admin.role !== 'admin' && staffRole({ email: user.user.email ?? null, emailConfirmed: true })) return json({ error: 'You cannot do this to an admin or moderator.' }, 403);
     const warnings: string[] = [];
 
     switch (a.action) {

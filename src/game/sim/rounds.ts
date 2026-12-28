@@ -1,5 +1,6 @@
 import { DRAW_CLASSES, ROUNDS, slotOf, STARTERS } from '../config/rounds';
-import { getRoomType, weaponAllowed } from '../config/rooms';
+import { mayUse } from '../config/limits';
+import { getRoomType } from '../config/rooms';
 import { TOOLS } from '../config/tools';
 import { magOf, weaponsOf, WEAPONS } from '../config/weapons';
 import { nextRandom } from '../core/rng';
@@ -24,11 +25,11 @@ export const roundFrozen = (state: MatchState): boolean => state.rounds?.phase =
 /** What gets through while waiting: orders, and looking about with the mouse. */
 export const waitingInput = (i: InputFrame): InputFrame => ({ ...EMPTY_INPUT, buy: i.buy, gear: i.gear, aim: i.aim });
 
-const allowed = (state: MatchState, w: WeaponId) => weaponAllowed(getRoomType(state.config.rules.room), w);
+const allowed = (state: MatchState, w: WeaponId, player = -1) => mayUse(state.config.players[player]?.character, getRoomType(state.config.rules.room), w);
 
-function starters(state: MatchState): (WeaponId | null)[] {
+function starters(state: MatchState, player: number): (WeaponId | null)[] {
   const own: (WeaponId | null)[] = [null, null, null];
-  for (const w of STARTERS) if (allowed(state, w)) own[slotOf(w)] = w;
+  for (const w of STARTERS) if (allowed(state, w, player)) own[slotOf(w)] = w;
   return own;
 }
 
@@ -37,7 +38,7 @@ export const ownedWeapon = (state: MatchState, player: number, w: WeaponId): boo
 
 /** Can this player buy the weapon right now? */
 export function canBuyWeapon(state: MatchState, player: number, w: WeaponId): 'yes' | 'no' | 'coins' | 'own' {
-  if (!buying(state) || w === 'FISTS' || !allowed(state, w)) return 'no';
+  if (!buying(state) || w === 'FISTS' || !allowed(state, w, player)) return 'no';
   if (ownedWeapon(state, player, w)) return 'own';
   return state.wallets[player].coins >= (WEAPONS.find((x) => x.id === w)?.price ?? Infinity) ? 'yes' : 'coins';
 }
@@ -73,10 +74,12 @@ function begin(state: MatchState): void {
   if (random(state)) {
     const classes = DRAW_CLASSES.filter((c) => allowed(state, weaponsOf(c)[0].id));
     const cls = classes.length ? pick(state, classes) : null;
-    r.own = state.config.players.map(() => {
+    r.own = state.config.players.map((_, player) => {
       const own: (WeaponId | null)[] = [null, null, null];
       for (const c of [cls, 'pistol', 'knife'] as const) {
-        const list = c ? weaponsOf(c).filter((w) => allowed(state, w.id)) : [];
+        let list = c ? weaponsOf(c).filter((w) => allowed(state, w.id, player)) : [];
+        // Not their kind of weapon: something they can use instead.
+        if (c === cls && !list.length) list = WEAPONS.filter((w) => w.id !== 'FISTS' && slotOf(w.id) === slotOf(weaponsOf(cls!)[0].id) && allowed(state, w.id, player));
         if (list.length && !(c === 'pistol' && own[1])) { const w = pick(state, list).id; own[slotOf(w)] = w; }
       }
       return own;
@@ -88,7 +91,7 @@ function begin(state: MatchState): void {
 export function initRounds(state: MatchState): void {
   state.rounds = null;
   if (!inRounds(state)) return;
-  state.rounds = { n: 1, phase: 'BUY', left: 0, winner: null, streak: teamRecord(0), own: state.config.players.map(() => starters(state)) };
+  state.rounds = { n: 1, phase: 'BUY', left: 0, winner: null, streak: teamRecord(0), own: state.config.players.map((_, i) => starters(state, i)) };
   begin(state);
   state.timeLeftTicks = state.rounds.left;
 }
@@ -97,7 +100,7 @@ export function initRounds(state: MatchState): void {
 export function enterRounds(state: MatchState, f: Fighter): void {
   const r = state.rounds;
   if (!r) return;
-  r.own[f.playerIndex] = starters(state);
+  r.own[f.playerIndex] = starters(state, f.playerIndex);
   arm(state, f);
   if (r.phase === 'BUY') return;
   f.action = 'DEAD';
@@ -164,7 +167,7 @@ export function tickRounds(state: MatchState, events: GameEvent[], from: number,
     state.shots = [];
     state.attackTokens = {};
     for (const f of state.fighters) {
-      if (f.isBoss && !isAlive(f)) r.own[f.playerIndex] = starters(state);
+      if (f.isBoss && !isAlive(f)) r.own[f.playerIndex] = starters(state, f.playerIndex);
       respawn(f);
     }
     // Vests are counted per round, not per match.
@@ -185,7 +188,7 @@ export function cpuArms(state: MatchState): number[] {
     if (r.phase === 'BUY') {
       if (random(state) || state.playTicks % 60 !== (f.playerIndex * 7) % 60 || own[0]) continue;
       const money = state.wallets[f.playerIndex].coins;
-      const can = WEAPONS.filter((w) => w.price > 0 && w.price <= money && slotOf(w.id) === 0 && allowed(state, w.id));
+      const can = WEAPONS.filter((w) => w.price > 0 && w.price <= money && slotOf(w.id) === 0 && allowed(state, w.id, f.playerIndex));
       // Something good, or save up for the next round.
       const good = can.filter((w) => w.price >= Math.min(1800, money * 0.4));
       if (good.length && nextRandom(state) < 0.6) orders[f.id] = gearOfWeapon(pick(state, good).id);
