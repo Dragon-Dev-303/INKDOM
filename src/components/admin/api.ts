@@ -79,7 +79,13 @@ export interface PlayerRow {
 export interface PaymentRow {
   id: string; user_id: string; username?: string | null; provider: PaymentProvider; provider_ref: string | null;
   provider_payment_intent: string | null; pack_id: string; points: number; bonus_points?: number; amount_cents: number; currency: string;
-  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider_status: string | null; created_at: string; paid_at: string | null;
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider_status: string | null; created_at: string; paid_at: string | null; updated_at?: string | null;
+}
+
+export interface PaymentSummary {
+  counts: Record<PaymentRow['status'], number>; /** Payments that need a look. */ check: number;
+  money: { revenue_cents: number; revenue_cents_30d: number; refunded_cents: number } | null;
+  methods: { provider: PaymentProvider; on: boolean; test: boolean }[];
 }
 
 export interface LedgerRow { id: number; delta: number; reason: string; item_id: string | null; payment_id: string | null; balance_after: number; note?: string | null; created_at: string }

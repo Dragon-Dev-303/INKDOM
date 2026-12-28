@@ -10,10 +10,10 @@ import { readJson } from '../validate';
 import { bankConfigured, bankDetails, bankExpiryDays, createBankReference } from './bank';
 import type { Provider } from './core';
 import { createInvoice, nowPaymentsConfigured } from './nowpayments';
-import { createPayPalOrder, paypalConfigured } from './paypal';
+import { createPayPalOrder, paypalConfigured, paypalSandbox } from './paypal';
 import { SupabasePaymentStore } from './store';
 import { createCheckoutSession, stripeConfigured } from './stripe';
-import { createXsollaPayment, xsollaConfigured } from './xsolla';
+import { createXsollaPayment, xsollaConfigured, xsollaSandbox } from './xsolla';
 
 /** Which providers have all their keys. Shown to the client (no values). */
 export function configuredProviders(): Record<Provider, boolean> {
@@ -24,6 +24,18 @@ export function configuredProviders(): Record<Provider, boolean> {
     nowpayments: nowPaymentsConfigured(),
     bank: bankConfigured(),
   };
+}
+
+/** For the admin: every method, whether it is on, and whether it only takes test money. */
+export function methodStates(): { provider: Provider; on: boolean; test: boolean }[] {
+  const test: Record<Provider, boolean> = {
+    xsolla: xsollaSandbox(),
+    stripe: /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? ''),
+    paypal: paypalSandbox(),
+    nowpayments: process.env.NOWPAYMENTS_SANDBOX === 'true',
+    bank: false,
+  };
+  return (Object.entries(configuredProviders()) as [Provider, boolean][]).map(([provider, on]) => ({ provider, on, test: on && test[provider] }));
 }
 
 const LABEL: Record<Provider, string> = {
