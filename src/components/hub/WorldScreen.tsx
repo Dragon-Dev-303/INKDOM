@@ -7,6 +7,7 @@ import { services } from '@/services';
 import { GLOBAL_WORLD, GOVERNANCE_THRESHOLD, type CityControl } from '@/meta/world';
 import type { FactionCard, WorldData } from '@/meta/types';
 import { emptyWorld, sideIn, viewWorld, type CityView } from '@/meta/view';
+import { coast } from '@/components/fx/BuildingArt';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fmtRelative } from './format';
 import { useAction, useService, type Loadable } from './hooks';
@@ -52,26 +53,41 @@ export function ControlBar({ control, factions }: { control: CityControl; factio
 
 function CityNode({ city, onOpen }: { city: CityView; onOpen: (id: string) => void }) {
   const { def, control, controller: f } = city;
-  const color = f?.color ?? '#64748b';
-  const r = def.isCapital ? 20 : 15;
+  const r = def.isCapital ? 40 : 32;
+  const { x, y } = def.pos;
   const fights = city.buildings.filter((b) => b.siege).length;
   const what = f ? `${control.level === 'full' ? 'fully held' : 'governed'} by ${f.name}` : control.level === 'free' ? 'free' : 'contested';
+  const k = def.isCapital ? 1.3 : 1;
+  // Three houses on a disc of ground, and the flag of whoever governs.
+  const houses = [[-22, 30, 15, '#ff8452'], [5, 25, 16, '#59b0ff'], [-9, 44, 17, '#fff0cf']] as const;
   return (
     <g className="city" role="link" tabIndex={0} aria-label={`${def.name}${def.isCapital ? ', capital' : ''}: ${what}${fights ? `, ${fights} siege${fights === 1 ? '' : 's'} running` : ''}`}
       onClick={() => onOpen(def.id)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(def.id); } }}>
-      {control.level === 'full' && <circle cx={def.pos.x} cy={def.pos.y} r={r + 9} fill="none" stroke={color} strokeWidth={2} opacity={0.8} />}
-      {control.level === 'contested' && <circle cx={def.pos.x} cy={def.pos.y} r={r + 7} fill="none" stroke="#f59e0b" strokeWidth={2} strokeDasharray="4 4" />}
-      <circle className="city-node" cx={def.pos.x} cy={def.pos.y} r={r} fill={color} stroke="#0e1320" strokeWidth={3} />
-      <text x={def.pos.x} y={def.pos.y + 5} textAnchor="middle" fontSize={def.isCapital ? 16 : 13} fill="#0e1320" fontWeight={900}>
-        {control.level === 'full' ? '★' : f?.emblem ?? (control.level === 'free' ? '◌' : '?')}
-      </text>
-      {fights > 0 && <text x={def.pos.x + r + 4} y={def.pos.y - r + 4} fontSize={18}>⚔️</text>}
-      <text className="city-name" x={def.pos.x} y={def.pos.y + r + 18} textAnchor="middle">{def.name}</text>
-      <text className="city-sub" x={def.pos.x} y={def.pos.y + r + 32} textAnchor="middle">{f ? `[${f.tag}] ${control.counts[f.id]}/10` : control.level}</text>
+      {(fights > 0 || control.level === 'contested') && <ellipse className="city-ring" cx={x} cy={y} rx={r + 10} ry={(r + 10) * 0.6} stroke={fights ? '#ff4d4d' : '#ffb02e'} />}
+      <g className="city-in">
+        <ellipse className="city-ground" cx={x} cy={y} rx={r} ry={r * 0.52} fill={f?.color ?? '#8bd37a'} />
+        <g transform={`translate(${x} ${y + 3}) scale(${k})`} stroke="#0b0d12" strokeWidth={2.6} strokeLinejoin="round">
+          {houses.map(([hx, h, w, wall]) => (
+            <g key={hx}>
+              <rect x={hx} y={-h} width={w} height={h} fill={wall} />
+              <path d={`M${hx - 2.500} ${-h}l${w / 2 + 2.500}-9 ${w / 2 + 2.500} 9z`} fill={def.isCapital ? '#ffd23f' : '#8a4b6b'} />
+              <path d={`M${hx + 4} ${-h + 7}v4M${hx + w - 4.500} ${-h + 7}v4M${hx + 4} ${-h + 17}v4M${hx + w - 4.500} ${-h + 17}v4`} strokeWidth={3} />
+            </g>
+          ))}
+          {f && <><path d="M24 0v-54" strokeWidth={5} /><path className="city-flag" d="M24-54h26l-6 8 6 8H24z" fill={f.color} /><text x={34} y={-41} textAnchor="middle" fontSize={12} fill="#fff" stroke="none">{control.level === 'full' ? '★' : f.emblem}</text></>}
+        </g>
+      </g>
+      {fights > 0 && <text className="city-fight" x={x + r - 4} y={y - 34} fontSize={30}>⚔️</text>}
+      <text className="city-name" x={x} y={y + r * 0.52 + 19} textAnchor="middle">{def.name}</text>
+      <text className="city-sub" x={x} y={y + r * 0.52 + 34} textAnchor="middle">{f ? `[${f.tag}] ${control.counts[f.id]}/10` : control.level}</text>
     </g>
   );
 }
+
+/** Ground of the four regions: snow, meadow, marsh and desert. */
+const LAND = ['#cfe6f2', '#7fd08a', '#a9b45c', '#e0a463', '#7fd08a'];
+const WAVES = [[60, 306], [230, 312], [430, 304], [560, 314], [720, 306], [900, 312], [496, 90], [502, 210], [494, 420], [500, 540], [30, 605], [560, 606]] as const;
 
 export default function WorldScreen() {
   const router = useRouter();
@@ -127,22 +143,25 @@ export default function WorldScreen() {
             {mine ? <>Only members see this world. Invite friends with the code <b>{mine.code}</b> ({mine.members} {mine.members === 1 ? 'member' : 'members'}). Attacks are always possible, and buildings here earn no points.</>
               : 'The world everybody shares: all teams compete for the same cities.'}
           </p>
-          <svg className="hub-map" viewBox="0 0 1000 620" role="group" aria-label="Map of the world">
-            {regions.map(({ region: r, cities }) => (
+          <div className="hub-map-pan"><svg className="hub-map" viewBox="0 0 1000 620" role="group" aria-label="Map of the world">
+            {regions.map(({ region: r }, i) => <path key={r.id} className="coast" d={coast(r.box, i + 1, 9)} />)}
+            {WAVES.map(([wx, wy]) => <path key={`${wx}-${wy}`} className="sea-wave" style={{ animationDelay: `-${(wx % 5) + 1}s` }} d={`M${wx} ${wy}q9-9 18 0t18 0`} />)}
+            {regions.map(({ region: r, cities }, i) => (
               <g key={r.id}>
-                <rect className="region-box" x={r.box.x} y={r.box.y} width={r.box.w} height={r.box.h} rx={18} />
-                <text className="region-label" x={r.box.x + 18} y={r.box.y + 30}>{r.name}</text>
-                {cities.slice(1).map((c, i) => <line key={c.def.id} className="route" x1={cities[i].def.pos.x} y1={cities[i].def.pos.y} x2={c.def.pos.x} y2={c.def.pos.y} />)}
+                <path className="beach" d={coast(r.box, i + 1)} />
+                <path className="land" d={coast(r.box, i + 1, -13)} fill={LAND[i]} />
+                <text className="region-label" x={r.box.x + 34} y={r.box.y + 46}>{r.name}</text>
+                {cities.slice(1).map((c, k) => { const p = cities[k].def.pos; const q = c.def.pos; return <path key={c.def.id} className="route" d={`M${p.x} ${p.y}Q${(p.x + q.x) / 2} ${(p.y + q.y) / 2 - 38} ${q.x} ${q.y}`} />; })}
               </g>
             ))}
+            {!mine && <g className="map-boat" stroke="#0b0d12" strokeWidth={2.5} strokeLinejoin="round"><path d="M-15 0h30l-6 9H-9z" fill="#a5673f" /><path d="M0 0v-24" /><path d="M2-23q16 6 13 19H2z" fill="#ff5a36" /></g>}
             {regions.flatMap((r) => r.cities).map((c) => <CityNode key={c.def.id} city={c} onOpen={(id) => router.push(`/world/city/${encodeURIComponent(id)}`)} />)}
-          </svg>
+          </svg></div>
           <div className="hub-legend">
+            <span><span aria-hidden="true">🚩</span> Governed: the flag and the ground of the team</span>
             <span><span aria-hidden="true">★</span> Full control (10/10)</span>
-            <span><span aria-hidden="true">✒</span> Team emblem: governed (6 or more)</span>
-            <span><span aria-hidden="true" style={{ color: 'var(--warn)' }}>?</span> Contested</span>
-            <span><span aria-hidden="true">◌</span> Free</span>
-            <span>Large = regional capital</span>
+            <span><span aria-hidden="true" style={{ color: 'var(--warn)' }}>◯</span> Contested</span>
+            <span>Golden roofs = regional capital</span>
           </div>
         </Panel>
 

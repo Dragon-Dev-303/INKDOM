@@ -22,6 +22,7 @@ import { BAND_COLOR, useCardGrid } from './ModeSelect';
 import { TeamChip } from './ModeSetup';
 import { BladeButtons, bladesHere, SpellList } from './SkillList';
 import { WeaponButtons } from './WeaponPicker';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
 /** Stat rows: the real values the simulation uses, with the bar range covering every type. */
@@ -82,6 +83,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
   const special = shown && !mode.blades ? signatureOf(shown.id) : null;
   return (
     <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category], '--team': TEAM_CSS_VAR[team] } as CSSProperties}>
+      <SceneBackdrop />
       <div className={css.inner} ref={gridRef}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← SETUP</button>

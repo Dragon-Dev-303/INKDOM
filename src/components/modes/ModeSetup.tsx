@@ -17,6 +17,7 @@ import { BAND_COLOR, CareerStrip } from './ModeSelect';
 import RoomTypePicker from './RoomTypePicker';
 import { BladeOptions, bladesHere } from './SkillList';
 import { WeaponOptions } from './WeaponPicker';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
 /** Default keys of a scheme in one short line. */
@@ -224,6 +225,7 @@ export default function ModeSetup({ mode, choices, career, onChange, onNext, onB
   }, [onBack]);
   return (
     <div className={css.stage} style={{ '--band': band } as CSSProperties}>
+      <SceneBackdrop />
       <div className={css.inner}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← MODES</button>

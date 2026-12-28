@@ -2,8 +2,11 @@
  * Presentational building blocks for hub screens. No hooks here, so these work in both server
  * and client components.
  */
+import FighterFigure from '@/components/modes/FighterFigure';
+import type { BotTypeId } from '@/game/config/botTypes';
 import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
+import { FEATURE_ICON, GameIcon, Glyph } from '@/components/fx/GameIcon';
 import { getFeature, STATUS_LABELS, type FeatureStatus } from '@/features/registry';
 import type { Rarity } from '@/game/config/shop';
 import type { FactionCard } from '@/meta/types';
@@ -42,7 +45,7 @@ export function HubPage(props: {
         </nav>
       )}
       <header className="hub-page-head">
-        <div className="hub-page-icon" aria-hidden="true">{props.icon ?? f?.icon}</div>
+        <div className="hub-page-icon" aria-hidden="true">{props.icon ? <Glyph icon={props.icon} size={46} /> : f && <GameIcon name={FEATURE_ICON[f.id]} size={46} />}</div>
         <div className="hub-page-titles">
           <h1>
             {props.title ?? f?.title} <StatusBadge status={status} />
@@ -70,7 +73,7 @@ export function Panel(props: {
         <div className="hub-panel-head">
           {props.title && (
             <h2>
-              {props.icon && <span aria-hidden="true">{props.icon} </span>}
+              {props.icon && <Glyph icon={props.icon} />}
               {props.title}
             </h2>
           )}
@@ -152,6 +155,7 @@ export function ErrorNote({ error, code, from }: { error: string; code?: string;
   if (code === 'signed_out') {
     return (
       <div className="hub-empty">
+        <GameIcon name="lock" size={54} />
         <strong>Sign in to use this page</strong>
         <div className="muted small">Your team, rewards and messages belong to your account. Playing works without one.</div>
         <div className="hub-row hub-mt" style={{ justifyContent: 'center' }}>
@@ -174,9 +178,12 @@ export function ResultLine({ result, onClose }: { result: { ok: boolean; text: s
   );
 }
 
+/** Somebody shadow-boxes while there is nothing to show. */
+const WAITING: readonly BotTypeId[] = ['basic', 'heavy', 'medic', 'engineer'];
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="hub-empty">
+      <FighterFigure className="hub-empty-figure" id={null} bot={WAITING[title.length % WAITING.length]} team={title.length % 2 ? 'ATTACKER' : 'DEFENDER'} animate />
       <strong>{title}</strong>
       {children && <div className="muted small">{children}</div>}
     </div>

@@ -6,6 +6,7 @@ import { services } from '@/services';
 import { rankOf } from '@/meta/team';
 import { BUILDING_ARCHETYPES, worldOf, WONDERS, type WonderType } from '@/meta/world';
 import { viewCity, type AttackState } from '@/meta/view';
+import { BuildingArt } from '@/components/fx/BuildingArt';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fmtNum, fmtRelative } from './format';
 import { useAction } from './hooks';
@@ -83,15 +84,13 @@ export default function CityScreen({ id }: { id: string }) {
 
       <div className="hub-section-title"><h2>Buildings</h2></div>
       <div className="hub-buildings">
-        {city.buildings.map((b, i) => {
+        {city.buildings.map((b) => {
           const arch = BUILDING_ARCHETYPES[b.def.archetype];
           return (
             <Link key={b.def.id} href={`/world/building/${encodeURIComponent(b.def.id)}`} className="hub-card hub-building" style={{ '--fc': b.owner?.color ?? '#475569' } as CSSProperties}>
-              <span className="hub-row spread">
-                <span className="hub-card-icon" aria-hidden="true">{arch.icon}</span>
-                <span className="hub-building-floors" aria-label={`${b.def.floors} floors`}>{Array.from({ length: b.def.floors }, (_, k) => <span key={k} />)}</span>
-              </span>
-              <strong style={{ fontSize: 14 }}>#{i + 1} {b.def.name}</strong>
+              <span className="hub-building-art"><BuildingArt kind={b.def.archetype} floors={b.def.floors} color={b.owner?.color ?? null} emblem={b.owner?.emblem} fight={!!b.siege} /></span>
+              <span className="hub-card-title">{b.def.name}</span>
+              <span className="muted small">{arch.label} · {b.def.floors} floors</span>
               {b.owner && <FactionBadge faction={b.owner} full />}
               <Meter label="Defence" value={b.rating} tone={b.rating > 60 ? 'good' : 'accent'} />
               {b.siege ? <Chip tone="bad">⚔ Siege {b.siege.status === 'playing' ? 'running' : 'starting'}</Chip> : <AttackChip attack={b.attack} now={d.now} />}

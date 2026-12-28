@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { getCharacter } from '@/game/config/characters';
-import { COSMETICS, SLOT_LABELS } from '@/game/config/shop';
+import { useMemo } from 'react';
+import FighterFigure from '@/components/modes/FighterFigure';
+import { COSMETICS, resolveLoadout, SLOT_LABELS } from '@/game/config/shop';
 import { levelProgress, loadCareer } from '@/game/career';
 import { MAPS } from '@/game/level/maps';
 import { getMode } from '@/game/modes/registry';
@@ -13,7 +15,6 @@ import { badgesOf, myMatch } from '@/meta/profile';
 import type { MeData } from '@/meta/types';
 import { fmtDate, fmtDuration, fmtNum, fmtRelative } from './format';
 import { useMounted, useNow, useService } from './hooks';
-import { StickFigure } from './StickFigure';
 import { Chip, Empty, ErrorNote, FactionBadge, HubPage, Loading, Meter, Panel, RarityChip, Stat } from './ui';
 
 export default function ProfileScreen() {
@@ -48,13 +49,15 @@ function Profile({ me }: { me: MeData }) {
   const s = me.stats;
   const l = levelProgress(s?.xp ?? 0);
   const boss = getCharacter(me.boss?.character);
+  const look = account.loadout;
+  const cosmetics = useMemo(() => resolveLoadout(look), [look]);
   const owned = COSMETICS.filter((c) => account.owned?.includes(c.id));
   const on = Object.values(account.loadout ?? {});
   const badges = badgesOf(me);
   return (
     <>
       <div className="hub-banner" style={{ ['--fc' as string]: me.team?.color ?? 'var(--attacker)' }}>
-        <div className="hub-avatar"><StickFigure className="hub-boss-figure" pose="cheer" accent={boss?.color ?? 'var(--accent)'} label="Your boss" /></div>
+        <div className="hub-avatar"><FighterFigure id={boss?.id ?? 'commander'} team="ATTACKER" cosmetics={cosmetics} animate cheer /></div>
         <div style={{ flex: 1, minWidth: 200 }}>
           <h2>{me.name}</h2>
           <div className="hub-row" style={{ gap: 8, margin: '4px 0 10px' }}>

@@ -11,7 +11,7 @@ The admin panel lives at **`/admin`**. Use it to run the live game: players, wal
    - `ADMIN_API_TOKEN`: see §2.
    - `GAME_SERVER_ADMIN_URL`: optional. Defaults to `NEXT_PUBLIC_GAME_SERVER_URL` with `wss://host/ws` rewritten to `https://host`.
 3. **Sign in** with a listed email. The email **must be confirmed**: unconfirmed accounts are never admins, even when listed.
-4. Open `/admin`. An **Admin** entry appears in the sidebar under *System*, but only for admins.
+4. Open `/admin`. An **Admin** entry appears behind the **Menu** button under *System*, but only for admins.
 
 Non-admins and signed-out visitors get the normal 404 page at `/admin`, and `/api/admin/*` answers 401 or 404.
 

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import FighterFigure from '@/components/modes/FighterFigure';
 import { services } from '@/services';
 import { currentSeason, rewardText } from './EventsScreen';
 import { fmtDate, fmtNum, fmtRelative } from './format';
@@ -10,6 +11,21 @@ import { Tabs } from './Tabs';
 import { Empty, ErrorNote, FactionBadge, HubPage, Loading } from './ui';
 
 const medal = (n: number) => (n <= 3 ? ['🥇', '🥈', '🥉'][n - 1] : n);
+
+/** The best three on their steps: second, first, third. */
+function Podium({ list }: { list: { name: string; value: string }[] }) {
+  return (
+    <div className="podium" aria-hidden="true">
+      {[1, 0, 2].map((i) => (
+        <div key={i} className="podium-place">
+          {list[i] && <FighterFigure id={(['commander', 'warrior', 'tank'] as const)[i]} team={i === 0 ? 'ATTACKER' : 'DEFENDER'} animate cheer />}
+          {list[i] && <span className="podium-name">{list[i].name} <small>{list[i].value}</small></span>}
+          <span className="podium-step">{i + 1}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function LeaderboardScreen() {
   const now = useNow();
@@ -41,6 +57,7 @@ export default function LeaderboardScreen() {
           <Tabs<'players' | 'teams'> label="Rankings" value={tab} onChange={setTab} tabs={[{ id: 'players', label: 'Players' }, { id: 'teams', label: 'Teams' }]}>
             {res.status === 'loading' ? <Loading /> : tab === 'players' ? (
               res.data.players.length === 0 ? <Empty title="Nobody is ranked yet">Play an <Link href="/online">online match</Link> and be the first.</Empty> : (
+                <><Podium list={res.data.players.slice(0, 3).map((p) => ({ name: p.name, value: `${fmtNum(p.rating)}` }))} />
                 <div className="hub-table-wrap"><table className="hub-table">
                   <thead><tr><th className="num">#</th><th>Player</th><th className="hub-hide-sm">Team</th><th className="num">Rating</th><th className="num">Wins</th><th className="num hub-hide-sm">Losses</th><th className="num hub-hide-sm">Flags taken</th></tr></thead>
                   <tbody>{res.data.players.map((p) => (
@@ -50,10 +67,11 @@ export default function LeaderboardScreen() {
                       <td className="num">{fmtNum(p.rating)}</td><td className="num">{p.wins}</td><td className="num hub-hide-sm">{p.losses}</td><td className="num hub-hide-sm">{p.captures}</td>
                     </tr>
                   ))}</tbody>
-                </table></div>
+                </table></div></>
               )
             ) : res.data.teams.length === 0 ? <Empty title="No teams yet"><Link href="/team">Create the first one</Link></Empty> : (
               <>
+                <Podium list={res.data.teams.slice(0, 3).map((t) => ({ name: factions.find((f) => f.id === t.id)?.name ?? '…', value: `${fmtNum(t.points)}` }))} />
                 <div className="hub-table-wrap"><table className="hub-table">
                   <thead><tr><th className="num">#</th><th>Team</th><th className="num">Points</th><th className="num">Buildings</th><th className="num hub-hide-sm">Cities</th><th className="num hub-hide-sm">Sieges won</th><th className="num hub-hide-sm">Defended</th></tr></thead>
                   <tbody>{res.data.teams.map((t, i) => (

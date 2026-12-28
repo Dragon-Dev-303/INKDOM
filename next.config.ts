@@ -13,6 +13,8 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // Development only: without this, other computers get 403 for fonts and live reload.
   allowedDevOrigins: ownAddresses(),
+  // The film and the loading picture are large and rarely change: a returning player has them at once.
+  headers: async () => [{ source: "/intro/:file", headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=2592000" }] }],
 };
 
 export default nextConfig;

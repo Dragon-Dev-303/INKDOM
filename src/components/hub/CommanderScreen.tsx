@@ -1,5 +1,6 @@
 'use client';
 
+import ModeArt from '@/components/fx/ModeArt';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { recordMatch } from '@/game/career';
@@ -35,6 +36,7 @@ export default function CommanderScreen() {
     <HubPage featureId="commander">
       {battle ? <Battle battle={battle} onLeave={() => setBattle(null)} /> : (
         <Panel title="New battle" icon="🗺">
+          <div className={`hub-warroom ${side === 'ATTACKER' ? 'attack' : 'defend'}`}><ModeArt key={side} scene={side === 'ATTACKER' ? 'siege' : 'alliance'} /></div>
           <p>You do not fight yourself: two bosses with three bots each follow your orders. You see the enemies they see.</p>
           <div className="hub-row" style={{ alignItems: 'flex-end' }}>
             <div className="hub-field"><label htmlFor="cmd-map">Building</label><select id="cmd-map" className="hub-select" value={map} onChange={(e) => setMap(e.target.value as MapId)}>{SIEGE_MAPS.map((m) => <option key={m} value={m}>{MAPS[m].name}</option>)}</select></div>

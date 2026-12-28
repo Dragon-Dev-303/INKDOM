@@ -1,5 +1,6 @@
 'use client';
 
+import ModeArt from '@/components/fx/ModeArt';
 import { bladeFor } from '@/game/combat/blades';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -259,7 +260,7 @@ export default function OnlineScreen() {
           <div className={css.modes} role="radiogroup" aria-label="Game mode">
             {ONLINE_MODES.map((m) => (
               <button key={m.id} type="button" role="radio" aria-checked={m.id === mode.id} className={css.modeBtn} onClick={() => setModeId(m.id)}>
-                <span className={css.modeGlyph} aria-hidden>{m.glyph}</span>
+                <span className={css.modeArt} aria-hidden><ModeArt scene={m.id} /></span>
                 <span><b>{m.title}</b><br /><span className="small muted">{rules.closedModes.includes(m.id) ? 'Closed at the moment' : layoutLabel(m)}</span></span>
               </button>
             ))}
