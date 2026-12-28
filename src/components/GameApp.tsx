@@ -28,6 +28,7 @@ import FighterSelect from './modes/FighterSelect';
 import ModeResults, { type RewardInfo } from './modes/ModeResults';
 import ModeSelect from './modes/ModeSelect';
 import ModeSetup from './modes/ModeSetup';
+import { bladesHere } from './modes/SkillList';
 import SquadSelect, { hasSquads } from './modes/SquadSelect';
 import ToolSelect from './modes/ToolSelect';
 import { FeedbackScreen, HomeScreen, HowToScreen, PauseMenu, SettingsScreen } from './screens';
@@ -170,8 +171,8 @@ export default function GameApp() {
     }
   };
   /** Training and matches between CPUs have no shop. */
-  const hasShop = (choices.objective !== 'TRAINING' && choices.slots.some((s) => s.controller === 'HUMAN')) && choices?.objective !== 'ROUNDS';
-  const battle = () => startMatch(drawFighters(buildConfig(mode, choices)));
+  const hasShop = (choices.objective !== 'TRAINING' && choices.slots.some((s) => s.controller === 'HUMAN')) && choices?.objective !== 'ROUNDS' && !mode.blades;
+  const battle = () => startMatch(drawFighters(buildConfig(mode, choices, bladesHere())));
 
   const onMatchOver = useCallback((r: MatchResults, l: MatchLogPayload | null) => {
     const cfg = configRef.current;
@@ -229,7 +230,7 @@ export default function GameApp() {
     setChoicesByMode((m) => ({ ...m, [resultMode.id]: swapped }));
     // Same fighters as the last battle, random draws included.
     const drawn = [...config.players.slice(half), ...config.players.slice(0, half)];
-    const next = buildConfig(resultMode, { ...swapped, slots: swapped.slots.map((s, i) => ({ ...s, character: drawn[i]?.character, style: drawn[i]?.style, squad: drawn[i]?.squad, tools: s.controller === 'HUMAN' ? s.tools : undefined })) });
+    const next = buildConfig(resultMode, { ...swapped, slots: swapped.slots.map((s, i) => ({ ...s, character: drawn[i]?.character, style: drawn[i]?.style, squad: drawn[i]?.squad, tools: s.controller === 'HUMAN' ? s.tools : undefined })) }, bladesHere());
     startMatch(drawFighters(next));
   };
   const canSwap = new Set(slotTeams(choices.teamCount, choices.slotsPerTeam)).size === 2 && config.mode === modeId;

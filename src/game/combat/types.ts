@@ -125,6 +125,8 @@ export interface MoveDef {
   prop?: boolean;
   /** Thrown from the hand in an arc (shop tools and bot throwables). */
   tool?: boolean;
+  /** Skill of a blade (combat/blades.ts): no ammunition, and its numbers count as they are. */
+  skill?: boolean;
   /** Forward travel in units spread over the startup frames (lunges). Negative = backwards. */
   dash?: number;
   stunt?: Stunt;

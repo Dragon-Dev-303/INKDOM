@@ -1,3 +1,4 @@
+import { allowedBlades } from '../combat/blades';
 import { getRoomType, weaponAllowed } from '../config/rooms';
 import { STYLE_IDS, type StyleId } from '../config/styles';
 import { GUN_IDS, getWeapon, gunOf, magOf, MELEE_IDS } from '../config/weapons';
@@ -25,6 +26,8 @@ export function gearItem(n: number): GearItem | null {
 /** Is this item offered in the room of this match? */
 export function gearAllowed(state: MatchState, n: number): boolean {
   const it = gearItem(n);
+  const { blades } = state.config.rules;
+  if (blades) return it?.weapon !== undefined && allowedBlades(blades).includes(it.weapon);
   return !!it && (it.style !== undefined || weaponAllowed(getRoomType(state.config.rules.room), it.weapon));
 }
 
@@ -70,7 +73,7 @@ const LONG_GUNS = GUN_IDS.filter((g) => ['pistol', 'smg', 'rifle', 'shotgun', 's
 /** Computer bosses change too: a gun for distance, something heavy (or a loaded magazine) up close. */
 export function cpuGear(state: MatchState): number[] {
   const orders: number[] = [];
-  if (state.config.rules.objective === 'TRAINING') return orders;
+  if (state.config.rules.objective === 'TRAINING' || state.config.rules.blades) return orders;
   const room = getRoomType(state.config.rules.room);
   if (room.weapons !== 'all' && room.weapons !== 'gun') return orders;
   for (const f of state.fighters) {

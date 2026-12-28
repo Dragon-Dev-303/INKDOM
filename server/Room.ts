@@ -43,7 +43,11 @@ const LEFT = 1;
 /** People who may look on at one match. */
 const MAX_WATCHERS = 40;
 
-export interface RoomOptions extends RunnerOptions { forfeitAfterMs?: number }
+export interface RoomOptions extends RunnerOptions {
+  forfeitAfterMs?: number;
+  /** Test servers at home: every blade may be used in Blade Masters. The internet server leaves this off. */
+  allBlades?: boolean;
+}
 
 export type RoomError = { code: ErrorCode; message: string };
 
@@ -406,7 +410,7 @@ export class Room {
       this.broadcast({ t: 'error', code: 'bad_settings', message: `Cannot start: ${errors.join(', ')}` });
       return;
     }
-    const config = drawFighters(buildConfig(this.mode, choices));
+    const config = drawFighters(buildConfig(this.mode, choices, this.opts.allBlades ? 'ALL' : 'DEFAULT'));
     this.runner?.stop();
     let n = 0;
     this.slots = this.seats.map((s) => (this.settings.noBots && !s ? -1 : n++));

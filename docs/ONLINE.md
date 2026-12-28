@@ -53,9 +53,9 @@ Choose a region near your players. The latency badge in a match shows round-trip
 | `PORT` | Listen port (default 3001) |
 | `ALLOWED_ORIGINS` | Comma list of web origins allowed to connect (empty = any; set it in production) |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Verify players' sign-in tokens, read usernames, save `online_matches` |
-| `ALLOW_GUESTS` | `true` lets players join without an account: development and home-network games, not the internet server |
+| `ALLOW_GUESTS` | `true` lets players join without an account: development and home-network games, not the internet server. Also allows every blade in Blade Masters |
 | `SNAPSHOT_HZ` | `30` (default) or `60` (home network) updates per second |
-| `LAN_URL` | Address shown in invites; set by `scripts/lan.mjs` |
+| `LAN_URL` | Address shown in invites; set by `scripts/lan.mjs`. Also allows every blade in Blade Masters |
 
 ## How it behaves
 

@@ -103,6 +103,25 @@ Works for a player who has the keyboard to themselves (solo and online), in ever
 
 A freely aimed shot to the head counts double. Pressing the weapon key (**I**) goes back to automatic aiming. Settings → "Mouse aiming" turns it off.
 
+## Mounted guns (Bridge War)
+A gun stands inside each building at both of its bridges. Only that building's team can use it, one player at a time.
+
+| Key | What it does |
+|---|---|
+| **G** beside the gun | Take the gun; **G** again lets go |
+| **J** (or hold the left mouse button) | Fire |
+| **W / S** or the mouse | Aim up and down |
+| Jump, dodge or step back | Let go of the gun |
+
+It overheats when you fire for too long, and works again once it has cooled. A hit that knocks you down takes you off the gun.
+
+## Blade Masters
+Only blades: the combat knife, the katana and the electric knife. **J, K, L, I, U and O** are six different skills for each blade; the fighter select lists them. After a hit you can go straight into another skill.
+
+**Tap L** for its skill, **hold L** to block. Some skills cost energy or stamina.
+
+On your computer and on the home network all three blades can be used. On the internet site everybody has the combat knife.
+
 ## Showdown (rounds)
 One life a round; the last team standing wins it.
 

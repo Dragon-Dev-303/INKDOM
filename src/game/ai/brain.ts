@@ -16,6 +16,8 @@ import type { BaseWeapon } from '../config/arsenal';
 import { getWeapon, gunOf } from '../config/weapons';
 import { inRounds } from '../sim/arms';
 import { muzzleY } from '../sim/shots';
+import { bladeRange, chooseSkill } from './bladeFight';
+import { gunnerInput } from './gunner';
 import { preferredRange, usableRoutines, type Routine } from './routines';
 import {
   AIM_STEPS, EMPTY_INPUT, type AiLevel, type BotMemory, type DummyBehavior, type Fighter, type FloorId, type GameEvent, type InputFrame,
@@ -444,6 +446,8 @@ function think(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent
   if (tick < mem.duckUntil && f.mode === 'GROUND') { if (!nearDescent(level, f)) input.down = true; return input; }
   if (tick < mem.blockUntil) { input.block = true; input.down = mem.blockLow; return input; }
 
+  if (gunnerInput(state, level, f, input)) { mem.fsm = 'ATTACK'; resetStuck(mem, tick); return input; }
+
   const decide = tick >= mem.nextDecisionTick;
   if (decide) mem.nextDecisionTick = tick + AI.decisionInterval;
 
@@ -622,14 +626,21 @@ function fightInput(
     moveAlong(f, f.pos.x < (x0 + x1) / 2 ? 1 : -1, input, level);
     return input;
   }
-  const desired = preferredRange(f);
+  const blades = !!state.config.rules.blades;
+  // Blades: some skills cross the gap, so an opening may come before the feet get there.
+  if (blades && decide && f.facing === towards && f.mode === 'GROUND' && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack * (dist > 2 ? 0.35 : 1)) {
+    const skill = chooseSkill(state, f, dist);
+    if (skill === 'L') { mem.blockUntil = tick + 3; mem.blockLow = false; input.block = true; return input; }
+    if (skill) { startRoutine(mem, f, { buttons: [...skill], weight: 1 }, input); return input; }
+  }
+  const desired = blades ? bladeRange(f) : preferredRange(f);
   if (dist > desired + 0.25) {
     moveAlong(f, towards, input, level);
     return input;
   }
   if (f.facing !== towards) { pressFacing(towards, input); return input; }
 
-  if (decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
+  if (!blades && decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
     const routine = chooseRoutine(state, f, dist);
     if (routine) startRoutine(mem, f, routine, input);
   }

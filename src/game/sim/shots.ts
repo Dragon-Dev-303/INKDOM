@@ -49,8 +49,9 @@ export function aimAngle(state: MatchState, f: Fighter, range: number, m?: MoveD
 /** Called when a gun move starts: lock the aim and use a round. */
 export function beginShot(state: MatchState, f: Fighter, m: MoveDef): void {
   if (!m.shot) return;
-  f.aim = aimAngle(state, f, m.shot.range * (m.prop || m.tool ? 1 : gunOf(f.weapon)?.range ?? 1), m);
+  f.aim = aimAngle(state, f, m.shot.range * (m.prop || m.tool || m.skill ? 1 : gunOf(f.weapon)?.range ?? 1), m);
   if (m.prop) { f.aim += TUNING.objects.lift; return; }
+  if (m.skill) return;
   if (state.tick < (walletOf(state, f)?.ammoUntil ?? 0)) return;
   f.ammo = Math.max(0, f.ammo - (m.shot.rounds ?? 1) * (baseOf(f.weapon) === 'SMG' ? BURST : 1));
   const gun = gunOf(f.weapon);
@@ -69,7 +70,7 @@ export function tickReload(f: Fighter, tick: number): void {
 
 function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[], free = false): void {
   const d = m.shot!;
-  const own = m.prop || m.tool ? null : gunOf(f.weapon);
+  const own = m.prop || m.tool || m.skill ? null : gunOf(f.weapon);
   const pellets = own ? pelletsOf(f.weapon, m) : d.pellets;
   const range = d.range * (own?.range ?? 1);
   // Running and jumping make free fire less exact.

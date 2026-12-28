@@ -1,5 +1,6 @@
 'use client';
 
+import { skillsOf } from '@/game/combat/blades';
 import { useEffect, useRef } from 'react';
 import { getMove, MOVES, moveTotal } from '@/game/combat/moves';
 import { getBotType, type BotTypeId } from '@/game/config/botTypes';
@@ -43,7 +44,7 @@ export default function FighterFigure({ id, bot, team, weapon = 'FISTS', style, 
     if (!canvas || !ctx) return;
     const def = getCharacter(id);
     // Armed: show what the weapon does; bare hands: the type's signature move.
-    const move = (style && style !== 'street' ? getMove(getStyle(style).showMove) : null) ?? MOVES.find((m) => m.trigger?.button === 'W' && weapon !== 'FISTS' && m.requires?.weapons?.includes(weapon)) ?? (def ? getMove(def.showMove) : null);
+    const move = (style && style !== 'street' ? getMove(getStyle(style).showMove) : null) ?? skillsOf(weapon)?.P ?? MOVES.find((m) => m.trigger?.button === 'W' && weapon !== 'FISTS' && m.requires?.weapons?.includes(weapon)) ?? (def ? getMove(def.showMove) : null);
     const total = move ? moveTotal(move) : 0;
     const look = def ?? (bot ? getBotType(bot) : null);
     const front = look ? teamColor(PALETTES.standard, team) : '#4b5563';

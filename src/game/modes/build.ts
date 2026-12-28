@@ -2,13 +2,14 @@ import { MAX_PLAYERS } from './size';
 import { DEFAULT_SQUAD, drawSquad, isSquad } from '../config/botTypes';
 import { CHARACTER_IDS, isCharacterId } from '../config/characters';
 import { isStyleId, STYLE_IDS } from '../config/styles';
-import { isRoomTypeId } from '../config/rooms';
+import { allowedBlades, bladeFor, BLADES } from '../combat/blades';
+import { getRoomType, isRoomTypeId, ROOM_TYPE_IDS, weaponAllowed, type RoomTypeId } from '../config/rooms';
 import { drawLoadout, isLoadout } from '../config/tools';
 import { PREP } from '../config/traps';
 import { getLevel } from '../level/maps';
 import {
   AI_LEVELS, ARMS_RULES, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
-  type MapId, type MatchConfig, type ObjectiveKind, type Team, type WeaponId,
+  type BladeRule, type MapId, type MatchConfig, type ObjectiveKind, type Team, type WeaponId,
 } from '../sim/types';
 import { getMode } from './registry';
 import type { ModeChoices, ModeDef, SlotChoice } from './types';
@@ -63,6 +64,9 @@ export function suggestedTimer(mode: ModeDef, map: MapId, objective: ObjectiveKi
   return timed.find((d) => d >= want) ?? timed[timed.length - 1] ?? mode.defaultDuration;
 }
 
+/** Room types a mode cannot use: blades need a room where blades may be carried. */
+export const roomsWithout = (mode: ModeDef): RoomTypeId[] => (mode.blades ? ROOM_TYPE_IDS.filter((id) => !BLADES.every((w) => weaponAllowed(getRoomType(id), w))) : []);
+
 export interface ModeOptions {
   objectives: ObjectiveKind[];
   maps: MapId[];
@@ -116,7 +120,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
   const info = OBJECTIVE_INFO[objective];
   const suggested = suggestedTimer(mode, opts.maps[0], objective);
   const human = (i: number) => i === 0 || (mode.playersOnly && i % slotsPerTeam === 0);
-  const scoreDefault = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
+  const scoreDefault = mode.id === 'custom' || !mode.scoreLimits.length ? info.defaultScore : mode.defaultScore;
   return {
     map: opts.maps[0],
     room: 'classic',
@@ -130,7 +134,7 @@ export function defaultChoices(mode: ModeDef): ModeChoices {
     scoreLimit: opts.scoreLimits.length ? (opts.scoreLimits.includes(scoreDefault) ? scoreDefault : opts.scoreLimits[0]) : 0,
     ai: 'NORMAL',
     dummy: mode.dummies?.[0] ?? 'IDLE',
-    slots: Array.from({ length: n }, (_, i) => (human(i) ? { controller: 'HUMAN', weapon: 'PISTOL' } : cpuSlot(i))),
+    slots: Array.from({ length: n }, (_, i) => (human(i) ? { controller: 'HUMAN', weapon: mode.blades ? BLADES[0] : 'PISTOL' } : cpuSlot(i))),
   };
 }
 
@@ -164,11 +168,11 @@ export function normalizeChoices(mode: ModeDef, input: Partial<ModeChoices>, max
   for (const s of slots) if (s.controller === 'HUMAN' && ++humans > maxHumans) s.controller = 'CPU';
   if (humans === 0 && mode.humans.min > 0) slots[0].controller = 'HUMAN';
   const info = OBJECTIVE_INFO[objective];
-  const scoreFallback = mode.id === 'custom' ? info.defaultScore : mode.defaultScore;
+  const scoreFallback = mode.id === 'custom' || !mode.scoreLimits.length ? info.defaultScore : mode.defaultScore;
   const map = pick(input.map, o.maps, d.map);
   return {
     map,
-    room: isRoomTypeId(input.room) ? input.room : 'classic',
+    room: isRoomTypeId(input.room) && !roomsWithout(mode).includes(input.room) ? input.room : 'classic',
     objective,
     teamCount,
     slotsPerTeam,
@@ -192,7 +196,7 @@ export function validateChoices(mode: ModeDef, c: ModeChoices, opts: { online?: 
   if (!o.slotsPerTeam.includes(c.slotsPerTeam)) errors.push(`slots per team ${c.slotsPerTeam} not offered`);
   if (!o.bots.includes(c.bots)) errors.push(`bots ${c.bots} not offered`);
   if (!MAP_IDS.includes(c.map) || !o.maps.includes(c.map)) errors.push(`map ${c.map} not available`);
-  if (!isRoomTypeId(c.room)) errors.push(`room type ${String(c.room)} not available`);
+  if (!isRoomTypeId(c.room) || roomsWithout(mode).includes(c.room)) errors.push(`room type ${String(c.room)} not available`);
   if (!o.durations.includes(c.timerSeconds)) errors.push(`duration ${c.timerSeconds} not offered`);
   if (o.scoreLimits.length ? !o.scoreLimits.includes(c.scoreLimit) : c.scoreLimit !== 0) errors.push(`score limit ${c.scoreLimit} not offered`);
   if (!ARMS_RULES.includes(c.arms)) errors.push(`weapons rule ${String(c.arms)} not offered`);
@@ -218,11 +222,31 @@ const playedTeams = (c: ModeChoices): number => {
   return new Set(teams.filter((_, i) => c.slots[i]?.controller === 'HUMAN')).size;
 };
 
-/** The MatchConfig the simulation runs. */
-export function buildConfig(mode: ModeDef, c: ModeChoices): MatchConfig {
-  const config = configOf(mode, c);
+/**
+ * The MatchConfig the simulation runs. `blades` = which blades may be used in the blades mode; the
+ * standard knife only, unless the caller knows this is a test at home (local game or LAN server).
+ */
+export function buildConfig(mode: ModeDef, c: ModeChoices, blades: BladeRule = 'DEFAULT'): MatchConfig {
+  const config = mode.blades ? bladesOnly(configOf(mode, c), blades) : configOf(mode, c);
   // No bots: seats nobody took are not in the match at all (order of the others kept).
   return c.noBots ? { ...config, players: config.players.filter((p) => p.controller === 'HUMAN') } : config;
+}
+
+/** The blade of a slot: the one chosen, or for the CPU another one in every slot. */
+export function slotBlade(blades: BladeRule, s: Pick<SlotChoice, 'controller' | 'weapon'>, i: number): WeaponId {
+  const pool = allowedBlades(blades);
+  return s.controller === 'CPU' && !BLADES.includes(s.weapon) ? pool[i % pool.length] : bladeFor(blades, s.weapon);
+}
+
+/** No guns, tools or fighting methods. */
+function bladesOnly(config: MatchConfig, blades: BladeRule): MatchConfig {
+  return {
+    ...config,
+    rules: { ...config.rules, blades },
+    players: config.players.map((p, i) => ({
+      ...p, style: undefined, tools: undefined, weapon: slotBlade(blades, p, i),
+    })),
+  };
 }
 
 function configOf(mode: ModeDef, c: ModeChoices): MatchConfig {
@@ -276,7 +300,7 @@ export function drawFighters(config: MatchConfig, random: () => number = Math.ra
     }),
   };
   // CPU bosses also bring a fighting method and tools from the shop.
-  return { ...drawn, players: drawn.players.map((p) => (training || p.controller !== 'CPU' ? p : {
+  return { ...drawn, players: drawn.players.map((p) => (training || config.rules.blades || p.controller !== 'CPU' ? p : {
     ...p,
     style: p.style ?? STYLE_IDS[Math.min(STYLE_IDS.length - 1, Math.floor(random() * STYLE_IDS.length))],
     tools: p.tools ?? drawLoadout(random, config.rules.objective, p.team),

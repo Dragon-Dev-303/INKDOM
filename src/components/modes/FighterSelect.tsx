@@ -8,13 +8,14 @@ import { DEFAULT_BINDINGS } from '@/game/config/controls';
 import { getStyle, STYLES, type StyleId } from '@/game/config/styles';
 import { getRoomType, roomWeapon } from '@/game/config/rooms';
 import { TUNING } from '@/game/config/tuning';
-import { slotTeams } from '@/game/modes/build';
+import { slotBlade, slotTeams } from '@/game/modes/build';
 import type { ModeChoices, ModeDef } from '@/game/modes/types';
 import type { WeaponId } from '@/game/sim/types';
 import { TEAM_CSS_VAR } from '@/game/sim/teams';
 import FighterFigure from './FighterFigure';
 import { BAND_COLOR, useCardGrid } from './ModeSelect';
 import { TeamChip } from './ModeSetup';
+import { BladeButtons, bladesHere } from './SkillList';
 import { WeaponButtons } from './WeaponPicker';
 import css from './modes.module.css';
 
@@ -52,7 +53,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
   const training = choices.objective === 'TRAINING';
   const blankName = training && slot.controller === 'CPU' ? 'Plain dummy' : 'Random';
   const slotName = (i: number) => (choices.slots[i].controller === 'HUMAN' ? `P${humans.indexOf(i) + 1}` : training ? 'Dummy' : `CPU ${choices.slots.slice(0, i + 1).filter((s) => s.controller === 'CPU').length}`);
-  const style = slot.style ?? (slot.controller === 'HUMAN' ? 'street' : undefined);
+  const style = mode.blades ? undefined : slot.style ?? (slot.controller === 'HUMAN' ? 'street' : undefined);
   const shown = getCharacter(hover === undefined ? slot.character : hover);
 
   const choose = (id: CharacterId | undefined) => {
@@ -67,7 +68,7 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
   };
 
   const room = getRoomType(choices.room);
-  const weapon = roomWeapon(room, slot.weapon);
+  const weapon = mode.blades ? slotBlade(bladesHere(), slot, active) : roomWeapon(room, slot.weapon);
   return (
     <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category], '--team': TEAM_CSS_VAR[team] } as CSSProperties}>
       <div className={css.inner} ref={gridRef}>
@@ -128,13 +129,13 @@ export default function FighterSelect({ mode, choices, nextLabel, onPick, onWeap
           </section>
 
           <section aria-label="Fighters">
-            {choices.objective === 'ROUNDS' ? <p className={css.hint}>{choices.arms === 'RANDOM' ? '🎲 Every round hands out random weapons.' : '💰 You buy your weapons before every round.'}</p> : <WeaponButtons room={room} weapon={weapon} label={slotName(active)} onPick={(w) => onWeapon(active, w)} />}
-            <div className={css.weapons} role="group" aria-label={`Fighting method for ${slotName(active)}`}>
+            {mode.blades ? <BladeButtons rule={bladesHere()} weapon={weapon} label={slotName(active)} onPick={(w) => onWeapon(active, w)} /> : choices.objective === 'ROUNDS' ? <p className={css.hint}>{choices.arms === 'RANDOM' ? '🎲 Every round hands out random weapons.' : '💰 You buy your weapons before every round.'}</p> : <WeaponButtons room={room} weapon={weapon} label={slotName(active)} onPick={(w) => onWeapon(active, w)} />}
+            {!mode.blades && <div className={css.weapons} role="group" aria-label={`Fighting method for ${slotName(active)}`}>
               {STYLES.map((s) => (
                 <button key={s.id} type="button" className={css.miniBtn} aria-pressed={style === s.id} title={s.blurb} onClick={() => onStyle(active, s.id)}>{s.icon} {s.name}</button>
               ))}
               <span className={css.hint}>{style ? `${getStyle(style).blurb}${styleMoves(style)}` : 'Fighting method: drawn when the battle starts.'}</span>
-            </div>
+            </div>}
             <div className={css.fighters} onMouseLeave={() => setHover(undefined)}>
               {CHARACTERS.map((c) => (
                 <button

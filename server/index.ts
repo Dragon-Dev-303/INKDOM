@@ -25,7 +25,7 @@ if (!process.env.SUPABASE_SECRET_KEY) {
 async function main() {
   const rules = await loadRules().catch(() => null) ?? undefined;
   const server = await startGameServer({
-    port, origins, lanUrl: process.env.LAN_URL || undefined, snapshotEvery: process.env.SNAPSHOT_HZ === '60' ? 1 : undefined, auth: supabaseAuthenticator({ allowGuests }), store: supabaseMatchStore, adminToken, rules,
+    port, origins, lanUrl: process.env.LAN_URL || undefined, snapshotEvery: process.env.SNAPSHOT_HZ === '60' ? 1 : undefined, allBlades: allowGuests || !!process.env.LAN_URL, auth: supabaseAuthenticator({ allowGuests }), store: supabaseMatchStore, adminToken, rules,
   });
   const shutdown = async () => {
     console.log('[game] shutting down');

@@ -27,11 +27,11 @@ export function tempoOf(w: WeaponId): number {
 /** Length of a move in the hands of its user. */
 export function moveTicks(w: WeaponId, m: MoveDef): number {
   const { startup, active, recovery } = m.frames;
-  return startup + active + (m.category === 'weapon' && !m.stunt && !m.prop && !m.tool ? Math.round(recovery * tempoOf(w)) : recovery);
+  return startup + active + (m.category === 'weapon' && !m.stunt && !m.prop && !m.tool && !m.skill ? Math.round(recovery * tempoOf(w)) : recovery);
 }
 
 /** Reach of a strike relative to the move. */
-export const reachOf = (w: WeaponId, m: MoveDef): number => (m.category === 'weapon' && !m.shot ? getWeapon(w).melee?.reach ?? 1 : 1);
+export const reachOf = (w: WeaponId, m: MoveDef): number => (m.category === 'weapon' && !m.shot && !m.skill ? getWeapon(w).melee?.reach ?? 1 : 1);
 
 export const pelletsOf = (w: WeaponId, m: MoveDef): number => (m.shot!.pellets > 1 ? getWeapon(w).gun?.pellets ?? m.shot!.pellets : m.shot!.pellets);
 

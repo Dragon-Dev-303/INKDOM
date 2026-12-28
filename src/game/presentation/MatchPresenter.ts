@@ -108,7 +108,7 @@ export class MatchPresenter {
           const m = getMove(e.attack);
           if (m?.shot) break; // the shot itself makes the noise
           const heavy = !!m && (m.category === 'weapon' || m.category === 'heavy' || m.category === 'special' || m.hit.damage >= 11);
-          this.sfx.play(heavy ? 'swingHeavy' : 'swingLight');
+          this.sfx.play(e.attack.startsWith('volt') ? 'zap' : heavy ? 'swingHeavy' : 'swingLight');
           break;
         }
         case 'DODGE': this.sfx.play('jump'); break;
@@ -131,11 +131,20 @@ export class MatchPresenter {
         case 'SHOT': {
           const f = state.fighters[e.fighter];
           if (!f) break;
+          if (e.move === 'mount_gun') { this.fx.muzzle(e.x, e.y, f.facing, e.aim, false); this.sfx.play('gunRapid'); break; }
+          if (getMove(e.move)?.skill) { this.sfx.play(e.move.startsWith('volt') ? 'zap' : 'swingHeavy'); break; }
           if (getMove(e.move)?.prop) { this.sfx.play('swingHeavy'); break; }
           const reach = ((baseOf(f.weapon) === 'PISTOL' ? 0.62 : 0.4) + getWeapon(f.weapon).length) * f.scale;
           this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, !/^(pistol|smg)/.test(e.move));
           this.sfx.play((getWeapon(f.weapon).cls === 'rifle' && !f.aiming ? 'gunRapid' : undefined) ?? SHOT_SOUND[e.move] ?? SHOT_SOUND[BASE_SHOT[baseOf(f.weapon)] ?? ''] ?? 'gunLight');
           if (f.ammo === 0 && f.isBoss && !getMove(e.move)?.shot?.every) this.fx.text(f.pos.x, f.pos.y + 2.9, 'RELOADING', '#cbd5e1');
+          break;
+        }
+        case 'MOUNT': {
+          const f = state.fighters[e.fighter];
+          if (!f || state.config.players[f.playerIndex]?.controller !== 'HUMAN') break;
+          if (e.action === 'HOT') this.fx.text(f.pos.x, f.pos.y + 2.9, 'OVERHEATED', '#f87171');
+          this.sfx.play(e.action === 'ON' ? 'command' : 'doorLocked');
           break;
         }
         case 'SHIELD':

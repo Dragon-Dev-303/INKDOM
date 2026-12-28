@@ -165,8 +165,8 @@ Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the 
 
 | Category | Modes | Objective |
 |---|---|---|
-| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Showdown | Deathmatch: KOs score, score limit or leader at time-out. Showdown: rounds with one life, money and weapons |
-| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War | Rooftop flag hold; flag runs; zone control; big-squad war score |
+| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Showdown, Blade Masters | Deathmatch: KOs score, score limit or leader at time-out. Showdown: rounds with one life, money and weapons |
+| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War, Bridge War | Rooftop flag hold; flag runs; zone control; big-squad war score |
 | Practice & Custom | Player vs AI, Training Mode, Custom Battle Room | Difficulty choice; dummies with no timer; every setting open |
 
 | Part | Where |

@@ -17,7 +17,7 @@ import type { MatchResults } from '../sim/match';
 import type { GameEvent, MatchConfig, PlayerSlot, Team, WeaponId } from '../sim/types';
 import { ARMS_RULES, AI_LEVELS, DUMMY_BEHAVIORS, MAP_IDS, OBJECTIVES, WEAPON_IDS } from '../sim/types';
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 /** Server simulation rate and snapshot rate. */
 export const SIM_HZ = 60;
 export const SNAPSHOT_EVERY_TICKS = 2; // 30 Hz
@@ -168,8 +168,8 @@ export interface EncodedState {
   m: number[];
   /** One numeric array per fighter, see FIGHTER_FIELDS in codec.ts. */
   f: number[][];
-  /** Objective state: team scores, squad orders per slot, CTF flags, territory zones, siege doors, reserves, added bots [owner, type], building damage, wallets, trap time, trap points and choice per player, traps, drones, gear of the bosses [fighter, weapon, method], round [number, phase, ticks left, winner], weapons per player in round matches. */
-  o?: { sc: number[]; sq: number[]; fl?: number[][]; zn?: number[][]; dr?: number[][]; sh?: number[][]; rs?: number[][]; ad?: number[][]; pt?: number[][]; wl?: number[][]; pp?: number[]; pq?: number[][]; tr?: number[][]; dn?: number[][]; gr?: number[][]; rd?: number[]; rw?: number[][] };
+  /** Objective state: team scores, squad orders per slot, CTF flags, territory zones, siege doors, reserves, added bots [owner, type], building damage, wallets, trap time, trap points and choice per player, traps, drones, gear of the bosses [fighter, weapon, method], round [number, phase, ticks left, winner], weapons per player in round matches, mounted guns. */
+  o?: { sc: number[]; sq: number[]; fl?: number[][]; zn?: number[][]; dr?: number[][]; sh?: number[][]; rs?: number[][]; ad?: number[][]; pt?: number[][]; wl?: number[][]; pp?: number[]; pq?: number[][]; tr?: number[][]; dn?: number[][]; gr?: number[][]; rd?: number[]; rw?: number[][]; mg?: number[][] };
 }
 
 // ---------------- validation (server side) ----------------

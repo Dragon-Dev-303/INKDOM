@@ -35,6 +35,12 @@ export default function MapPreview({ level = BUILDING, objective = 'SIEGE', team
       {(L.platforms ?? []).map((s, i) => (
         <rect key={`f${i}`} x={X(s.x0)} y={Y(s.y1)} width={s.x1 - s.x0} height={s.y1 - s.y0} fill="#94a3b8" />
       ))}
+      {(L.guns ?? []).map((g) => (
+        <g key={g.name} stroke={TEAM_FILL[g.team]} strokeWidth={0.4}>
+          <line x1={X(g.x)} y1={Y(g.floor * 4)} x2={X(g.x)} y2={Y(g.floor * 4 + 1.2)} />
+          <line x1={X(g.x)} y1={Y(g.floor * 4 + 1.2)} x2={X(g.x + g.dir * 1.6)} y2={Y(g.floor * 4 + 1.2)} />
+        </g>
+      ))}
       {L.stairs.map((s) => (
         <line key={s.id} x1={X(s.foot.x)} y1={Y(s.foot.y)} x2={X(s.top.x)} y2={Y(s.top.y)} stroke="#9CA3AF" strokeWidth={0.25} />
       ))}

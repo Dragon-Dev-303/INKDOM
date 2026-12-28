@@ -1,3 +1,4 @@
+import { allowedBlades } from '../combat/blades';
 import { getRoomType, weaponAllowed } from '../config/rooms';
 import { getStyle, STYLE_IDS } from '../config/styles';
 import { getWeapon, GUN_IDS, MELEE_IDS } from '../config/weapons';
@@ -29,6 +30,7 @@ export class GearPanel {
 
   /** Rows on offer in this room. */
   static rows(state: MatchState): GearRow[] {
+    if (state.config.rules.blades) return ['melee'];
     const room = getRoomType(state.config.rules.room);
     const rows: GearRow[] = ['method'];
     if (weaponAllowed(room, MELEE_IDS[0])) rows.push('melee');
@@ -37,7 +39,9 @@ export class GearPanel {
     return rows;
   }
 
-  private static items(row: GearRow): number[] {
+  private static items(state: MatchState, row: GearRow): number[] {
+    const { blades } = state.config.rules;
+    if (blades) return allowedBlades(blades).map(gearOfWeapon);
     if (row === 'method') return STYLE_IDS.map(gearOfStyle);
     if (row === 'hands') return [gearOfWeapon('FISTS')];
     return (row === 'melee' ? MELEE_IDS : GUN_IDS).map((w) => gearOfWeapon(w));
@@ -63,7 +67,7 @@ export class GearPanel {
     return GearPanel.rows(state).map((row) => {
       const kind = getWeapon(now.weapon).kind;
       const active = row === 'method' || (row === 'hands' ? kind === 'unarmed' : row === kind);
-      const g = row === 'method' ? now.style : active ? gearOfWeapon(now.weapon) : this.last[row] ?? GearPanel.items(row)[0];
+      const g = row === 'method' ? now.style : active ? gearOfWeapon(now.weapon) : this.last[row] ?? GearPanel.items(state, row)[0];
       const it = gearItem(g)!;
       const def = it.weapon !== undefined ? getWeapon(it.weapon) : getStyle(it.style);
       return { row, name: ROW_NAMES[row], item: row === 'hands' ? 'nothing' : def.name, icon: def.icon, active };
@@ -94,7 +98,7 @@ export class GearPanel {
     const now = this.held(state, f);
     const kind = getWeapon(now.weapon).kind;
     if (kind === 'melee' || kind === 'gun') this.last[kind] = gearOfWeapon(now.weapon);
-    const items = GearPanel.items(row);
+    const items = GearPanel.items(state, row);
     const current = row === 'method' ? now.style : gearOfWeapon(now.weapon);
     const at = items.indexOf(current);
     // Coming from another row: first the item held there before.

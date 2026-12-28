@@ -184,7 +184,7 @@ export const ARSENAL = [
   knife('KUNAI', 'Kunai', '🥷', 'SHORT_SWORD', 250, 0.38, [1, 0.7, 0.58], { shape: 'leaf', metal: '#475569', grip: '#7f1d1d' }, 'Silent, unlike you.'),
   knife('STILETTO', 'Stiletto', '👠', 'SHORT_SWORD', 300, 0.5, [1.1, 0.82, 0.7], { shape: 'needle', metal: '#f1f5f9', grip: '#111827' }, 'Thin, sharp and Italian.'),
   knife('BONE_KNIFE', 'Bone knife', '🦴', 'SHORT_SWORD', 150, 0.44, [1, 0.74, 0.74], { shape: 'curved', metal: '#f5f0dc', grip: '#7c4a21' }, 'The dog wants it back.'),
-  knife('LASER_KNIFE', 'Laser knife', '🖊', 'SHORT_SWORD', 800, 0.52, [1.4, 0.82, 0.7], { shape: 'straight', metal: '#f43f5e', grip: '#e2e8f0', accent: '#fb7185' }, 'Also toasts bread.'),
+  knife('LASER_KNIFE', 'Electric knife', '🖊', 'SHORT_SWORD', 800, 0.52, [1.4, 0.82, 0.7], { shape: 'straight', metal: '#f43f5e', grip: '#e2e8f0', accent: '#fb7185' }, 'Also toasts bread.'),
   // ---------------- Swords & spears ----------------
   blade('SHORT_SWORD', 'Sword', '🗡', 'SHORT_SWORD', 500, 0.85, [1, 1, 1], null, 'Slash, backslash and a lunging thrust.'),
   blade('SPEAR', 'Spear', '🔱', 'SPEAR', 600, 1.45, [1, 1, 1], null, 'Longest reach without a trigger.'),

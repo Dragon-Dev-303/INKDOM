@@ -8,7 +8,7 @@
  */
 import { addPlayer, createMatch, predictFighter } from '../sim/match';
 import type { Fighter, GameEvent, InputFrame, MatchPhase, MatchState, PlayerSlot } from '../sim/types';
-import { applyFighter, applyGear, applyOwn, applySnapshot, settle } from './codec';
+import { applyFighter, applyGear, applyGuns, applyOwn, applySnapshot, settle } from './codec';
 import { SIM_HZ, type ServerMsg } from './protocol';
 
 type Start = Extract<ServerMsg, { t: 'start' }>;
@@ -90,6 +90,7 @@ export class OnlineView {
       applyFighter(me, row);
       applyOwn(me, m.own);
       applyGear(this.state, m.s, (id) => id === this.meId);
+      applyGuns(this.state, m.s);
       me.prevPos = { ...me.pos };
       const ack = m.own.v[0] ?? -1;
       this.pending = this.pending.filter((p) => p.seq > ack);

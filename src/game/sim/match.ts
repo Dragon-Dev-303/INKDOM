@@ -6,6 +6,7 @@ import { BURN_FLOOR, getRoomType, roomWeapon, type RoomTypeDef } from '../config
 import { SHOP } from '../config/tools';
 import { PREP } from '../config/traps';
 import { TUNING, secondsToTicks } from '../config/tuning';
+import { bladeFor, canSkill, resolveSkill, skillsOf, TAP_TICKS } from '../combat/blades';
 import { recordPresses, resolveMove } from '../combat/resolver';
 import { floorFromY, topFloor, type LevelDef } from '../level/building';
 import { getLevel } from '../level/maps';
@@ -20,6 +21,7 @@ import { tickObjects, handleObject } from './objects';
 import { isComing, roofDrop, sendFor } from './rides';
 import { fireGuns, predictShot, pullTrigger, stepShots, tickReload } from './shots';
 import { cpuArms, enterRounds, initRounds, roundFrozen, tickRounds, waitingInput } from './rounds';
+import { initMounts, manGun, tickMounts } from './mounts';
 import { facingAt, spawnPoint } from './spawn';
 import { depenetrate, nearDescent, updateLocomotion } from './physics';
 import { cpuGear, tickGear } from './gear';
@@ -175,6 +177,8 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
   const teams = TEAMS.filter((t) => config.players.some((p) => p.team === t));
   const used = teamRecord(0);
   const room = getRoomType(config.rules.room);
+  const { blades } = config.rules;
+  if (blades) for (const p of config.players) p.weapon = bladeFor(blades, p.weapon);
   for (const team of teams) {
     config.players.forEach((slot, pi) => {
       if (slot.team !== team) return;
@@ -221,6 +225,7 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
     parts: [],
     prep: { left: 0, points: [], pick: [] },
     traps: [],
+    guns: [],
     drones: [],
     reserves: config.players.map((p) => ({ left: reservesPerPlayer(config), readyTick: 0, pick: p.squad?.[3] ?? DEFAULT_SQUAD[3] })),
     wallets: [],
@@ -234,6 +239,7 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
   initDoors(state, level);
   state.parts = initParts(state, level);
   initPrep(state, level);
+  state.guns = initMounts(state, level);
   initRounds(state);
   for (const f of fighters) {
     const at = siegeEntry(state, level, f, true);
@@ -251,6 +257,8 @@ export function createMatch(input: MatchConfig | LegacyMatchConfig, seed: number
 export function addPlayer(state: MatchState, slot: PlayerSlot, level: LevelDef = getLevel(state.config.map), events: GameEvent[] = []): Fighter {
   const player = state.config.players.length;
   const room = getRoomType(state.config.rules.room);
+  const { blades } = state.config.rules;
+  if (blades) slot = { ...slot, weapon: bladeFor(blades, slot.weapon) };
   state.config.players.push({ ...slot, bots: 0, late: true });
   state.squads.push({ command: 'FOLLOW', anchors: {} });
   state.reserves.push({ left: 0, readyTick: 0, pick: DEFAULT_SQUAD[3] });
@@ -452,12 +460,19 @@ function applyInput(state: MatchState, f: Fighter, input: InputFrame, events: Ga
   f.buffer.jump = Math.max(0, f.buffer.jump - 1);
   if (input.jumpPressed) f.buffer.jump = B;
 
-  if (f.action === 'BLOCK' && !input.block) { f.action = 'NONE'; f.actionTick = 0; }
+  const skills = state.config.rules.blades ? skillsOf(f.weapon) : null;
+  if (f.action === 'BLOCK' && !input.block) {
+    // Blades: the block key only tapped is a skill.
+    const tapped = !!skills && f.actionTick <= TAP_TICKS && f.mode === 'GROUND';
+    f.action = 'NONE';
+    f.actionTick = 0;
+    if (tapped && canSkill(f, skills.L)) { f.crouching = false; startMove(state, f, skills.L, events); return; }
+  }
 
   // Chains and chord upgrades happen during an attack.
   if (f.action === 'ATTACK') {
-    const d = resolveMove(f, state.tick, false);
-    if (d) startMove(state, f, d.move, events);
+    const next = skills ? resolveSkill(f, state.tick, false) : resolveMove(f, state.tick, false)?.move;
+    if (next) startMove(state, f, next, events);
     return;
   }
 
@@ -495,10 +510,10 @@ function applyInput(state: MatchState, f: Fighter, input: InputFrame, events: Ga
   if (f.mode === 'LADDER') return;
   const attack = input.punchPressed || input.kickPressed || input.heavyPressed || input.weaponPressed || input.specialPressed;
   if ((input.grabPressed || f.carry >= 0) && handleObject(state, level, f, input.grabPressed, attack, events)) return;
-  const d = resolveMove(f, state.tick, true);
-  if (d) {
+  const next = skills ? resolveSkill(f, state.tick, true) : resolveMove(f, state.tick, true)?.move;
+  if (next) {
     f.crouching = false;
-    startMove(state, f, d.move, events);
+    startMove(state, f, next, events);
   }
 }
 
@@ -509,7 +524,9 @@ function stepFighter(state: MatchState, f: Fighter, input: InputFrame, level: Le
   f.repairing = false;
   if (f.hitstop > 0) { f.hitstop--; return; }
   advanceAction(state, f, level, events);
-  if (isAlive(f)) applyInput(state, f, input, events, level);
+  const manning = isAlive(f) && playing && manGun(state, level, f, input, events, real);
+  if (manning) input = EMPTY_INPUT;
+  if (isAlive(f) && !manning) applyInput(state, f, input, events, level);
   stepStunt(state, f);
   let move = isAlive(f) ? input : EMPTY_INPUT;
   const spot = input.repair && playing && isAlive(f) && !input.jumpPressed ? repairSpot(state, level, f) : null;
@@ -643,6 +660,7 @@ export function stepMatch(
   if (playing) {
     fireGuns(state, events);
     resolveHits(state, events, level);
+    tickMounts(state, events);
     tickTraps(state, level, events);
     stepShots(state, level, events);
     healAllies(state);

@@ -220,8 +220,8 @@ export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
 /** Training dummies: stand still, hold block, or fight back (easy AI). */
 export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
 export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
-export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag';
-export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag'];
+export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag' | 'bridges';
+export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag', 'bridges'];
 export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
 
 /** One player: a boss (human or CPU) plus its squad of bots. */
@@ -243,6 +243,8 @@ export interface PlayerSlot {
   late?: boolean;
 }
 
+export type BladeRule = 'ALL' | 'DEFAULT';
+
 export interface MatchRules {
   objective: ObjectiveKind;
   /** Match length; 0 = unlimited. */
@@ -262,6 +264,8 @@ export interface MatchRules {
   room?: RoomTypeId;
   /** Round matches (sim/rounds.ts): where the weapons come from. `timerSeconds` = length of one round. */
   arms?: ArmsRule;
+  /** Blades only (combat/blades.ts): every blade may be used, or just the standard knife. */
+  blades?: BladeRule;
 }
 
 export interface MatchConfig {
@@ -369,6 +373,20 @@ export interface Trap {
   readyAt: number;
 }
 
+/** A mounted gun (geometry: level.guns, same index). */
+export interface MountState {
+  /** Fighter id of the gunner, or -1. */
+  user: number;
+  /** Barrel angle, up = positive. */
+  aim: number;
+  /** 0 = cold, 1 = overheated; `hot` = it has to cool down before it fires again. */
+  heat: number;
+  hot: boolean;
+  /** Earliest tick of the next shot, and until when a tapped key keeps firing. */
+  shotAt: number;
+  burstUntil: number;
+}
+
 /** Trap time: ticks left, and trap points and the chosen trap per player slot. */
 export interface PrepState { left: number; points: number[]; pick: number[] }
 
@@ -403,6 +421,8 @@ export interface MatchState {
   parts: number[];
   prep: PrepState;
   traps: Trap[];
+  /** Mounted guns of the map. */
+  guns: MountState[];
   /** Scout drones per player slot (attackers, during trap time). */
   drones: { x: number; y: number; up: boolean }[];
   /** Reinforcements per player slot. */
@@ -443,6 +463,7 @@ export type GameEvent =
   | { type: 'TOPPLE'; part: number; x: number; y: number }
   | { type: 'REPAIRED'; by: number; door: number; x: number; y: number }
   | { type: 'TOOL'; player: number; tool: number; action: 'BUY' | 'USE' | 'DENIED' }
+  | { type: 'MOUNT'; fighter: number; action: 'ON' | 'OFF' | 'HOT' }
   | { type: 'GEAR'; fighter: number; gear: number }
   /** A hit stopped by a carried shield, or the hit that broke it. */
   | { type: 'SHIELD'; victim: number; broken: boolean; x: number; y: number }

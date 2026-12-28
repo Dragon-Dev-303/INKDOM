@@ -108,6 +108,7 @@ const BODY: readonly GroupSpec[] = [
   { scale: 1 }, // gear
   { scale: 1, rate: { 2: -1 } }, // rounds
   { scale: 1 }, // weapons per player in round matches
+  { scale: [1, 1000, 1000, 1, 1, 1] }, // mounted guns
   { scale: FIGHTER_SCALE, rate: { 9: 1 }, first: [0, 23, 2, 9, 19, 1, 3] }, // fighters
 ];
 const OWN: readonly GroupSpec[] = [
@@ -187,14 +188,14 @@ function readGroups(r: Reader, specs: readonly GroupSpec[], was: readonly number
 const bodyRows = (s: EncodedState): number[][][] => {
   const o = s.o ?? { sc: [], sq: [] };
   const one = (r: number[] | undefined) => (r?.length ? [r] : []);
-  return [[s.m], one(o.sc), one(o.sq), o.fl ?? [], o.zn ?? [], o.dr ?? [], o.sh ?? [], o.rs ?? [], o.ad ?? [], o.pt ?? [], o.wl ?? [], one(o.pp), o.pq ?? [], o.tr ?? [], o.dn ?? [], o.gr ?? [], one(o.rd), o.rw ?? [], s.f]
+  return [[s.m], one(o.sc), one(o.sq), o.fl ?? [], o.zn ?? [], o.dr ?? [], o.sh ?? [], o.rs ?? [], o.ad ?? [], o.pt ?? [], o.wl ?? [], one(o.pp), o.pq ?? [], o.tr ?? [], o.dn ?? [], o.gr ?? [], one(o.rd), o.rw ?? [], o.mg ?? [], s.f]
     .map((rows, i) => quantize(BODY[i], rows));
 };
 const real = (g: GroupSpec, rows: number[][]) => rows.map((r) => r.map((v, i) => v / scaleOf(g, i)));
 
 function toState(rows: number[][][]): EncodedState {
-  const [m, sc, sq, fl, zn, dr, sh, rs, ad, pt, wl, pp, pq, tr, dn, gr, rd, rw, f] = rows.map((r, i) => real(BODY[i], r));
-  return { m: m[0] ?? [], f, o: { sc: sc[0] ?? [], sq: sq[0] ?? [], fl, zn, dr, sh, rs, ad, pt, wl, pp: pp[0], pq, tr, dn, gr, rd: rd[0], rw } };
+  const [m, sc, sq, fl, zn, dr, sh, rs, ad, pt, wl, pp, pq, tr, dn, gr, rd, rw, mg, f] = rows.map((r, i) => real(BODY[i], r));
+  return { m: m[0] ?? [], f, o: { sc: sc[0] ?? [], sq: sq[0] ?? [], fl, zn, dr, sh, rs, ad, pt, wl, pp: pp[0], pq, tr, dn, gr, rd: rd[0], rw, mg } };
 }
 
 const short = (_: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);

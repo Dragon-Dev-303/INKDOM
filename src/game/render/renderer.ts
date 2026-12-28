@@ -20,6 +20,9 @@ import { openSlabs, solidView } from '../sim/floors';
 import { inPrep, trapSpot } from '../sim/traps';
 import { slabPart } from '../sim/damage';
 import { grabSpot, kindOf } from '../sim/objects';
+import { mountNear, mountOf } from '../sim/mounts';
+import { drawMount, drawSkillShot, skillColors } from './mountArt';
+import { canSkill, SKILL_KEYS, skillsOf } from '../combat/blades';
 import { entrance, helicopter, roofDrop, truck } from '../sim/rides';
 import { getStyle } from '../config/styles';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
@@ -304,6 +307,7 @@ export class Renderer {
     this.drawObjective(state, opt);
     this.drawRides(state, opt);
     this.drawTraps(state, opt);
+    this.drawMounts(state, opt);
     const order = [...state.fighters].sort((a, b) => Number(isAlive(a)) - Number(isAlive(b)) || Number(a.isBoss) - Number(b.isBoss));
     this.drawProps(fx, opt.now);
     for (const f of order) {
@@ -319,6 +323,7 @@ export class Renderer {
     this.drawDrones(state, opt);
     this.drawRepairs(state, opt);
     this.drawGrabHints(state, opt);
+    this.drawMountHints(state, opt);
     this.drawFx(fx);
     this.drawRoomFront(state, opt);
     if (opt.debug) this.drawDebug(state);
@@ -445,6 +450,18 @@ export class Renderer {
       this.line({ x: l.x - 0.25, y: l.y0 }, { x: l.x - 0.25, y: l.y1 + (l.inside ? 0.25 : 0.8) }, 0.06, COLORS.ladder);
       this.line({ x: l.x + 0.25, y: l.y0 }, { x: l.x + 0.25, y: l.y1 + (l.inside ? 0.25 : 0.8) }, 0.06, COLORS.ladder);
       for (let y = l.y0 + 0.3; y <= l.y1 + (l.inside ? 0.1 : 0.6); y += 0.4) this.line({ x: l.x - 0.25, y }, { x: l.x + 0.25, y }, 0.05, COLORS.ladder);
+    }
+    // Thin platforms over the bridges, hung from cables.
+    for (const p of L.platforms ?? []) {
+      for (const x of [p.x0 + 0.2, p.x1 - 0.2]) this.line({ x, y: p.y1 }, { x, y: p.y1 > 8 ? 13.4 : 7.7 }, 0.04, '#475569');
+      this.rect(p.x0, p.y0, p.x1, p.y1, '#64748b');
+      this.rect(p.x0, p.y1 - 0.08, p.x1, p.y1, '#cbd5e1');
+    }
+    // Bridge railings.
+    if (L.guns) for (const y of [4, 8]) {
+      const x1 = -L.building.x1;
+      for (let x = -x1; x <= x1 + 0.01; x += x1 / 4) this.line({ x, y }, { x, y: y + 0.75 }, 0.05, '#475569');
+      this.line({ x: -x1, y: y + 0.75 }, { x: x1, y: y + 0.75 }, 0.06, '#475569');
     }
     // Doors and window frames.
     this.drawGates(state);
@@ -631,6 +648,43 @@ export class Renderer {
       ctx.globalAlpha = 0.35 + 0.15 * Math.sin(opt.now / 160);
       drawTrap(b, kind, at, this.level.floors[f.floor].y, { ready: true, hurt: 0, dir: f.facing, now: opt.now });
       ctx.restore();
+    }
+  }
+
+  private drawMounts(state: MatchState, opt: RenderOptions) {
+    const b = this.brush();
+    state.guns.forEach((g, i) => {
+      const d = this.level.guns![i];
+      drawMount(b, d, this.level.floors[d.floor].y, g, teamColor(opt.palette, d.team), state.tick);
+    });
+  }
+
+  /** At a mounted gun: which key takes it, how to use it, and how hot it is. */
+  private drawMountHints(state: MatchState, opt: RenderOptions) {
+    if (!state.guns.length || state.phase !== 'PLAYING') return;
+    const ctx = this.ctx;
+    for (const f of state.fighters) {
+      if (!f.isBoss || !isAlive(f) || state.config.players[f.playerIndex]?.controller !== 'HUMAN') continue;
+      if (opt.you !== undefined && opt.you !== f.playerIndex) continue;
+      const labels = opt.controlHints ? opt.controlHints[f.playerIndex] : (f.playerIndex === 0 ? CONTROL_LABELS.p1 : CONTROL_LABELS.p2);
+      const held = mountOf(state, f);
+      if (!labels || (held < 0 && mountNear(state, this.level, f) < 0)) continue;
+      const y = f.pos.y;
+      const x = f.pos.x;
+      if (held >= 0) {
+        const g = state.guns[held];
+        this.rect(x - 0.7, y - 0.24, x + 0.7, y - 0.06, 'rgba(0,0,0,0.75)');
+        this.rect(x - 0.66, y - 0.2, x - 0.66 + 1.32 * g.heat, y - 0.1, g.hot ? '#ef4444' : g.heat > 0.7 ? '#f97316' : '#38bdf8');
+      }
+      ctx.font = `800 ${Math.max(11, 0.32 * this.scale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000';
+      ctx.fillStyle = '#fde68a';
+      const text = held < 0 ? `[${labels.grab}] use the gun` : state.guns[held].hot ? 'TOO HOT, wait' : `[${labels.punch}] fire · [${labels.jumpClimb.split(' / ')[0]}/${labels.down.split(' / ')[0]}] aim · [${labels.grab}] leave`;
+      ctx.strokeText(text, this.sx(x), this.sy(y - 0.5));
+      ctx.fillText(text, this.sx(x), this.sy(y - 0.5));
     }
   }
 
@@ -1135,6 +1189,9 @@ export class Renderer {
     else if (weak && !gunOf(f.weapon) && f.action === 'NONE' && f.mode === 'GROUND' && Math.abs(f.vel.x) > 1.5) target = panicArms(target, state.tick);
     const usingObject = f.carry >= 0 || (f.action === 'ATTACK' && !!getMove(f.moveId)?.prop);
     if (f.carry >= 0 && f.action !== 'ATTACK') target = { ...target, aF: 2.9, eF: 0.35, aB: 2.9, eB: 0.35, wpn: 0 };
+    // Both hands on the grips of a mounted gun.
+    const manned = mountOf(state, f);
+    if (manned >= 0) { const up = state.guns[manned].aim; target = { ...target, torso: 0.12, aF: 1.15 - up * 0.5, eF: 0.35, aB: 1.05 - up * 0.5, eB: 0.4, hF: 0.35, kF: 0.25, hB: -0.35, kB: 0.1 }; }
     let pose = this.blendedPose(f, target, state.tick);
     const body = this.bodyWeight(state, f, mem, pose, steps);
     pose = body.pose;
@@ -1143,8 +1200,8 @@ export class Renderer {
     const down = f.action === 'DEAD' || f.action === 'KNOCKDOWN';
     const move = f.action === 'ATTACK' ? getMove(f.moveId) : null;
     // Repairing: the weapon is put away for a hammer.
-    const holding = f.action !== 'DEAD' && !f.repairing && !usingObject;
-    if (!down && f.action !== 'HITSTUN' && !f.repairing && !usingObject && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
+    const holding = f.action !== 'DEAD' && !f.repairing && !usingObject && manned < 0;
+    if (!down && f.action !== 'HITSTUN' && !f.repairing && !usingObject && manned < 0 && f.mode !== 'LADDER' && !cheering) gripWithBothHands(j, f.weapon, f.scale);
     const gun = gunOf(f.weapon);
     if (gun) {
       const m = f.action === 'ATTACK' ? getMove(f.moveId) : null;
@@ -1489,6 +1546,7 @@ export class Renderer {
     mem.arc = mem.arc.filter((q) => state.tick - q.tick < 9);
     const arc = mem.arc;
     if (arc.length < 2) { if (!m) mem.move = ''; return; }
+    const glow = skillColors(mem.move);
     const strong = !!m && (m.hit.damage >= 11 || m.category === 'special');
     const ctx = this.ctx;
     ctx.save();
@@ -1496,7 +1554,8 @@ export class Renderer {
     for (let i = 1; i < arc.length; i++) {
       const fresh = 1 - (state.tick - arc[i].tick) / 9;
       ctx.globalAlpha = 0.7 * fresh;
-      this.line(arc[i - 1], arc[i], (strong ? 0.2 : 0.12) * fresh * (0.4 + (0.6 * i) / arc.length), strong ? '#fdba74' : '#ffffff');
+      this.line(arc[i - 1], arc[i], (strong ? 0.2 : 0.12) * fresh * (0.4 + (0.6 * i) / arc.length), glow ? glow[1] : strong ? '#fdba74' : '#ffffff');
+      if (glow) this.line(arc[i - 1], arc[i], 0.07 * fresh, glow[0]);
     }
     ctx.restore();
   }
@@ -1554,7 +1613,9 @@ export class Renderer {
         this.line({ x, y }, { x: x + Math.cos(state.tick * 0.4) * 0.2, y: y + Math.sin(state.tick * 0.4) * 0.2 }, 0.07, flash ? '#38bdf8' : '#facc15');
         continue;
       }
-      const muzzle = owner ? ((getWeapon(owner.weapon).cls === 'pistol' ? 0.62 : 0.4) + getWeapon(owner.weapon).length) * owner.scale : 0;
+      if (skillColors(s.move)) { drawSkillShot(this.brush(), s.move, x, y, s.vx, s.vy, state.tick + alpha); continue; }
+      const mounted = s.move === 'mount_gun';
+      const muzzle = mounted ? 0 : owner ? ((getWeapon(owner.weapon).cls === 'pistol' ? 0.62 : 0.4) + getWeapon(owner.weapon).length) * owner.scale : 0;
       // Still inside the barrel.
       const gone = owner ? Math.hypot(x - owner.pos.x, y - muzzleY(owner)) : 0;
       if (owner && gone < muzzle) continue;
@@ -1566,7 +1627,7 @@ export class Renderer {
       const sniper = s.move === 'sniper_shot';
       const tail = sniper ? 0.06 : 0.028;
       // The trail starts at the muzzle, never behind the shooter.
-      const flown = owner ? (gone - muzzle) / Math.max(1, Math.hypot(s.vx, s.vy)) : tail;
+      const flown = mounted ? tail : owner ? (gone - muzzle) / Math.max(1, Math.hypot(s.vx, s.vy)) : tail;
       const back = Math.min(tail, flown);
       const from = { x: x - s.vx * back, y: y - s.vy * back };
       ctx.globalAlpha = 0.45;
@@ -2442,6 +2503,40 @@ export class Renderer {
     ctx.fillText(`[${L.nextTool}] next trap · [${L.useTool}] set it here, or take one back · doors are open to you`, px + fs * 0.8, py + fs * 6.35, pw - fs * 1.6);
   }
 
+  /** Blade Masters: the six skills with their keys; grey = not enough stamina or energy. */
+  private skillBar(f: Fighter, set: NonNullable<ReturnType<typeof skillsOf>>, side: 0 | 1, fs: number, L: ReturnType<typeof controlLabels>, up: number) {
+    const ctx = this.ctx;
+    const key = { P: L.punch, K: L.kick, L: L.block, W: L.weapon, H: L.heavy, S: L.special };
+    const w = Math.min(fs * 7.2, (this.w * 0.48 - 24) / SKILL_KEYS.length);
+    const h = fs * 2.3;
+    const x0 = side === 0 ? 12 : this.w - 12 - w * SKILL_KEYS.length;
+    const y = this.h - fs * up - h;
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    SKILL_KEYS.forEach((k, i) => {
+      const m = set[k];
+      const x = x0 + i * w;
+      const ready = canSkill(f, m);
+      ctx.globalAlpha = ready ? 1 : 0.5;
+      ctx.fillStyle = f.moveId === m.id ? 'rgba(251,191,36,0.55)' : 'rgba(10,13,22,0.82)';
+      roundRect(ctx, x + 2, y, w - 4, h, 6);
+      ctx.fill();
+      const need = m.cost?.energy ?? 0;
+      if (need) {
+        ctx.fillStyle = ready ? '#fbbf24' : '#a16207';
+        ctx.fillRect(x + 6, y + h - 4, (w - 12) * Math.min(1, f.energy / need), 2.5);
+      }
+      ctx.fillStyle = ready ? '#fde68a' : '#9ca3af';
+      ctx.font = `900 ${fs * 0.9}px system-ui, sans-serif`;
+      ctx.fillText(key[k], x + w / 2, y + h * 0.32, w - 8);
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `600 ${fs * 0.66}px system-ui, sans-serif`;
+      ctx.fillText(m.name, x + w / 2, y + h * 0.7, w - 8);
+    });
+    ctx.restore();
+  }
+
   private playerFooter(state: MatchState, player: number, side: 0 | 1, fs: number, opt: RenderOptions) {
     const ctx = this.ctx;
     const boss = state.fighters.find((f) => f.isBoss && f.playerIndex === player);
@@ -2463,7 +2558,9 @@ export class Renderer {
     const main = ctrl === 'CPU'
       ? `CPU · ${teamLabel(state, boss.team, this.names)}${squadText} · ${weapon}`
       : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''}${boss.style && boss.style !== 'street' ? ` · ${getStyle(boss.style).name.toUpperCase()}` : ''} · ${weapon}${L ? ` · [${L.gear}] ${state.rounds ? 'next weapon' : 'change gear'}` : ''}`;
-    const hint = !L ? '' : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.punch}+${L.kick} flip over · ${L.block} block · ${L.dodge} dodge${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
+    const blade = state.config.rules.blades ? skillsOf(boss.weapon) : null;
+    if (blade && L && ctrl === 'HUMAN') this.skillBar(boss, blade, side, fs, L, opt.showHints ? 3.6 : 2.6);
+    const hint = !L ? '' : blade ? `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · hold ${L.block} block, tap it for the skill · ${L.dodge} dodge · after a hit press another skill at once` : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.punch}+${L.kick} flip over · ${L.block} block · ${L.dodge} dodge${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
     const x = side === 0 ? 12 : this.w - 12;
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;

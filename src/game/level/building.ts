@@ -62,6 +62,9 @@ export interface GateDef {
   hp: number;
 }
 
+/** A gun on a stand that a player of `team` can man. */
+export interface MountDef { name: string; team: Team; x: number; floor: FloorId; dir: 1 | -1 }
+
 /** A territory control point (INKDOM_Game_Modes_Plan.md §4.4). */
 export interface ZoneDef { id: string; name: string; rect: AABB; floor: FloorId }
 
@@ -106,6 +109,8 @@ export interface LevelDef {
   slabs?: SlabDef[];
   /** Thin platforms: jump up through them, stand on top, drop through with down + jump. */
   platforms?: AABB[];
+  /** Mounted guns (sim/mounts.ts): each looks along `dir` and belongs to one team. */
+  guns?: MountDef[];
   /** No storeys: floors are just the heights one can stand at, and there is no way-finding for bots. */
   freeform?: boolean;
   pockets: AABB[];

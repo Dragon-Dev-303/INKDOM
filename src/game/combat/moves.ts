@@ -5,6 +5,7 @@
  * hand-authored clips. Add a move by adding an entry here (and optional chain edges).
  */
 import { SHOP } from '../config/tools';
+import { BLADE_MOVES } from './bladeMoves';
 import { ARMED_MOVES } from './armedMoves';
 import { STUNT_MOVES } from './stuntMoves';
 import type { WeaponId } from '../sim/types';
@@ -585,9 +586,16 @@ export const TOOL_MOVES: readonly MoveDef[] = [
     hit: { damage: 4, height: 'mid', reach: 8, yBand: MID, knockback: 0.8, hitstun: 8, hitstop: 1, stagger: 0.3 },
     shot: { pellets: 1, speed: 24, range: 9, spread: 0, recoil: 0 },
   },
+  // Mounted guns (sim/mounts.ts).
+  {
+    id: 'mount_gun', name: 'Mounted gun', category: 'weapon', clip: 'object_throw', source: AUTHORED, description: 'Shot by a mounted gun.',
+    trigger: null, frames: { startup: 1, active: 1, recovery: 1 },
+    hit: { damage: 4.5, height: 'mid', reach: 20, yBand: MID, knockback: 2.4, hitstun: 8, hitstop: 1, stagger: 0.3 },
+    shot: { pellets: 1, speed: 30, range: 24, spread: 0.02, recoil: 0 },
+  },
 ];
 
-export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES].map((m) => [m.id, m]));
+export const MOVE_BY_ID: Readonly<Record<string, MoveDef>> = Object.fromEntries([...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES, ...BLADE_MOVES].map((m) => [m.id, m]));
 
 export function getMove(id: string | null | undefined): MoveDef | null {
   return id ? MOVE_BY_ID[id] ?? null : null;
