@@ -1,5 +1,6 @@
 import { allowedBlades } from '../combat/blades';
-import { getRoomType, weaponAllowed } from '../config/rooms';
+import { mayUse } from '../config/limits';
+import { getRoomType } from '../config/rooms';
 import { STYLE_IDS, type StyleId } from '../config/styles';
 import { GUN_IDS, getWeapon, gunOf, magOf, MELEE_IDS } from '../config/weapons';
 import { inRounds } from './arms';
@@ -23,14 +24,14 @@ export function gearItem(n: number): GearItem | null {
   return n <= WEAPON_IDS.length ? { weapon: WEAPON_IDS[n - 1] } : { style: STYLE_IDS[n - 1 - WEAPON_IDS.length] };
 }
 
-/** Is this item offered in the room of this match? */
-export function gearAllowed(state: MatchState, n: number): boolean {
+/** Is this item offered in the room of this match, and to this type of fighter? */
+export function gearAllowed(state: MatchState, n: number, f?: Fighter): boolean {
   // Stories hand out the weapons.
   if (state.config.rules.objective === 'STORY') return false;
   const it = gearItem(n);
   const { blades } = state.config.rules;
   if (blades) return it?.weapon !== undefined && allowedBlades(blades).includes(it.weapon);
-  return !!it && (it.style !== undefined || weaponAllowed(getRoomType(state.config.rules.room), it.weapon));
+  return !!it && (it.style !== undefined || mayUse(f?.character, getRoomType(state.config.rules.room), it.weapon));
 }
 
 /** An order is forgotten when it could not be carried out for this long. */
@@ -53,8 +54,8 @@ export function tickGear(state: MatchState, orders: readonly number[], events: G
     const order = orders[f.id] ?? 0;
     const wanted = order > 0 ? gearItem(order)?.weapon : undefined;
     // Round matches: only what you own, or can pay for now.
-    const mine = !wanted || !inRounds(state) || (gearAllowed(state, order) && orderWeapon(state, f.playerIndex, wanted, events));
-    if (order > 0 && mine && gearAllowed(state, order)) { f.wantGear = order; f.wantUntil = state.tick + PATIENCE_TICKS; }
+    const mine = !wanted || !inRounds(state) || (gearAllowed(state, order, f) && orderWeapon(state, f.playerIndex, wanted, events));
+    if (order > 0 && mine && gearAllowed(state, order, f)) { f.wantGear = order; f.wantUntil = state.tick + PATIENCE_TICKS; }
     if (!f.wantGear) continue;
     // Somebody who is down gets it when back on their feet.
     if (!isAlive(f)) { f.wantUntil = state.tick + PATIENCE_TICKS; continue; }
@@ -85,12 +86,18 @@ export function cpuGear(state: MatchState): number[] {
     for (const o of state.fighters) if (o.team !== f.team && isAlive(o) && o.floor === f.floor) near = Math.min(near, Math.abs(o.pos.x - f.pos.x));
     if (near === Infinity) continue;
     const kind = getWeapon(f.weapon).kind;
+    const can = (w: WeaponId) => mayUse(f.character, room, w);
     const turn = f.stats.kos + f.stats.deaths + f.playerIndex;
     if (kind === 'gun' && f.ammo === 0 && near < 3) {
-      const loaded = GUN_IDS.filter((g) => g !== f.weapon && getWeapon(g).base !== 'ROCKET' && f.rounds[g] !== 0);
-      const pick = room.weapons === 'gun' ? loaded[turn % Math.max(1, loaded.length)] : MELEE_IDS[turn % MELEE_IDS.length];
+      const loaded = GUN_IDS.filter((g) => g !== f.weapon && getWeapon(g).base !== 'ROCKET' && f.rounds[g] !== 0 && can(g));
+      const melee = MELEE_IDS.filter(can);
+      const pool = melee.length ? melee : loaded;
+      const pick = pool[turn % Math.max(1, pool.length)];
       if (pick) orders[f.id] = gearOfWeapon(pick);
-    } else if (kind !== 'gun' && near > 6 && near < 12) orders[f.id] = gearOfWeapon(LONG_GUNS[turn % LONG_GUNS.length]);
+    } else if (kind !== 'gun' && near > 6 && near < 12) {
+      const guns = LONG_GUNS.filter(can);
+      if (guns.length) orders[f.id] = gearOfWeapon(guns[turn % guns.length]);
+    }
   }
   return orders;
 }

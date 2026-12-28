@@ -4,7 +4,8 @@ import { bladeFor } from '@/game/combat/blades';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WEAPONS } from '@/game/config/weapons';
-import { getRoomType, roomWeapon, type RoomTypeId } from '@/game/config/rooms';
+import { weaponFor } from '@/game/config/limits';
+import { getRoomType, type RoomTypeId } from '@/game/config/rooms';
 import RoomTypePicker, { RoomTypeBanner } from '../modes/RoomTypePicker';
 import { getBotType, type BotTypeId } from '@/game/config/botTypes';
 import { TOOLS, toolIndex, type ToolId } from '@/game/config/tools';
@@ -35,7 +36,7 @@ import AvatarBar, { Avatar } from '../modes/Avatars';
 import { EmoteBoard } from '@/game/presentation/EmoteBoard';
 import { EMOTES, type EmoteId } from '@/game/config/emotes';
 import { ModeOptions, RewardsTable, TeamChip } from '../modes/ModeSetup';
-import { BladeOptions, bladesHere, SkillList } from '../modes/SkillList';
+import { BladeOptions, bladesHere, SkillList, SpellList } from '../modes/SkillList';
 import SquadPicker from '../modes/SquadPicker';
 import { WeaponOptions } from '../modes/WeaponPicker';
 import mcss from '../modes/modes.module.css';
@@ -403,7 +404,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
   const emptySide = noBots && teams.filter((t) => room.seats.some((s, i) => s && room.seatTeams[i] === t)).length < 2;
   const info = OBJECTIVE_INFO[room.settings.objective];
   const type = getRoomType(room.settings.room);
-  const weaponOf = (w: WeaponId): WeaponId => (mode.blades ? bladeFor(bladesHere(), w) : roomWeapon(type, w));
+  const weaponOf = (w: WeaponId, who?: string | null): WeaponId => (mode.blades ? bladeFor(bladesHere(), w) : weaponFor(who, type, w));
   return (
     <div className={css.card}>
       <RoomTypeBanner id={type.id} />
@@ -443,8 +444,8 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
                     {i === mySeat ? (
                       <>
                         {rounds ? <p className={mcss.hint}>{room.settings.arms === 'RANDOM' ? '🎲 Random weapons every round' : '💰 You buy weapons every round'}</p> : (
-                          <select className="btn small" aria-label="Your weapon" value={weaponOf(s.weapon)} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
-                            {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={type} />}
+                          <select className="btn small" aria-label="Your weapon" value={weaponOf(s.weapon, s.character)} onChange={(e) => send({ t: 'room.update', weapon: e.target.value as WeaponId })}>
+                            {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={type} character={s.character} />}
                           </select>
                         )}
                         <select className="btn small" aria-label="Your fighter" value={s.character ?? ''} onChange={(e) => {
@@ -455,7 +456,8 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
                           <option value="">? Random fighter</option>
                           {CHARACTERS.map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}: {c.role}</option>)}
                         </select>
-                        {!mode.blades && <select className="btn small" aria-label="Your fighting method" title={getStyle(s.style).blurb} value={s.style} onChange={(e) => {
+                        {getCharacter(s.character) && !mode.blades && <p className={mcss.hint}>{getCharacter(s.character)!.badge.icon} {getCharacter(s.character)!.arms.text}</p>}
+                        {!mode.blades && s.character !== 'mage' && <select className="btn small" aria-label="Your fighting method" title={getStyle(s.style).blurb} value={s.style} onChange={(e) => {
                           const id = e.target.value as StyleId;
                           saveStyle(id);
                           send({ t: 'room.update', style: id });
@@ -466,7 +468,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
                       </>
                     ) : (
                       <div className="muted small">
-                        Level {s.level} · {getCharacter(s.character)?.name ?? 'Random'} · {getStyle(s.style).name}{rounds ? '' : ` · ${WEAPONS.find((w) => w.id === weaponOf(s.weapon))?.name}`}{s.connected ? '' : ' · disconnected'}
+                        Level {s.level} · {getCharacter(s.character)?.name ?? 'Random'} · {getStyle(s.style).name}{rounds ? '' : ` · ${WEAPONS.find((w) => w.id === weaponOf(s.weapon, s.character))?.name}`}{s.connected ? '' : ' · disconnected'}
                         {room.seats.length === 2 && mySeat >= 0 && <> · <button className="link" onClick={() => send({ t: 'room.update', seat: i })}>swap sides</button></>}
                         {editable && <> · <button className="link" onClick={() => send({ t: 'room.kick', seat: i })}>remove</button></>}
                       </div>
@@ -488,6 +490,7 @@ function RoomCard({ room, client, me, mySeat, invite, send, closedRooms, onLeave
       )}
 
       {mySeat >= 0 && mode.blades && <SkillList weapon={weaponOf(room.seats[mySeat]?.weapon ?? 'COMBAT_KNIFE')} />}
+      {mySeat >= 0 && !mode.blades && room.seats[mySeat]?.character === 'mage' && <details className={css.settings}><summary>✨ Your twelve spells</summary><SpellList /></details>}
       {mySeat >= 0 && !rounds && !mode.blades && (
         <details className={css.settings}>
           <summary>Battle shop: {tools.map((id) => TOOLS[toolIndex(id)].icon).join(' ') || 'nothing bought yet'}</summary>

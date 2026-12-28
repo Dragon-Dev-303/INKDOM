@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import type { Career } from '@/game/career';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
-import { getRoomType, roomWeapon, type RoomTypeId } from '@/game/config/rooms';
+import { weaponFor } from '@/game/config/limits';
+import { getRoomType, type RoomTypeId } from '@/game/config/rooms';
 import { getLevel, MAPS } from '@/game/level/maps';
 import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, roomsWithout, slotBlade, slotTeams, suggestedTimer, validateChoices } from '@/game/modes/build';
 import { AI_FACTOR, ONLINE_BONUS } from '@/game/modes/rewards';
@@ -193,8 +194,8 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
               </td>
               <td>
                 <div className={css.mini}>
-                  <select className={css.miniBtn} aria-label={`Weapon of slot ${i + 1}`} value={mode.blades ? slotBlade(bladesHere(), s, i) : roomWeapon(room, s.weapon)} onChange={(e) => setSlot(i, null, e.target.value as WeaponId)}>
-                    {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={room} />}
+                  <select className={css.miniBtn} aria-label={`Weapon of slot ${i + 1}`} value={mode.blades ? slotBlade(bladesHere(), s, i) : weaponFor(s.character, room, s.weapon)} onChange={(e) => setSlot(i, null, e.target.value as WeaponId)}>
+                    {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={room} character={s.character} />}
                   </select>
                 </div>
               </td>

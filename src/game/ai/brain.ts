@@ -16,7 +16,8 @@ import type { BaseWeapon } from '../config/arsenal';
 import { getWeapon, gunOf } from '../config/weapons';
 import { inRounds } from '../sim/arms';
 import { muzzleY } from '../sim/shots';
-import { bladeRange, chooseSkill } from './bladeFight';
+import { castsSpells } from '../combat/blades';
+import { bladeRange, chooseSkill, chooseSpell, MAGIC_RANGE } from './bladeFight';
 import { gunnerInput } from './gunner';
 import { preferredRange, usableRoutines, type Routine } from './routines';
 import {
@@ -390,6 +391,11 @@ function forceRespawnBot(state: MatchState, f: Fighter, level: LevelDef): void {
  */
 export function computeAiInput(state: MatchState, f: Fighter, level: LevelDef, events: GameEvent[]): InputFrame {
   const input = think(state, f, level, events);
+  // A flip or a high kick can land somebody on a ledge of the outer wall, where no path begins: step down.
+  const b = level.building;
+  if (isSiege(state) && isAlive(f) && f.action === 'NONE' && f.mode === 'GROUND' && f.pos.y > 1.5) {
+    if (f.pos.x < b.x0 || f.pos.x > b.x1) return { ...EMPTY_INPUT, left: true }; // out on the left, back in on the right
+  }
   if (isSiege(state) && isAlive(f) && f.action === 'NONE' && f.mode === 'GROUND') watchStep(state, f, level, input);
   return input;
 }
@@ -658,14 +664,22 @@ function fightInput(
     if (skill === 'L') { mem.blockUntil = tick + 3; mem.blockLow = false; input.block = true; return input; }
     if (skill) { startRoutine(mem, f, { buttons: [...skill], weight: 1 }, input); return input; }
   }
-  const desired = blades ? bladeRange(f) : preferredRange(f);
+  // Magic works from far away; a mage only walks when nobody is near enough.
+  const magic = castsSpells(state.config.rules, f);
+  if (magic && f.facing === towards && decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
+    const spell = chooseSpell(state, f, dist);
+    if (spell?.key === 'L') { mem.blockUntil = tick + 3; mem.blockLow = spell.low; input.block = true; input.down = spell.low; return input; }
+    if (spell) { startRoutine(mem, f, { buttons: [spell.key], weight: 1, ...(spell.low ? { open: 'D' as const } : {}) }, input); return input; }
+  }
+  if (magic && dist < 2.6 && f.mode === 'GROUND' && f.id % 2 === Math.floor(tick / 90) % 2) { moveAlong(f, away, input, level); return input; }
+  const desired = magic ? MAGIC_RANGE : blades ? bladeRange(f) : preferredRange(f);
   if (dist > desired + 0.25) {
     moveAlong(f, towards, input, level);
     return input;
   }
   if (f.facing !== towards) { pressFacing(towards, input); return input; }
 
-  if (!blades && decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
+  if (!blades && !magic && decide && tick >= mem.reactionReadyTick && nextRandom(state) < AI.attackChancePerDecision * sk.attack) {
     const routine = chooseRoutine(state, f, dist);
     if (routine) startRoutine(mem, f, routine, input);
   }

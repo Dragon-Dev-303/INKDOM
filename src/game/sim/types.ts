@@ -4,6 +4,7 @@ import type { BotTypeId } from '../config/botTypes';
 import type { StyleId } from '../config/styles';
 import type { ToolId } from '../config/tools';
 import type { CharacterId } from '../config/characters';
+import type { PowerTable } from '../config/power';
 import type { RoomTypeId } from '../config/rooms';
 import type { StoryState } from './story';
 
@@ -110,6 +111,8 @@ export interface Fighter {
   style: StyleId | null;
   /** Bot type (config/botTypes.ts); null for bosses and plain bots. */
   botType: BotTypeId | null;
+  /** Admin's multipliers (config/power.ts); health is already in maxHp. */
+  boost: { damage: number; speed: number };
   scale: number;
 
   pos: Vec2;
@@ -222,9 +225,10 @@ export const AI_LEVELS: readonly AiLevel[] = ['EASY', 'NORMAL', 'HARD'];
 export type DummyBehavior = 'IDLE' | 'BLOCK' | 'FIGHT';
 export const DUMMY_BEHAVIORS: readonly DummyBehavior[] = ['IDLE', 'BLOCK', 'FIGHT'];
 export type MapId = 'tower' | 'arena' | 'foundry' | 'city' | 'office' | 'hotel' | 'warehouse' | 'castle' | 'skyscraper' | 'skyflag' | 'bridges' | 'lastslice'
-  | 'monday' | 'sock' | 'grandma' | 'chicken' | 'wifi' | 'homework' | 'pirate' | 'vampire' | 'gym';
+  | 'monday' | 'sock' | 'grandma' | 'chicken' | 'wifi' | 'homework' | 'pirate' | 'vampire' | 'gym' | `origin-${CharacterId}`;
 export const MAP_IDS: readonly MapId[] = ['tower', 'arena', 'foundry', 'city', 'office', 'hotel', 'warehouse', 'castle', 'skyscraper', 'skyflag', 'bridges', 'lastslice',
-  'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym'];
+  'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym',
+  'origin-commander', 'origin-warrior', 'origin-assassin', 'origin-mage', 'origin-engineer', 'origin-medic', 'origin-sniper', 'origin-tank', 'origin-pilot', 'origin-strategist'];
 export type EndReason = 'CAPTURE' | 'TIMEOUT' | 'SCORE';
 
 /** One player: a boss (human or CPU) plus its squad of bots. */
@@ -278,6 +282,8 @@ export interface MatchConfig {
   /** Index = player slot (0 = P1, 1 = P2, …). */
   players: PlayerSlot[];
   rules: MatchRules;
+  /** Strength of fighter and bot types set by the admin (config/power.ts); omitted = normal. */
+  power?: PowerTable;
 }
 
 /** The original two-player siege config; still accepted by createMatch (normalised). */
@@ -446,7 +452,8 @@ export type GameEvent =
   | { type: 'HIT'; attacker: number; victim: number; attack: string; blocked: boolean; guardBreak: boolean; damage: number; x: number; y: number; heavy: boolean; counter: boolean; combo: number }
   | { type: 'SHOT'; fighter: number; move: string; x: number; y: number; aim: number }
   | { type: 'IMPACT'; x: number; y: number }
-  | { type: 'EXPLODE'; x: number; y: number; r: number }
+  | { type: 'HEAL'; fighter: number; by: number }
+  | { type: 'EXPLODE'; x: number; y: number; r: number; /** A spell or signature move. */ move?: string }
   | { type: 'DODGE'; fighter: number }
   | { type: 'KO'; victim: number; killer: number; x: number; y: number }
   | { type: 'RESPAWN'; fighter: number }
@@ -476,7 +483,7 @@ export type GameEvent =
   /** `player` = who bought (or could not); -1 otherwise. */
   | { type: 'ROUND'; action: 'START' | 'LIVE' | 'END' | 'BOUGHT' | 'DENIED'; n: number; winner: Team | null; player: number }
   /** `n` = chapter, fight or phase number. */
-  | { type: 'STORY'; action: 'CHAPTER' | 'FIGHT' | 'CLEAR' | 'BOSS' | 'PHASE' | 'SPLAT'; n: number; x: number; y: number }
+  | { type: 'STORY'; action: 'CHAPTER' | 'FIGHT' | 'CLEAR' | 'BOSS' | 'PHASE' | 'SPLAT' | 'LEARN'; n: number; x: number; y: number }
   | { type: 'REINFORCE'; player: number; fighter: number }
   | { type: 'ZONE'; zone: number; action: 'CAPTURED' | 'NEUTRALISED' | 'CONTESTED'; team: Team | null };
 

@@ -69,8 +69,8 @@ describe('fighter types', () => {
     expect(strike(s, 'jab')).toBeCloseTo(front * 1.5);
   });
 
-  it('warrior heavies, mage specials and pilot air attacks hit harder', () => {
-    for (const [id, move, bonus] of [['warrior', 'overhand', 1.15], ['mage', 'spin_backfist', 1.3], ['pilot', 'dive_punch', 1.4]] as const) {
+  it('warrior heavies and pilot air attacks hit harder', () => {
+    for (const [id, move, bonus] of [['warrior', 'overhand', 1.15], ['pilot', 'dive_punch', 1.4]] as const) {
       expect(strike(duel(id), move) / strike(duel(), move), id).toBeCloseTo(kitOf(id).damage * bonus);
       expect(strike(duel(id), 'jab') / strike(duel(), 'jab'), id).toBeCloseTo(kitOf(id).damage);
     }
@@ -81,7 +81,7 @@ describe('fighter types', () => {
     const mage = duel('mage');
     strike(plain, 'jab');
     strike(mage, 'jab');
-    expect(mage.fighters[0].energy).toBeCloseTo(plain.fighters[0].energy * 2.5);
+    expect(mage.fighters[0].energy).toBeCloseTo(plain.fighters[0].energy * 2);
   });
 
   it('engineer takes nothing through a block and pays half the stamina', () => {

@@ -110,7 +110,9 @@ describe('room types', () => {
       const r = new Renderer(canvas, getLevel(s.config.map));
       const fx = new Fx();
       const events: GameEvent[] = [];
-      for (let i = 0; i < 60 * 90 && s.phase !== 'ENDED'; i++) {
+      for (let i = 0; i < 60 * (mode === 'siege' ? 180 : 90) && s.phase !== 'ENDED'; i++) {
+        // A siege starts slowly; long enough is when a few have fallen.
+        if (i > 60 * 90 && events.filter((e) => e.type === 'KO').length > 2) break;
         stepMatch(s, s.config.players.map(() => EMPTY_INPUT), events);
         if (i % 40 === 0) r.render(s, 0.5, fx, { palette: PALETTES.standard, showHints: true, debug: false, showFps: false, fps: 60, stepMs: 0, now: i * 16, banners: [], toasts: [], smallWindow: false });
       }

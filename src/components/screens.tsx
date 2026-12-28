@@ -90,7 +90,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   );
 }
 
-const COMBO_IDS = ['flip_over', 'leapfrog', 'meteor', 'rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick'];
+const COMBO_IDS = ['flip_over', 'leapfrog', 'meteor', 'rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick', 'kick_360', 'kick_540', 'kick_720', 'kick_hurricane', 'kick_wheel', 'kick_hook'];
 
 function ComboTable() {
   const docs = listMoveDocs().filter((d) => COMBO_IDS.includes(d.id));

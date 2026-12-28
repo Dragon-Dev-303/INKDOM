@@ -19,10 +19,11 @@ export const MODES: readonly ModeDef[] = [
   // ---------------- Story ----------------
   {
     id: 'story', category: 'STORY', title: 'Story Mode', glyph: '📖',
-    tagline: 'Ten funny adventures, ten silly bosses. Who stole your pizza?',
+    tagline: 'Ten funny adventures, and ten short ones that teach you every fighter.',
     description: 'Walk, climb and fall through a long story. The world and your weapon change in every chapter, everybody has something to say, and a big boss waits at the end.',
     objectives: ['STORY'], teamCounts: [2], slotsPerTeam: [1], bots: [0],
-    maps: ['lastslice', 'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym'],
+    maps: ['lastslice', 'monday', 'sock', 'grandma', 'chicken', 'wifi', 'homework', 'pirate', 'vampire', 'gym',
+      'origin-commander', 'origin-warrior', 'origin-assassin', 'origin-mage', 'origin-engineer', 'origin-medic', 'origin-sniper', 'origin-tank', 'origin-pilot', 'origin-strategist'],
     durations: [0], defaultDuration: 0,
     scoreLimits: [], defaultScore: 0, koPoints: { boss: 5, bot: 1 },
     aiLevels: ['EASY', 'NORMAL', 'HARD'], humans: { min: 1, max: 1 },

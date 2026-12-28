@@ -38,6 +38,7 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 | Feedback | Playtest forms with ratings and answers, filterable by build | — |
 | Live server | Rooms, connected players, queue, uptime (auto-refresh every 5 s) | End a match · close a room · message a room or player · kick a player · broadcast a notice · maintenance mode on/off |
 | Game settings | Open and closed game modes and room types, message of the day | Close or open a mode or room type · change the message |
+| Power | Health, damage and speed of every character and bot | Make a type stronger or weaker · put it back to normal |
 | Highlights | Every menu tab, game mode and story with its badge | Choose NEW, HOT, UPDATED, EVENT, BEST or no badge |
 | Audit log | Every admin action: who, when, target, details | — (append-only) |
 
@@ -54,6 +55,7 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 - **End match:** stops the running match now.
 - **Message:** a notice for one room or one player. It is not stored.
 - **Game settings:** stored in `game_settings` and sent to the game server, which also reads them again when it restarts. Matches already running are not affected.
+- **Power:** stored in `game_settings` under the key `power`, in percent (health and damage 50–200, speed 70–140), and sent to the game server. It counts from the next match; players who have the game open need to reload the page. Story bosses keep their own health.
 - **Highlights:** stored in `game_settings` under the key `highlights`. Players see the badges when they next load the page.
 - **Export CSV:** the newest 5000 rows. Each export is written to the audit log. The files hold personal data: keep them private.
 - **Broadcast:** a banner for everyone connected right now. It is not stored.

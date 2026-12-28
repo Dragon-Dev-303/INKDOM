@@ -8,11 +8,12 @@ import OverviewTab from './OverviewTab';
 import PaymentsTab from './PaymentsTab';
 import PlayersTab from './PlayersTab';
 import { AuditTab, FeedbackTab, MatchesTab } from './RecordsTabs';
+import PowerTab from './PowerTab';
 import ServerTab from './ServerTab';
 import SettingsTab from './SettingsTab';
 import StatsTab from './StatsTab';
 
-export type AdminTab = 'overview' | 'stats' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'highlights' | 'audit';
+export type AdminTab = 'overview' | 'stats' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'power' | 'highlights' | 'audit';
 const TABS: { id: AdminTab; label: string }[] = [
   { id: 'overview', label: '📊 Overview' },
   { id: 'stats', label: '📈 Statistics' },
@@ -22,6 +23,7 @@ const TABS: { id: AdminTab; label: string }[] = [
   { id: 'feedback', label: '📝 Feedback' },
   { id: 'server', label: '🌐 Live server' },
   { id: 'settings', label: '🎛️ Game settings' },
+  { id: 'power', label: '💪 Power' },
   { id: 'highlights', label: '✨ Highlights' },
   { id: 'audit', label: '📜 Audit log' },
 ];
@@ -55,6 +57,7 @@ export default function AdminScreen({ adminEmail }: { adminEmail: string }) {
         {tab === 'feedback' && <FeedbackTab />}
         {tab === 'server' && <ServerTab />}
         {tab === 'settings' && <SettingsTab />}
+        {tab === 'power' && <PowerTab />}
         {tab === 'highlights' && <HighlightsTab />}
         {tab === 'audit' && <AuditTab />}
       </Tabs>

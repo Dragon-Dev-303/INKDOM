@@ -498,6 +498,9 @@
 .fighterFigure { width: 100%; height: 104px; }
 .fighterName { font-size: 15px; font-weight: 900; }
 .fighterRole { font-size: 12px; color: var(--muted); }
+.fighterBadge { margin-top: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #1f2533; color: #e5e7eb; }
+.typeBadge { margin: -6px 0 12px; padding: 6px 10px; border-radius: 8px; border-left: 3px solid var(--type); background: color-mix(in srgb, var(--type) 14%, transparent); font-size: 13px; }
+.typeBadge b { margin-right: 6px; }
 .fighterRandom { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 10px; min-height: 48px; padding: 6px; border-style: dashed; }
 .fighterGlyph { font-size: 24px; font-weight: 900; line-height: 1; color: var(--muted); }
 @media (max-width: 860px) {

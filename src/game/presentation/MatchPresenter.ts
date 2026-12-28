@@ -1,8 +1,11 @@
+import { magicColors } from '../render/magicArt';
 import { chapterOf, storyHero } from '../sim/story';
-import { storyOf } from '../story/catalog';
+import { originOf, storyOf } from '../story/catalog';
 import type { Sfx, SfxName } from '../audio/sfx';
 import { getMove } from '../combat/moves';
 import { baseOf, getWeapon } from '../config/weapons';
+import { evadeOf } from '../config/evades';
+import { getCharacter } from '../config/characters';
 import { getStyle } from '../config/styles';
 import { gearItem } from '../sim/gear';
 import { getBotType } from '../config/botTypes';
@@ -99,6 +102,14 @@ export class MatchPresenter {
 
   private chapter(state: MatchState): void {
     const c = chapterOf(state);
+    const now = getCharacter(c?.becomes);
+    if (now) {
+      const { pos } = storyHero(state);
+      this.banner(`YOU ARE THE ${now.name.toUpperCase()} NOW!`, now.color, 4200, `${now.badge.icon} ${now.badge.name}: ${now.badge.text}`);
+      this.fx.magic(pos.x, pos.y + 1, 2.4, ['#ffffff', now.color]);
+      this.sfx.play('captured');
+      return;
+    }
     if (c) this.banner(c.title, '#F4D35E', 3200, c.sub);
     this.sfx.play('horn');
   }
@@ -115,12 +126,23 @@ export class MatchPresenter {
           this.banner('FIGHT!', '#F4D35E', 900); this.sfx.play('horn'); break;
         case 'ATTACK_START': {
           const m = getMove(e.attack);
+          const who = state.fighters[e.fighter];
+          if (who && (e.attack === 'mg_blink' || e.attack === 'sig_mate' || e.attack === 'sig_shadow')) this.fx.smoke(who.pos.x, who.pos.y, magicColors(e.attack)!);
+          if (magicColors(e.attack)) { this.sfx.play(/frost|ice/.test(e.attack) ? 'ice' : 'magic'); break; }
           if (m?.shot) break; // the shot itself makes the noise
           const heavy = !!m && (m.category === 'weapon' || m.category === 'heavy' || m.category === 'special' || m.hit.damage >= 11);
           this.sfx.play(e.attack.startsWith('volt') ? 'zap' : heavy ? 'swingHeavy' : 'swingLight');
           break;
         }
-        case 'DODGE': this.sfx.play('jump'); break;
+        case 'DODGE': {
+          const f = state.fighters[e.fighter];
+          const { style } = evadeOf(f?.character);
+          if (f && style === 'decoy') this.fx.smoke(f.pos.x, f.pos.y, ['#e2e8f0', '#94a3b8', '#5eead4']);
+          else if (f && style === 'shadow') this.fx.smoke(f.pos.x, f.pos.y, ['#7e22ce', '#3b0764']);
+          else if (f && (style === 'roll' || style === 'slide' || style === 'plow' || style === 'jet')) this.fx.dust(f.pos.x, f.pos.y);
+          this.sfx.play(style === 'vanish' ? 'magic' : style === 'dome' ? 'zap' : style === 'slide' ? 'heal' : style === 'whirl' || style === 'plow' ? 'swingHeavy' : style === 'shadow' ? 'swingLight' : 'jump');
+          break;
+        }
         case 'HIT': {
           this.fx.hit(e.x, e.y, e.heavy || e.guardBreak, e.blocked);
           this.sfx.play(e.guardBreak ? 'guardBreak' : e.blocked ? 'block' : e.heavy ? 'hitHeavy' : 'hitLight');
@@ -128,6 +150,8 @@ export class MatchPresenter {
           const how = getMove(e.attack)?.hit;
           const word = how?.word ?? WORDS[e.attack];
           const victim = state.fighters[e.victim];
+          const spell = magicColors(e.attack);
+          if (spell && !getMove(e.attack)?.shot?.blast) this.fx.magic(e.x, e.y, 0.7, spell);
           if (!e.blocked && how?.react) this.fx.react(e.victim, how.react);
           if (!e.blocked && e.heavy && how?.height === 'high' && victim) this.fx.teeth(e.x, victim.pos.y + 1.5 * victim.scale, Math.sign(victim.vel.x) || 1);
           // Rapid fire says its word once.
@@ -141,7 +165,13 @@ export class MatchPresenter {
           const f = state.fighters[e.fighter];
           if (!f) break;
           if (e.move === 'mount_gun') { this.fx.muzzle(e.x, e.y, f.facing, e.aim, false); this.sfx.play('gunRapid'); break; }
-          if (getMove(e.move)?.skill) { this.sfx.play(e.move.startsWith('volt') ? 'zap' : 'swingHeavy'); break; }
+          if (e.move === 'mg_thunder') {
+            const s = state.shots.findLast((b) => b.move === e.move);
+            if (s) this.fx.lightning(s.x, s.y + 7, s.y - 3);
+            this.sfx.play('zap');
+            break;
+          }
+          if (getMove(e.move)?.skill) { this.sfx.play(e.move.startsWith('volt') || e.move === 'sig_orb' ? 'zap' : e.move === 'sig_deadeye' ? 'gunSniper' : 'swingHeavy'); break; }
           if (getMove(e.move)?.prop) { this.sfx.play('swingHeavy'); break; }
           const reach = ((baseOf(f.weapon) === 'PISTOL' ? 0.62 : 0.4) + getWeapon(f.weapon).length) * f.scale;
           this.fx.muzzle(e.x + f.facing * Math.cos(e.aim) * reach, e.y + Math.sin(e.aim) * reach, f.facing, e.aim, !/^(pistol|smg)/.test(e.move));
@@ -181,11 +211,24 @@ export class MatchPresenter {
             case 'CLEAR': this.banner('ROAD OPEN!', '#4ade80', 1200, 'Go on ➜'); this.sfx.play('doorUnlock'); break;
             case 'BOSS': this.banner(storyOf(state.config.map)?.boss.name ?? 'BOSS', '#ef4444', 2600, 'The big boss!'); this.sfx.play('horn'); break;
             case 'PHASE': this.banner('HE IS ANGRY NOW!', '#fb923c', 1800, `New weapon: ${getWeapon(storyHero(state).weapon).name}`); this.fx.explosion(e.x, e.y + 1.5, 1.6); this.sfx.play('explosion'); break;
+            case 'LEARN': this.fx.word(e.x, e.y + 2.6, 'LEARNED!', '#4ade80'); this.sfx.play('heal'); break;
             case 'SPLAT': this.fx.word(e.x, e.y + 1.6, 'SPLAT!', '#a3e635'); this.sfx.play('bonk'); break;
           }
           break;
         case 'IMPACT': this.fx.impact(e.x, e.y); break;
-        case 'EXPLODE': this.fx.explosion(e.x, e.y, e.r); this.sfx.play('explosion'); break;
+        case 'EXPLODE': {
+          const c = magicColors(e.move);
+          if (c) this.fx.magic(e.x, e.y, e.r, c);
+          if (!c || e.move === 'mg_meteor') this.fx.explosion(e.x, e.y, e.r);
+          this.sfx.play(e.move === 'sig_orb' ? 'zap' : 'explosion');
+          break;
+        }
+        case 'HEAL': {
+          const f = state.fighters[e.fighter];
+          if (f) this.fx.text(f.pos.x, f.pos.y + 2.5, `+${e.by}`, '#4ade80');
+          this.sfx.play('heal');
+          break;
+        }
         case 'KO': {
           const f = state.fighters[e.victim];
           this.fx.ko(e.x, e.y);
@@ -321,7 +364,7 @@ export class MatchPresenter {
         case 'MATCH_END': {
           const ms = TUNING.match.endBannerSeconds * 1000 / 0.5;
           if (state.story) {
-            this.banner('THE END', '#F4D35E', ms, 'You beat the big boss!');
+            this.banner('THE END', '#F4D35E', ms, originOf(state.config.map) ? `Now you know how to play the ${getCharacter(originOf(state.config.map))!.name}.` : 'You beat the big boss!');
             this.sfx.play('captured');
           } else if (state.config.rules.objective === 'SIEGE') {
             const atk = e.winner === 'ATTACKER';

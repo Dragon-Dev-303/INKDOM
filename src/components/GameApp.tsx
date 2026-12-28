@@ -12,6 +12,7 @@ import { DEFAULT_FIGHTER, loadFighter, loadSquad, loadStyle, loadTools, saveFigh
 import AvatarBar from './modes/Avatars';
 import { playerLabel } from '@/game/sim/teams';
 import { GameController } from '@/game/GameController';
+import { usePower } from './usePower';
 import { buildConfig, defaultChoices, drawFighters, normalizeChoices, slotTeams } from '@/game/modes/build';
 import { getMode, isModeId } from '@/game/modes/registry';
 import { computeRewards } from '@/game/modes/rewards';
@@ -115,6 +116,7 @@ export default function GameApp() {
     sfx.setVolumes(settings.masterVolume, settings.sfxVolume, settings.muted);
   }, [settings, sfx]);
 
+  const power = usePower();
   const updateSettings = useCallback((s: Settings) => {
     setSettings(s);
     saveSettings(s);
@@ -125,7 +127,8 @@ export default function GameApp() {
     setScreen(s);
   };
 
-  const startMatch = (cfg: MatchConfig) => {
+  const startMatch = (base: MatchConfig) => {
+    const cfg = { ...base, power };
     setConfig(cfg);
     configRef.current = cfg;
     setResults(null);

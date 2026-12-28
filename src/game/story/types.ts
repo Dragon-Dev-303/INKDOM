@@ -1,5 +1,7 @@
 import type { BotTypeId } from '../config/botTypes';
+import type { CharacterId } from '../config/characters';
 import type { MapId, Vec2, WeaponId } from '../sim/types';
+import type { LessonId } from './lessons';
 
 /**
  * Story mode: a story is data. One long road (a free-form level) cut into chapters by x. A chapter
@@ -45,6 +47,10 @@ export interface Chapter {
   start: Vec2;
   look: StoryLook;
   weapon: WeaponId;
+  /** Origin stories: what the hero learns here (story/lessons.ts). */
+  lessons?: LessonId[];
+  /** Origin stories: from here on the hero is this type. */
+  becomes?: CharacterId;
   /** 1 = normal. */
   gravity?: number;
   /** Pushes everybody sideways, metres per second (negative = against the hero). */
@@ -81,4 +87,4 @@ export interface Story {
 }
 
 /** A card in the story menu. `story` is missing while it is still being written. */
-export interface StoryCard { id: string; title: string; icon: string; blurb: string; road: string; boss: string; story?: Story }
+export interface StoryCard { id: string; title: string; icon: string; blurb: string; road: string; boss: string; story?: Story; /** Origin stories: who the hero becomes. */ who?: CharacterId }

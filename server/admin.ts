@@ -4,6 +4,7 @@ import { SIM_HZ, type RoomView } from '../src/game/net/protocol';
 import type { ServerRules } from '../src/game/net/protocol';
 import type { Team } from '../src/game/sim/types';
 import type { RoomManager } from './RoomManager';
+import { cleanPower } from '../src/game/config/power';
 import { parseRules } from './settings';
 
 /**
@@ -16,6 +17,7 @@ import { parseRules } from './settings';
  *   POST /admin/rooms/end    {code}                       end the match now, with a result
  *   POST /admin/message      {code | userId, message, level?}   notice to one room or one player
  *   POST /admin/settings     {closedModes, closedRooms, motd}
+ *   POST /admin/power        {items: {"fighter:mage": {hp, damage, speed}}}
  *   POST /admin/kick         {userId, reason?}
  *   POST /admin/broadcast    {message, level?: 'info'|'warn'}
  *   POST /admin/maintenance  {enabled, message?}
@@ -124,7 +126,7 @@ export async function handleAdminRequest(req: IncomingMessage, res: ServerRespon
     return true;
   }
 
-  const routes = ['/admin/rooms/close', '/admin/rooms/end', '/admin/message', '/admin/settings', '/admin/kick', '/admin/broadcast', '/admin/maintenance'];
+  const routes = ['/admin/rooms/close', '/admin/rooms/end', '/admin/message', '/admin/settings', '/admin/power', '/admin/kick', '/admin/broadcast', '/admin/maintenance'];
   if (!routes.includes(path)) { send(res, 404, { error: 'not found' }); return true; }
   if (req.method !== 'POST') { send(res, 405, { error: 'method not allowed' }); return true; }
   const body = await readBody(req);
@@ -157,6 +159,13 @@ export async function handleAdminRequest(req: IncomingMessage, res: ServerRespon
       if (code && !ctx.rooms.rooms.has(code)) { send(res, 404, { error: 'room not found' }); return true; }
       const delivered = ctx.message(code ? { code } : { userId }, message, body.level === 'warn' ? 'warn' : 'info');
       send(res, 200, { ok: true, delivered });
+      return true;
+    }
+    case '/admin/power': {
+      const power = cleanPower(body);
+      ctx.rooms.setPower(power);
+      ctx.log(`admin power: ${Object.keys(power).length} types changed`);
+      send(res, 200, { ok: true, power });
       return true;
     }
     case '/admin/settings': {

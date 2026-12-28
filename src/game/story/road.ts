@@ -1,4 +1,6 @@
 import type { BotTypeId } from '../config/botTypes';
+import type { CharacterId } from '../config/characters';
+import type { LessonId } from './lessons';
 import type { LevelDef } from '../level/building';
 import type { AABB, MapId, Vec2, WeaponId } from '../sim/types';
 import type { BossDef, Chapter, Fight, Foe, Hazard, Line, Npc, Prop, Story, StoryLook } from './types';
@@ -37,6 +39,7 @@ export type Piece =
 
 export interface ChapterScript {
   title: string; sub: string; look: StoryLook; decor?: string[]; weapon: WeaponId; gravity?: number; wind?: number; grip?: number;
+  lessons?: LessonId[]; becomes?: CharacterId;
   lines: string[]; taunts: string[]; ouch: string[]; road: Piece[];
 }
 export interface BossScript {
@@ -145,6 +148,7 @@ export function buildStory(s: Script): Built {
     }
     return {
       title: c.title, sub: c.sub, x0, start, look: c.look, weapon: c.weapon, lines: c.lines.map(line), taunts: c.taunts.map(line), ouch: c.ouch.map(line), fights,
+      ...(c.lessons ? { lessons: c.lessons } : {}), ...(c.becomes ? { becomes: c.becomes } : {}),
       ...(c.decor ? { decor: c.decor } : {}), ...(c.gravity ? { gravity: c.gravity } : {}), ...(c.wind ? { wind: c.wind } : {}), ...(c.grip ? { grip: c.grip } : {}),
     };
   });

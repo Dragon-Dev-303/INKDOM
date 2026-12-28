@@ -1,3 +1,4 @@
+import type { PowerTable } from '../src/game/config/power';
 import { defaultChoices, slotTeams } from '../src/game/modes/build';
 import { getMode } from '../src/game/modes/registry';
 import type { ModeId } from '../src/game/modes/types';
@@ -38,6 +39,9 @@ export class RoomManager {
       if (!this.rooms.has(c)) return c;
     }
   }
+
+  /** Admin: new strength of fighters and bots, from the next match of every room on. */
+  setPower(power: PowerTable): void { this.opts.power = power; }
 
   roomOf(userId: string): Room | null {
     const code = this.byUser.get(userId);

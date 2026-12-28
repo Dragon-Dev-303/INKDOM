@@ -1,5 +1,5 @@
-import { canSkill, skillsOf, type SkillKey } from '../combat/blades';
-import type { Button } from '../combat/types';
+import { canSkill, SKILL_KEYS, skillsOf, SPELLS, type SkillKey } from '../combat/blades';
+import type { Button, MoveDef } from '../combat/types';
 import { nextRandom } from '../core/rng';
 import type { Fighter, MatchState } from '../sim/types';
 
@@ -28,5 +28,33 @@ export function chooseSkill(state: MatchState, f: Fighter, dist: number): readon
   const options = STRINGS.filter((s) => canSkill(f, set[s.keys[0]]) && dist < skillRange(f, s.keys[0]));
   let r = nextRandom(state) * options.reduce((n, s) => n + s.weight, 0);
   for (const s of options) { r -= s.weight; if (r <= 0) return s.keys; }
+  return null;
+}
+
+/** Where a mage likes to stand: close enough for every star, too far for a fist. */
+export const MAGIC_RANGE = 5;
+
+function spellRange(f: Fighter, m: MoveDef): number {
+  if (m.stunt) return (m.stunt.range ?? 3) - 0.4;
+  return m.shot ? (m.shot.ghost ? 4.5 : m.hit.reach - 0.5) : 0.5 + m.hit.reach * f.scale;
+}
+
+/** A spell for this distance: its key and whether to crouch for it. */
+export function chooseSpell(state: MatchState, f: Fighter, dist: number): { key: SkillKey; low: boolean } | null {
+  const options: { key: SkillKey; low: boolean; weight: number }[] = [];
+  SPELLS.forEach((book, b) => {
+    for (const key of SKILL_KEYS) {
+      const m = book[key];
+      if (!canSkill(f, m)) continue;
+      // Stars cost nothing; everything else leaves some breath for the next one.
+      let weight = m.cost?.energy ? 3 : m.cost?.stamina ? 1.2 : 2;
+      if (m.heal) weight = f.hp < f.maxHp * 0.6 && dist > 2.5 ? 6 : 0;
+      else if (dist > spellRange(f, m)) weight = 0;
+      else if (dist < 1.9) weight *= m.hit.around || m.stunt ? 4 : m.shot ? 0.5 : 2.5;
+      if (weight) options.push({ key, low: b === 1, weight });
+    }
+  });
+  let r = nextRandom(state) * options.reduce((n, o) => n + o.weight, 0);
+  for (const o of options) { r -= o.weight; if (r <= 0) return o; }
   return null;
 }

@@ -12,6 +12,8 @@ import { HOMEWORK } from '../story/homework';
 import { PIRATE } from '../story/pirate';
 import { VAMPIRE } from '../story/vampire';
 import { GYM } from '../story/gym';
+import { ORIGIN_BUILDS } from '../story/origins';
+import type { CharacterId } from '../config/characters';
 import { BUILDING, type LevelDef, type NavEdge, type NavNode } from './building';
 
 /**
@@ -230,6 +232,7 @@ export const MAPS: Record<MapId, LevelDef> = {
   office: OFFICE, hotel: HOTEL, warehouse: WAREHOUSE, castle: CASTLE, skyscraper: SKYSCRAPER,
   skyflag: SKYFLAG, bridges: BRIDGES, lastslice: LASTSLICE,
   monday: MONDAY.level, sock: SOCK.level, grandma: GRANDMA.level, chicken: CHICKEN.level, wifi: WIFI.level, homework: HOMEWORK.level, pirate: PIRATE.level, vampire: VAMPIRE.level, gym: GYM.level,
+  ...(Object.fromEntries(ORIGIN_BUILDS.map((b) => [b.story.map, b.level])) as Record<`origin-${CharacterId}`, LevelDef>),
 };
 
 /** Siege buildings, in the order they are offered. */

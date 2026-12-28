@@ -4,6 +4,7 @@ import type { MoveDef } from '../combat/types';
 import { getWeapon, gunOf } from '../config/weapons';
 import { getBotType } from '../config/botTypes';
 import { getCharacter } from '../config/characters';
+import { evadeOf } from '../config/evades';
 import { TUNING } from '../config/tuning';
 import type { LevelDef } from '../level/building';
 import type { ResolvedCosmetics } from '../config/shop';
@@ -22,7 +23,12 @@ import { slabPart } from '../sim/damage';
 import { grabSpot, kindOf } from '../sim/objects';
 import { mountNear, mountOf } from '../sim/mounts';
 import { drawMount, drawSkillShot, skillColors } from './mountArt';
-import { canSkill, SKILL_KEYS, skillsOf } from '../combat/blades';
+import { type Book, bookOf, canSkill, castsSpells, SKILL_KEYS, SPELLS } from '../combat/blades';
+import { signatureOf } from '../combat/signatureMoves';
+import { canReinforce } from '../sim/match';
+import { LESSONS, type LessonId } from '../story/lessons';
+import { drawDecoy, drawEvade, evadeAlpha } from './evadeArt';
+import { drawCastAbove, drawCastBelow, drawMagicShot, drawSwirl, lightning, magicColors, spins } from './magicArt';
 import { entrance, helicopter, roofDrop, truck } from '../sim/rides';
 import { getStyle } from '../config/styles';
 import { playerLabel, TEAM_SHAPE, teamLabel } from '../sim/teams';
@@ -339,7 +345,7 @@ export class Renderer {
   }
 
   /** Chapter, health, the way to go and the big boss. */
-  private storyHud(state: MatchState, story: Story, fs: number, now: number) {
+  private storyHud(state: MatchState, story: Story, fs: number, now: number, L: ReturnType<typeof controlLabels>) {
     const ctx = this.ctx;
     const st = state.story!;
     const hero = storyHero(state);
@@ -352,13 +358,17 @@ export class Renderer {
     };
     const pw = Math.min(this.w * 0.26, 320);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, 10, 8, pw, fs * 3.3, 8);
+    roundRect(ctx, 10, 8, pw, fs * 3.9, 8);
     ctx.fill();
     ctx.textAlign = 'left';
     ctx.font = `800 ${fs * 0.9}px system-ui, sans-serif`;
     ctx.fillStyle = COLORS.text;
     ctx.fillText(isAlive(hero) ? `YOU  ${Math.ceil(hero.hp)} / ${hero.maxHp}` : downText(state, hero), 20, 8 + fs * 0.95);
     bar(20, 8 + fs * 1.8, pw - 20, fs * 0.9, hero.hp / hero.maxHp, hero.hp < hero.maxHp * 0.25 ? '#ef4444' : '#4ade80');
+
+    bar(20, 8 + fs * 3, (pw - 28) / 2, fs * 0.42, hero.stamina / TUNING.combat.stamina.max, '#34d399');
+    bar(28 + (pw - 28) / 2, 8 + fs * 3, (pw - 28) / 2, fs * 0.42, hero.energy / TUNING.combat.energy.max, '#c084fc');
+    this.lessonHud(story.chapters[st.chapter].lessons ?? [], st.learned, pw, fs, L);
 
     const cw = Math.min(this.w * 0.36, fs * 24);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -411,6 +421,36 @@ export class Renderer {
       ctx.fillText(x < 0 ? `◀ ${st.faces[id]}` : `${st.faces[id]} ▶`, x < 0 ? 10 : this.w - 10, Math.max(this.h * 0.25, Math.min(this.h * 0.8, this.sy(f.pos.y + 1))));
     }
     ctx.textAlign = 'center';
+  }
+
+  /** Origin stories: what to try in this chapter, with the keys. */
+  private lessonHud(list: readonly LessonId[], learned: readonly LessonId[], pw: number, fs: number, L: ReturnType<typeof controlLabels>) {
+    if (!list.length) return;
+    const ctx = this.ctx;
+    const row = fs * 1.45;
+    const y = 8 + fs * 4.3;
+    ctx.fillStyle = 'rgba(8,12,24,0.72)';
+    roundRect(ctx, 10, y, pw, fs * 1.5 + row * list.length, 8);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.font = `800 ${fs * 0.78}px system-ui, sans-serif`;
+    ctx.fillStyle = COLORS.flag;
+    ctx.fillText(learned.length === list.length ? '📘 ALL LEARNED!' : '📘 TRY THIS', 20, y + fs * 0.85);
+    list.forEach((id, i) => {
+      const ok = learned.includes(id);
+      const at = y + fs * 1.4 + row * (i + 0.5);
+      ctx.font = `800 ${fs * 0.78}px system-ui, sans-serif`;
+      const keys = LESSONS[id].keys(L);
+      const kw = Math.min(pw * 0.42, ctx.measureText(keys).width + fs * 0.8);
+      ctx.fillStyle = ok ? 'rgba(74,222,128,0.25)' : '#e5e7eb';
+      roundRect(ctx, 20, at - fs * 0.55, kw, fs * 1.1, 4);
+      ctx.fill();
+      ctx.fillStyle = ok ? '#4ade80' : '#111827';
+      ctx.fillText(keys, 20 + fs * 0.4, at, kw - fs * 0.8);
+      ctx.fillStyle = ok ? '#4ade80' : COLORS.text;
+      ctx.font = `600 ${fs * 0.78}px system-ui, sans-serif`;
+      ctx.fillText(`${ok ? '✔ ' : ''}${LESSONS[id].text}`, 28 + kw, at, pw - kw - 28);
+    });
   }
 
   private names: readonly (string | null)[] | undefined;
@@ -1288,6 +1328,7 @@ export class Renderer {
       a = since > 0 ? Math.max(0, 1 - since / 30) : 1;
       if (a <= 0) return;
     } else if (f.spawnProtected && Math.floor(state.tick / 6) % 2 === 0) a = 0.4;
+    if (isAlive(f)) a *= evadeAlpha(f);
 
     const flashing = state.tick < f.flashUntil;
     const base = teamColor(pal, f.team);
@@ -1371,6 +1412,11 @@ export class Renderer {
     const belt = f.isBoss ? type?.color ?? null : f.botType && f.botType !== 'basic' ? getBotType(f.botType).color : null;
 
     const drag = this.motion(state, f, mem, mapAll(j, W), !!move?.stunt || f.action === 'DODGE' || mem.flip !== 0, front, a, loose ? 1 : f.facing);
+    const cast = isAlive(f) && !loose ? move : null;
+    if (cast) drawCastBelow(this.brush(), f, cast, x, y, 0);
+    drawDecoy(this.brush(), f, x, y);
+    drawEvade(this.brush(), f, x, y);
+    if (cast && spins(cast)) drawSwirl(this.brush(), f, cast, x, y, pose.turn, false, 0);
     ctx.save();
     ctx.globalAlpha = a;
     ctx.lineCap = 'round';
@@ -1425,6 +1471,10 @@ export class Renderer {
     });
     ctx.restore();
     if (isAlive(f) && !loose) this.drawArc(state, f, mem, j, W, variant);
+    if (cast) {
+      if (spins(cast)) drawSwirl(this.brush(), f, cast, x, y, pose.turn, true, 0);
+      drawCastAbove(this.brush(), f, cast, x, y, [j.handF, j.handB].map((h) => { const q = W(h); return [this.sx(q.x), this.sy(q.y)] as const; }), 0);
+    }
     if (f.action === 'GUARDBREAK' || (f.action === 'KNOCKDOWN' && f.grounded)) this.drawStars(W(j.head), f.scale, state.tick);
 
     if (isAlive(f)) this.drawMarkers(state, f, x, y, loose ? null : j, opt, a);
@@ -1675,7 +1725,7 @@ export class Renderer {
     mem.arc = mem.arc.filter((q) => state.tick - q.tick < 9);
     const arc = mem.arc;
     if (arc.length < 2) { if (!m) mem.move = ''; return; }
-    const glow = skillColors(mem.move);
+    const glow = skillColors(mem.move) ?? magicColors(mem.move);
     const strong = !!m && (m.hit.damage >= 11 || m.category === 'special');
     const ctx = this.ctx;
     ctx.save();
@@ -1742,6 +1792,7 @@ export class Renderer {
         this.line({ x, y }, { x: x + Math.cos(state.tick * 0.4) * 0.2, y: y + Math.sin(state.tick * 0.4) * 0.2 }, 0.07, flash ? '#38bdf8' : '#facc15');
         continue;
       }
+      if (magicColors(s.move)) { drawMagicShot(this.brush(), s.move, x, y, s.vx, s.vy, state.tick + alpha); continue; }
       if (skillColors(s.move)) { drawSkillShot(this.brush(), s.move, x, y, s.vx, s.vy, state.tick + alpha); continue; }
       const mounted = s.move === 'mount_gun';
       const muzzle = mounted ? 0 : owner ? ((getWeapon(owner.weapon).cls === 'pistol' ? 0.62 : 0.4) + getWeapon(owner.weapon).length) * owner.scale : 0;
@@ -1888,6 +1939,10 @@ export class Renderer {
         this.line({ x: p.x, y: p.y }, { x: p.x - p.vx * 0.035, y: p.y - p.vy * 0.035 }, p.size, p.color);
       } else ctx.fillRect(this.sx(p.x) - s / 2, this.sy(p.y) - s / 2, s, s);
     }
+    for (const b of fx.bolts) {
+      ctx.globalAlpha = Math.min(1, b.life / 0.18);
+      lightning(ctx, this.sx(b.x) + 0.4 * this.scale, this.sy(b.y0), this.sx(b.x), this.sy(b.y1), 0.075 * this.scale, b.seed + Math.floor(b.life * 25), magicColors('mg_thunder')!);
+    }
     for (const b of fx.bursts) {
       const t = 1 - b.life / b.max;
       const cx = this.sx(b.x);
@@ -2000,7 +2055,7 @@ export class Renderer {
     }
 
     const classic = state.config.rules.objective === 'SIEGE' && state.config.players.length === 2;
-    if (story) this.storyHud(state, story, fs, opt.now);
+    if (story) this.storyHud(state, story, fs, opt.now, opt.controlHints?.[0] ?? CONTROL_LABELS.p1);
     else if (classic) {
       const panelW = Math.min(w * 0.36, 460);
       this.teamPanel(state, 'ATTACKER', 10, 8, panelW, fs, pal.attacker);
@@ -2423,7 +2478,7 @@ export class Renderer {
     menu.hits = [];
     if (!menu.open || !state.rounds) return;
     const ctx = this.ctx;
-    const pages = BuyMenu.pages(state);
+    const pages = BuyMenu.pages(state, player);
     const items = BuyMenu.items(state, player, menu.page);
     const pw = Math.min(this.w * (half ? 0.48 : 0.8), fs * 50);
     const row = Math.min(fs * 2, (this.h * 0.66 - fs * 5) / Math.max(pages.length, 12));
@@ -2638,8 +2693,8 @@ export class Renderer {
     ctx.fillText(`[${L.nextTool}] next trap · [${L.useTool}] set it here, or take one back · doors are open to you`, px + fs * 0.8, py + fs * 6.35, pw - fs * 1.6);
   }
 
-  /** Blade Masters: the six skills with their keys; grey = not enough stamina or energy. */
-  private skillBar(f: Fighter, set: NonNullable<ReturnType<typeof skillsOf>>, side: 0 | 1, fs: number, L: ReturnType<typeof controlLabels>, up: number) {
+  /** Six skills with their keys; grey = not enough stamina or energy. `low` = the crouching book of a mage. */
+  private skillBar(f: Fighter, set: Book, side: 0 | 1, fs: number, L: ReturnType<typeof controlLabels>, up: number, low?: boolean) {
     const ctx = this.ctx;
     const key = { P: L.punch, K: L.kick, L: L.block, W: L.weapon, H: L.heavy, S: L.special };
     const w = Math.min(fs * 7.2, (this.w * 0.48 - 24) / SKILL_KEYS.length);
@@ -2653,10 +2708,12 @@ export class Renderer {
       const m = set[k];
       const x = x0 + i * w;
       const ready = canSkill(f, m);
-      ctx.globalAlpha = ready ? 1 : 0.5;
+      ctx.globalAlpha = (ready ? 1 : 0.5) * (low === undefined || low === f.crouching ? 1 : 0.62);
       ctx.fillStyle = f.moveId === m.id ? 'rgba(251,191,36,0.55)' : 'rgba(10,13,22,0.82)';
       roundRect(ctx, x + 2, y, w - 4, h, 6);
       ctx.fill();
+      const own = magicColors(m.id);
+      if (own) { ctx.fillStyle = own[1]; ctx.fillRect(x + 6, y + 1, w - 12, 2.5); }
       const need = m.cost?.energy ?? 0;
       if (need) {
         ctx.fillStyle = ready ? '#fbbf24' : '#a16207';
@@ -2664,7 +2721,7 @@ export class Renderer {
       }
       ctx.fillStyle = ready ? '#fde68a' : '#9ca3af';
       ctx.font = `900 ${fs * 0.9}px system-ui, sans-serif`;
-      ctx.fillText(key[k], x + w / 2, y + h * 0.32, w - 8);
+      ctx.fillText(low ? `${L.down} + ${key[k]}` : key[k], x + w / 2, y + h * 0.32, w - 8);
       ctx.fillStyle = COLORS.text;
       ctx.font = `600 ${fs * 0.66}px system-ui, sans-serif`;
       ctx.fillText(m.name, x + w / 2, y + h * 0.7, w - 8);
@@ -2688,14 +2745,20 @@ export class Renderer {
     const squadText = hasSquad ? ` · squad ${cmd}` : '';
     const r = state.reserves[player];
     const wait = r ? Math.ceil((r.readyTick - state.tick) / 60) : 0;
-    const call = !hasSquad || !L || ctrl === 'CPU' || !r ? ''
+    const call = (!hasSquad && !canReinforce(state, player)) || !L || ctrl === 'CPU' || !r ? ''
       : r.left > 0 ? `[${L.addBot}] add ${getBotType(r.pick).icon} ${getBotType(r.pick).name}${wait > 0 ? ` in ${wait}s` : ''} (${r.left} left) · [${L.nextBot}] change type` : 'No reinforcements left';
     const main = ctrl === 'CPU'
       ? `CPU · ${teamLabel(state, boss.team, this.names)}${squadText} · ${weapon}`
       : `${who}${squadText}${hasSquad && L ? ` [${L.command}]` : ''}${boss.style && boss.style !== 'street' ? ` · ${getStyle(boss.style).name.toUpperCase()}` : ''} · ${weapon}${L ? ` ${state.story ? '' : ` · [${L.gear}] ${state.rounds ? 'next weapon' : 'change gear'}`}` : ''}`;
-    const blade = state.config.rules.blades ? skillsOf(boss.weapon) : null;
-    if (blade && L && ctrl === 'HUMAN') this.skillBar(boss, blade, side, fs, L, opt.showHints ? 3.6 : 2.6);
-    const hint = !L ? '' : blade ? `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · hold ${L.block} block, tap it for the skill · ${L.dodge} dodge · after a hit press another skill at once` : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special · ${L.punch}+${L.kick} flip over · ${L.block} block · ${L.dodge} dodge${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
+    const blade = bookOf(state.config.rules, boss);
+    const magic = castsSpells(state.config.rules, boss);
+    const own = signatureOf(boss.character);
+    if (blade && L && ctrl === 'HUMAN') {
+      const up = (opt.showHints ? 3.6 : 2.6) + (call ? 1.2 : 0);
+      this.skillBar(boss, blade, side, fs, L, up, magic ? false : undefined);
+      if (magic) this.skillBar(boss, SPELLS[1], side, fs, L, up + 2.5, true);
+    }
+    const hint = !L ? '' : magic ? `${L.move} move · ${L.jumpClimb} jump · hold ${L.down} for the second row of spells · hold ${L.block} block, tap it for the spell · ${L.dodge} ${evadeOf(boss.character).name.toLowerCase()}` : blade ? `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · hold ${L.block} block, tap it for the skill · ${L.dodge} dodge · after a hit press another skill at once` : `${L.move} move · ${L.jumpClimb} jump · ${L.down} crouch · ${L.punch} punch · ${L.kick} kick · ${L.heavy} heavy · ${L.weapon} ${boss.weapon === 'FISTS' ? 'elbow' : held.gun ? 'shoot' : 'weapon'} · ${L.special} special${own && !state.config.rules.blades ? ` · ${L.down}+${L.special} ${own.name}` : ''} · ${L.kick}+${L.heavy} 360 kick · ${L.punch}+${L.kick} flip over · hold ${L.block} block · tap ${L.block} or ${L.dodge} ${evadeOf(boss.character).name.toLowerCase()}${state.parts.length ? ` · ${L.grab} grab object` : ''}`;
     const x = side === 0 ? 12 : this.w - 12;
     ctx.textAlign = side === 0 ? 'left' : 'right';
     ctx.font = `800 ${fs * 0.85}px system-ui, sans-serif`;

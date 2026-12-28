@@ -7,7 +7,7 @@ import { computeRewards } from '@/game/modes/rewards';
 import { computeResults, createMatch, stepMatch } from '@/game/sim/match';
 import { isAlive, killFighter } from '@/game/sim/combat';
 import { fightOf, storyBoss, storyHero } from '@/game/sim/story';
-import { STORIES } from '@/game/story/catalog';
+import { ORIGINS, STORIES } from '@/game/story/catalog';
 import { EMPTY_INPUT, type AiLevel, type GameEvent, type InputFrame, type MatchState } from '@/game/sim/types';
 import { StoryPlayer } from './storyPlayer';
 
@@ -26,10 +26,10 @@ describe('story catalogue', () => {
     expect(STORIES).toHaveLength(10);
     expect(new Set(STORIES.map((s) => s.id)).size).toBe(10);
     for (const s of STORIES) expect(s.story!.chapters.length, s.id).toBeGreaterThanOrEqual(5);
-    expect([...getMode('story')!.maps].sort()).toEqual(STORIES.map((s) => s.story!.map).sort());
+    expect([...getMode('story')!.maps].sort()).toEqual([...STORIES, ...ORIGINS].map((s) => s.story!.map).sort());
   });
 
-  it.each(STORIES.map((s) => [s.id, s.story!] as const))('%s: everybody and everything stands on something', (_, story) => {
+  it.each([...STORIES, ...ORIGINS].map((s) => [s.id, s.story!] as const))('%s: everybody and everything stands on something', (_, story) => {
     const L = getLevel(story.map);
     expect(validateLevel(L)).toEqual([]);
     const on = (x: number, y: number) => [...L.solids, ...L.platforms!].some((p) => Math.abs(p.y1 - y) < 1e-6 && x > p.x0 && x < p.x1);

@@ -254,11 +254,21 @@ describe('game server admin API (A-07 … A-14)', () => {
     await b.wait('error', (m) => m.code === 'closed');
     b.msgs.length = 0;
     b.send({ t: 'room.create', mode: 'duel', settings: { room: 'neon' } });
-    await b.wait('room');
+    const power = (await b.wait('room')).room.code;
     b.msgs.length = 0;
     b.send({ t: 'room.settings', settings: { room: 'ice' } });
     await b.wait('error', (m) => m.code === 'closed');
     await api('/admin/settings', { closedModes: [], closedRooms: [], motd: '' });
+    // Power: the next match carries the admin's numbers to everybody.
+    expect((await api('/admin/power', { items: { 'fighter:mage': { hp: 80 }, junk: { hp: 1 } } })).status).toBe(200);
+    b.msgs.length = 0;
+    a.send({ t: 'room.leave' });
+    a.send({ t: 'room.join', code: power });
+    await a.wait('room', (m) => m.room.code === power);
+    a.send({ t: 'room.update', ready: true });
+    b.send({ t: 'room.update', ready: true });
+    expect((await b.wait('start')).config.power).toEqual({ 'fighter:mage': { hp: 80 } });
+    await api('/admin/power', { items: {} });
     a.close(); b.close();
   }, 30000);
 

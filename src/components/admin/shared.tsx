@@ -97,7 +97,7 @@ export function ConfirmDialog(p: ConfirmProps) {
 
   const noteOk = !p.note?.required || note.trim().length >= 3;
   return (
-    <dialog ref={ref} className="adm-dialog" onClose={p.onClose} aria-labelledby="adm-dialog-title">
+    <dialog ref={ref} className="adm-dialog" onClose={() => { if (!ref.current?.open) p.onClose(); /* open again = React's development double mount */ }} aria-labelledby="adm-dialog-title">
       <form
         method="dialog"
         onSubmit={async (e) => {

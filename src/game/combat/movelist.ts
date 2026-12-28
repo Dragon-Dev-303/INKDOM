@@ -4,6 +4,7 @@
  * CONTRACT for UI code: only `MoveDoc`, `listMoveDocs` and `formatInputs` are public.
  */
 import { keyName, type Action, type Bindings } from '../config/controls';
+import { getCharacter } from '../config/characters';
 import { getStyle } from '../config/styles';
 import { getWeapon } from '../config/weapons';
 import { MOVE_BY_ID, MOVES } from './moves';
@@ -87,6 +88,7 @@ function properties(m: MoveDef): string[] {
   if (h.launch) p.push('Launcher');
   if (h.knockdown === true) p.push('Knockdown');
   if (h.knockdown === 'counter') p.push('Knockdown on counter-hit');
+  if (m.heal) p.push(`Heals ${m.heal}`);
   if (h.grab) p.push('Cannot be blocked');
   if (m.stunt?.land && m.stunt.land > 0) p.push('Ends behind the enemy');
   if (m.stunt?.evade) p.push('Cannot be hit in mid-move');
@@ -101,6 +103,7 @@ function properties(m: MoveDef): string[] {
 
 function requiresText(m: MoveDef): string | null {
   const parts: string[] = [];
+  if (m.requires?.character) parts.push(getCharacter(m.requires.character)!.name);
   if (m.requires?.style) parts.push(getStyle(m.requires.style).name);
   const w = m.requires?.weapons;
   if (w) parts.push(w.length > 3 ? 'Any gun' : w.map((x) => (x === 'FISTS' ? 'Unarmed' : getWeapon(x).name)).join(' / '));

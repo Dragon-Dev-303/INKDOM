@@ -1,7 +1,11 @@
+import { getCharacter, type CharacterId } from '../config/characters';
+import { powerOf } from '../config/power';
+import { TUNING } from '../config/tuning';
 import { magOf } from '../config/weapons';
+import { LESSONS, type LessonId } from '../story/lessons';
 import type { BotTypeId } from '../config/botTypes';
 import { nextRandom, randomInt } from '../core/rng';
-import { floorFromY, type LevelDef } from '../level/building';
+import { floorFromY, surfaceBelow, type LevelDef } from '../level/building';
 import { storyOf } from '../story/catalog';
 import type { Chapter, Fight, Foe, Line, Story } from '../story/types';
 import { isAlive, killFighter } from './combat';
@@ -33,6 +37,8 @@ export interface StoryState {
   met: boolean[];
   phase: number;
   armorUntil: number;
+  /** Lessons of this chapter the hero has done. */
+  learned: LessonId[];
   /** Tick the boss fell; -1 before. */
   overAt: number;
 }
@@ -78,7 +84,7 @@ export function initStory(state: MatchState, level: LevelDef): void {
   const first = story.chapters[0];
   state.story = {
     chapter: 0, fight: 0, active: false, wave: 0, waveAt: -1, foes: [], faces: { [BOSS]: story.boss.face }, check: { ...first.start },
-    queue: [...first.lines], nextLine: 0, bubbles: [], hold: 0, tauntAt: 0, met: story.npcs.map(() => false), phase: 0, armorUntil: 0, overAt: -1,
+    queue: [...first.lines], nextLine: 0, bubbles: [], hold: 0, tauntAt: 0, met: story.npcs.map(() => false), phase: 0, armorUntil: 0, learned: [], overAt: -1,
   };
   put(hero, first.start, level, 1);
   arm(hero, first.weapon);
@@ -120,11 +126,36 @@ function spawn(state: MatchState, level: LevelDef, foes: readonly Foe[], add: Ad
   }
 }
 
+/** The moment of an origin story: the hero is somebody now. */
+function become(state: MatchState, id: CharacterId): void {
+  const hero = state.fighters[HERO];
+  const { kit } = getCharacter(id)!;
+  hero.character = id;
+  state.config.players[0].character = id;
+  const { hp, ...boost } = powerOf(state.config.power, hero);
+  hero.boost = boost;
+  hero.maxHp = Math.round(TUNING.fighters.bossHp * kit.hp * hp);
+  hero.hp = hero.maxHp;
+  hero.scale = TUNING.fighters.bossScale * kit.size;
+  hero.energy = TUNING.combat.energy.max;
+  if (id === 'commander') state.reserves[0].left = 1;
+}
+
+/** Bots of a commander: they stand next to the hero when they arrive or have lost the way. */
+export function besideHero(state: MatchState, f: Fighter, level: LevelDef): void {
+  const hero = state.fighters[HERO];
+  // A step behind, unless there is a hole or a wall.
+  const x = hero.pos.x - hero.facing;
+  const free = Math.abs(surfaceBelow(level, x, hero.pos.y + 0.1) - hero.pos.y) < 0.05 && !level.solids.some((b) => x > b.x0 - 0.4 && x < b.x1 + 0.4 && b.y1 > hero.pos.y + 0.1 && b.y0 < hero.pos.y + 1.7);
+  put(f, free ? { x, y: hero.pos.y } : hero.pos, level, hero.facing);
+}
+
 function enter(state: MatchState, story: Story, n: number, events: GameEvent[]): void {
   const st = state.story!;
   const c = story.chapters[n];
   const hero = state.fighters[HERO];
-  Object.assign(st, { chapter: n, fight: 0, active: false, foes: [], check: { ...c.start }, queue: [...c.lines], nextLine: state.tick + 60 });
+  Object.assign(st, { chapter: n, fight: 0, active: false, foes: [], check: { ...c.start }, queue: [...c.lines], nextLine: state.tick + 60, learned: [] });
+  if (c.becomes) become(state, c.becomes);
   arm(hero, c.weapon);
   heal(hero, 1);
   events.push({ type: 'STORY', action: 'CHAPTER', n, x: hero.pos.x, y: hero.pos.y });
@@ -141,6 +172,17 @@ export function tickStory(state: MatchState, level: LevelDef, events: GameEvent[
 
   // What happened this tick.
   const end = events.length;
+  const fresh = events.slice(from, end);
+  for (const id of story.chapters[st.chapter].lessons ?? []) {
+    if (st.learned.includes(id) || !isAlive(hero) || !LESSONS[id].done(state, hero, fresh)) continue;
+    st.learned.push(id);
+    events.push({ type: 'STORY', action: 'LEARN', n: st.learned.length, x: hero.pos.x, y: hero.pos.y });
+  }
+  for (const f of state.fighters) {
+    if (f.owner !== 0 || f.isBoss || !isAlive(f)) continue;
+    const away = Math.abs(f.pos.x - hero.pos.x) > 13 || Math.abs(f.pos.y - hero.pos.y) > 6;
+    if (fresh.some((e) => e.type === 'RESPAWN' && e.fighter === f.id) || (away && isAlive(hero) && hero.grounded)) besideHero(state, f, level);
+  }
   for (let i = from; i < end; i++) {
     const e = events[i];
     if (e.type === 'RESPAWN' && e.fighter === HERO) { put(hero, st.check, level, 1); arm(hero, heldNow(story, st)); }
@@ -158,8 +200,7 @@ export function tickStory(state: MatchState, level: LevelDef, events: GameEvent[
     if (!isAlive(f) || !story.hazards.some((h) => f.pos.x > h.x0 && f.pos.x < h.x1 && f.pos.y < h.y1)) continue;
     events.push({ type: 'STORY', action: 'SPLAT', n: 0, x: f.pos.x, y: f.pos.y });
     killFighter(state, f, tick - f.lastHitTick < 180 ? f.lastHitterId : -1, events);
-    if (f.id !== HERO) f.respawnAt = -1;
-    else hero.respawnAt = tick + RESPAWN_TICKS;
+    f.respawnAt = f.id === HERO ? tick + RESPAWN_TICKS : f.owner === 0 ? tick + RESPAWN_TICKS * 3 : -1;
   }
 
   // Wind, or a road that runs backwards.

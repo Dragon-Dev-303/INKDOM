@@ -16,6 +16,8 @@ const pick = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list
 
 /** Pooled particles, floating markers and screen shake (plan §4.9, §5.8). Render-side only. */
 export class Fx {
+  /** Lightning that has just struck: x, from, down to. */
+  bolts: { x: number; y0: number; y1: number; seed: number; life: number }[] = [];
   private pool: Particle[] = Array.from({ length: TUNING.fx.maxParticles }, () => ({
     x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '#fff', size: 0.05, kind: 'dot', active: false,
   }));
@@ -105,6 +107,25 @@ export class Fx {
     for (let i = 0; i < 10; i++) this.spawn(x + (Math.random() - 0.5) * r, y + (Math.random() - 0.5) * r, (Math.random() - 0.5) * 2, 1 + Math.random() * 2, 0.6 + Math.random() * 0.5, i % 3 ? '#6b7280' : '#374151', 0.28, 'smoke');
     this.word(x, y + r + 0.3, 'KABOOM!', '#fb923c');
     this.shake(2.4);
+  }
+
+  /** A spell arriving: a ring and sparks in its colours. */
+  magic(x: number, y: number, r: number, [light, dark]: readonly [string, string]) {
+    this.bursts.push({ x, y, r, dir: 0, kind: 'ring', color: dark, life: 0.34, max: 0.34 }, { x, y, r: r * 0.6, dir: Math.random() * 6, kind: 'star', color: light, life: 0.14, max: 0.14 });
+    for (let i = 0; i < 12 + r * 6; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2 + Math.random() * (4 + r * 3);
+      this.spawn(x, y, Math.cos(a) * sp, Math.sin(a) * sp + 1, 0.3 + Math.random() * 0.4, i % 2 ? light : dark, 0.06 + Math.random() * 0.05, i % 3 ? 'spark' : 'dot');
+    }
+  }
+
+  lightning(x: number, y0: number, y1: number) {
+    this.bolts.push({ x, y0, y1, seed: Math.floor(Math.random() * 99), life: 0.3 });
+    this.shake(1.6);
+  }
+
+  smoke(x: number, y: number, colors: readonly string[]) {
+    for (let i = 0; i < 14; i++) this.spawn(x + (Math.random() - 0.5) * 0.8, y + Math.random() * 1.7, (Math.random() - 0.5) * 2.4, 0.4 + Math.random() * 1.2, 0.5 + Math.random() * 0.4, colors[i % colors.length], 0.22, 'smoke');
   }
 
   rocketSmoke(x: number, y: number) {
@@ -201,6 +222,8 @@ export class Fx {
     }
     for (const m of this.markers) { m.life -= dt; m.y += 0.6 * dt; }
     this.markers = this.markers.filter((m) => m.life > 0);
+    for (const b of this.bolts) b.life -= dt;
+    this.bolts = this.bolts.filter((b) => b.life > 0);
     for (const b of this.bursts) b.life -= dt;
     this.bursts = this.bursts.filter((b) => b.life > 0);
     this.shakeTime = Math.max(0, this.shakeTime - dt);
@@ -225,6 +248,7 @@ export class Fx {
     this.reacts.clear();
     this.markers = [];
     this.bursts = [];
+    this.bolts = [];
     this.props = [];
     this.shakeTime = 0;
   }

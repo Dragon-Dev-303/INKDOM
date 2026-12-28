@@ -1,3 +1,4 @@
+import type { PowerTable } from '../src/game/config/power';
 import { newSeed } from '../src/game/core/rng';
 import type { Receiver, SnapshotEncoder } from '../src/game/net/binary';
 import type { BotTypeId } from '../src/game/config/botTypes';
@@ -47,6 +48,8 @@ export interface RoomOptions extends RunnerOptions {
   forfeitAfterMs?: number;
   /** Test servers at home: every blade may be used in Blade Masters. The internet server leaves this off. */
   allBlades?: boolean;
+  /** Strength of fighters and bots (admin panel); the admin can change it while the server runs. */
+  power?: PowerTable;
 }
 
 export type RoomError = { code: ErrorCode; message: string };
@@ -411,6 +414,7 @@ export class Room {
       return;
     }
     const config = drawFighters(buildConfig(this.mode, choices, this.opts.allBlades ? 'ALL' : 'DEFAULT'));
+    config.power = this.opts.power;
     this.runner?.stop();
     let n = 0;
     this.slots = this.seats.map((s) => (this.settings.noBots && !s ? -1 : n++));

@@ -29,7 +29,7 @@ const leaderKit = (state: MatchState, f: Fighter): Readonly<CharacterKit> => kit
 
 /** Damage multiplier of everything this fighter hits. */
 const baseDamage = (state: MatchState, f: Fighter): number =>
-  fighterKit(f).damage * (f.isBoss
+  fighterKit(f).damage * f.boost.damage * (f.isBoss
     ? (state.tick < (state.wallets[f.playerIndex]?.glovesUntil ?? 0) ? SHOP.gloves : 1)
     : C.botDamageMultiplier * leaderKit(state, f).squadDamage * loyalty(state, f));
 
@@ -149,7 +149,9 @@ export function killFighter(state: MatchState, v: Fighter, killerId: number, eve
   v.crouching = false;
   v.deathTick = state.tick;
   // Round matches: out until the next round.
-  v.respawnAt = inRounds(state) ? -1 : state.tick + Math.round(respawnSeconds * 60);
+  // The one bot of a commander without a squad has one life (stories: it comes back).
+  const lone = !v.isBoss && !state.story && !state.config.players[v.owner]?.bots && state.config.players[v.owner]?.character === 'commander';
+  v.respawnAt = inRounds(state) || lone ? -1 : state.tick + Math.round(respawnSeconds * 60);
   v.stats.deaths++;
   const lost = v.isBoss ? state.wallets[v.playerIndex] : undefined;
   if (lost) lost.armor = lost.shield = 0;
@@ -388,6 +390,21 @@ export function regenHealth(f: Fighter, tick: number): void {
   if (tick - f.lastHitTick < k.regenDelaySeconds * 60) return;
   f.hp = Math.min(f.maxHp, f.hp + k.regenPerSecond / 60);
 }
+
+/** Healing moves: the caster and friends close by. */
+export function castAuras(state: MatchState, events: GameEvent[]): void {
+  for (const f of state.fighters) {
+    const m = currentMove(f);
+    if (!m?.heal || f.hitstop > 0 || f.actionTick !== m.frames.startup) continue;
+    for (const o of state.fighters) {
+      if (o.team !== f.team || !isAlive(o) || Math.hypot(o.pos.x - f.pos.x, o.pos.y - f.pos.y) > HEAL_RANGE) continue;
+      const by = Math.min(m.heal, o.maxHp - o.hp);
+      o.hp += by;
+      if (by >= 1) events.push({ type: 'HEAL', fighter: o.id, by: Math.round(by) });
+    }
+  }
+}
+const HEAL_RANGE = 4;
 
 /** Medic bots mend the most wounded ally within reach. */
 export function healAllies(state: MatchState): void {

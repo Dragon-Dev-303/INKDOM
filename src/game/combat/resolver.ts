@@ -51,7 +51,8 @@ export function canUse(f: Fighter, m: MoveDef): boolean {
   const r = m.requires;
   if (r?.style && r.style !== f.style) return false;
   if (r?.weapons && !r.weapons.includes(baseOf(f.weapon))) return false;
-  if (m.shot && f.ammo <= 0) return false;
+  if (r?.character && r.character !== f.character) return false;
+  if (m.shot && !m.skill && f.ammo <= 0) return false;
   if (m.stunt && f.mode !== 'GROUND') return false; // no run-up on stairs
   if (r?.energy && f.energy < r.energy) return false;
   const stamina = Math.max(r?.stamina ?? 0, m.cost?.stamina ?? 0);
@@ -81,7 +82,7 @@ export function inChainWindow(f: Fighter): boolean {
 }
 
 /** On the same buttons a move of the style wins over one of the weapon, and that over a common one. */
-const rank = (m: MoveDef) => (m.requires?.style ? 0 : m.requires?.weapons ? 1 : 2);
+const rank = (m: MoveDef) => (m.requires?.character || m.requires?.style ? 0 : m.requires?.weapons ? 1 : 2);
 const BY_STYLE = [...MOVES].sort((a, b) => rank(a) - rank(b));
 
 const starterAir = (m: MoveDef, air: boolean) => {

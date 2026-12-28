@@ -16,7 +16,7 @@ interface Step {
 
 const STEPS: Step[] = [
   { id: 'move', title: 'Movement', goal: 'Run, jump, crouch and climb the stairs to floor 2.', tips: ['Hold up at the foot of a stair or ladder to climb.', 'Hold down at the top to go back down.'], keys: ['left', 'right', 'up', 'down'] },
-  { id: 'combat', title: 'Combat basics', goal: 'Land punches and kicks, block a heavy and dodge through an attack.', tips: ['Hold block; add down to block lows.', 'Dodge is invulnerable but costs stamina.'], keys: ['punch', 'kick', 'heavy', 'block', 'dodge'] },
+  { id: 'combat', title: 'Combat basics', goal: 'Land punches and kicks, block a heavy and dodge through an attack.', tips: ['Hold block; add down to block lows.', 'Tap block or press dodge to get out of the way. It costs stamina, and every fighter does it differently.'], keys: ['punch', 'kick', 'heavy', 'block', 'dodge'] },
   { id: 'combos', title: 'Combos', goal: 'Chain three hits: punch, punch, kick.', tips: ['Press the next button during the hit to chain.', 'See the full list on the Move list screen.'], keys: ['punch', 'kick', 'special'] },
   { id: 'squad', title: 'Squad orders', goal: 'Order your squad to follow, hold and attack.', tips: ['The command key cycles FOLLOW → HOLD → ATTACK.', 'The Commander overlay previews all six orders.'], keys: ['command'] },
   { id: 'flag', title: 'Flag capture', goal: 'Reach the roof and hold the flag until the bar fills.', tips: ['Attackers win by capturing; defenders win if time runs out.', 'Clear the stairwell before you push up.'], keys: ['up', 'weapon'] },

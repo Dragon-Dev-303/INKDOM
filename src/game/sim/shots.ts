@@ -68,6 +68,40 @@ export function tickReload(f: Fighter, tick: number): void {
   if (f.ammo < mag && tick >= f.reloadAt) f.ammo = mag;
 }
 
+/** Nearest living enemy within `range`, not far above or below. */
+function nearestTo(state: MatchState, team: Fighter['team'], x: number, y: number, range: number): Fighter | null {
+  let best: Fighter | null = null;
+  let d = range;
+  for (const v of state.fighters) {
+    if (v.team === team || !isAlive(v) || isInvulnerable(v, state.tick) || Math.abs(v.pos.y - y) > 2.6) continue;
+    const dx = Math.abs(v.pos.x - x);
+    if (dx < d) { d = dx; best = v; }
+  }
+  return best;
+}
+
+/** Stars that bend towards somebody, and the black hole that bends everybody towards itself. */
+function steer(state: MatchState, s: Shot, m: MoveDef, owner: Fighter): void {
+  const { homing, pull } = m.shot!;
+  if (homing) {
+    const v = nearestTo(state, owner.team, s.x, s.y, 7);
+    if (v) {
+      const now = Math.atan2(s.vy, s.vx);
+      let turn = Math.atan2(v.pos.y + 0.95 * v.scale - s.y, v.pos.x - s.x) - now;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      const a = now + Math.max(-homing * DT, Math.min(homing * DT, turn));
+      const speed = Math.hypot(s.vx, s.vy);
+      s.vx = Math.cos(a) * speed;
+      s.vy = Math.sin(a) * speed;
+    }
+  }
+  if (pull) for (const v of state.fighters) {
+    const dx = s.x - v.pos.x;
+    if (v.team === owner.team || !isAlive(v) || isInvulnerable(v, state.tick) || Math.abs(dx) > pull || Math.abs(dx) < 0.2 || Math.abs(v.pos.y + 0.9 - s.y) > 2.4) continue;
+    if (v.mode === 'GROUND' || v.mode === 'AIR') v.vel.x += Math.sign(dx) * 26 * DT;
+  }
+}
+
 function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[], free = false): void {
   const d = m.shot!;
   const own = m.prop || m.tool || m.skill ? null : gunOf(f.weapon);
@@ -78,6 +112,15 @@ function fire(state: MatchState, f: Fighter, m: MoveDef, events: GameEvent[], fr
   const power = own ? powerOf(state, f.weapon, m, free) : 1;
   if (m.prop && !m.tool && f.carry < 0) return;
   const y = muzzleY(f, m);
+  if (d.sky) {
+    // Out of the sky, on whoever is nearest; with nobody there a few steps ahead.
+    const v = nearestTo(state, f.team, f.pos.x, f.pos.y, m.hit.reach);
+    const at = v ? v.pos : { x: f.pos.x + f.facing * 3, y: f.pos.y };
+    if (v && v !== f) f.facing = v.pos.x < f.pos.x ? -1 : 1;
+    state.shots.push({ id: state.nextShot++, owner: f.id, move: m.id, x: at.x, y: at.y + d.sky, px: at.x, py: at.y + d.sky, vx: 0, vy: -d.speed, left: Math.round((range / d.speed) * 60), prop: -1, power });
+    kick(f, m, events);
+    return;
+  }
   for (let i = 0; i < pellets; i++) {
     const fan = pellets > 1 ? (i / (pellets - 1) - 0.5) * 2 : nextRandom(state) * 2 - 1;
     const a = f.aim + fan * spread;
@@ -168,7 +211,7 @@ function blind(v: Fighter, ticks: number): void {
 function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: LevelDef, events: GameEvent[]): void {
   const radius = m.shot!.blast ?? 0;
   const owner = state.fighters[s.owner];
-  events.push({ type: 'EXPLODE', x: s.x, y: s.y, r: radius });
+  events.push({ type: 'EXPLODE', x: s.x, y: s.y, r: radius, ...(m.skill ? { move: m.id } : {}) });
   if (!m.shot!.flash) damageAt(state, level, s.x, s.y, radius * 0.8, owner, m.hit.damage * TUNING.damage.blast, events);
   if (!m.shot!.flash) blastTraps(state, s.x, s.y, radius, m.hit.damage * 3, s.owner, events);
   for (const v of state.fighters) {
@@ -183,6 +226,7 @@ function explode(state: MatchState, s: Shot, m: MoveDef, direct: number, level: 
       continue;
     }
     if (v.id === owner.id) {
+      if (m.skill) continue;
       // Rocket jump: thrown about, not hurt.
       if (v.mode === 'GROUND' || v.mode === 'AIR') {
         v.vel.x = (Math.sign(v.pos.x - s.x) || -v.facing) * 6;
@@ -209,6 +253,7 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
     if (!m?.shot || !owner) continue;
     s.px = s.x;
     s.py = s.y;
+    steer(state, s, m, owner);
     const steps = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vy) * DT) / S.stepLength));
     const thrown = s.prop >= 0;
     // Furniture coming down with the floor is as wide as it looks.
@@ -236,7 +281,7 @@ export function stepShots(state: MatchState, level: LevelDef, events: GameEvent[
         if (!m.shot.blast) hurtTrap(state, state.traps[block], m.hit.damage, owner.id, events);
         break;
       }
-      const v = state.fighters.find((o) => {
+      const v = m.shot.ghost ? undefined : state.fighters.find((o) => {
         if (o.team === owner.team || !isAlive(o) || isInvulnerable(o, state.tick)) return false;
         const b = hurtbox(o);
         return s.x > b.x0 - wide && s.x < b.x1 + wide && s.y > b.y0 && s.y < b.y1;

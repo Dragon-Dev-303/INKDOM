@@ -3,6 +3,7 @@ import { DEFAULT_SQUAD, drawSquad, isSquad } from '../config/botTypes';
 import { CHARACTER_IDS, isCharacterId } from '../config/characters';
 import { isStyleId, STYLE_IDS } from '../config/styles';
 import { allowedBlades, bladeFor, BLADES } from '../combat/blades';
+import { typeAllows } from '../config/limits';
 import { getRoomType, isRoomTypeId, ROOM_TYPE_IDS, weaponAllowed, type RoomTypeId } from '../config/rooms';
 import { drawLoadout, isLoadout } from '../config/tools';
 import { PREP } from '../config/traps';
@@ -11,7 +12,7 @@ import {
   AI_LEVELS, ARMS_RULES, DUMMY_BEHAVIORS, MAP_IDS, TEAMS, WEAPON_IDS,
   type BladeRule, type MapId, type MatchConfig, type ObjectiveKind, type Team, type WeaponId,
 } from '../sim/types';
-import { storyOf } from '../story/catalog';
+import { originOf, storyOf } from '../story/catalog';
 import { getMode } from './registry';
 import type { ModeChoices, ModeDef, SlotChoice } from './types';
 
@@ -294,9 +295,13 @@ export function drawFighters(config: MatchConfig, random: () => number = Math.ra
     players: config.players.map((p) => {
       if ((training || config.rules.objective === 'STORY') && p.controller === 'CPU') return p;
       if (p.bots > 0 && !p.squad) p = { ...p, squad: p.controller === 'CPU' ? drawSquad(random) : [...DEFAULT_SQUAD] };
+      // Origin stories start with somebody quite normal.
+      if (originOf(config.map)) return { ...p, character: undefined };
       if (p.character) return p;
       const free = CHARACTER_IDS.filter((id) => !used.has(id));
-      const pool = free.length ? free : CHARACTER_IDS;
+      // Somebody who can use what the player has chosen.
+      const fit = p.controller === 'HUMAN' && !config.rules.blades && !['ROUNDS', 'STORY'].includes(config.rules.objective) ? free.filter((id) => typeAllows(id, p.weapon)) : [];
+      const pool = fit.length ? fit : free.length ? free : CHARACTER_IDS;
       const character = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
       used.add(character);
       return { ...p, character };

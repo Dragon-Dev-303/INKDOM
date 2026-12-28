@@ -1,4 +1,4 @@
-import { allowedBlades, SKILL_KEYS, skillsOf, type SkillKey } from '@/game/combat/blades';
+import { allowedBlades, SKILL_KEYS, skillsOf, SPELLS, type Book, type SkillKey } from '@/game/combat/blades';
 import { controlLabels, DEFAULT_BINDINGS } from '@/game/config/controls';
 import { getWeapon } from '@/game/config/weapons';
 import { isLanHost } from '@/game/net/OnlineClient';
@@ -32,7 +32,22 @@ export function BladeButtons({ rule, weapon, label, onPick }: { rule: BladeRule;
 
 export function SkillList({ weapon }: { weapon: WeaponId }) {
   const set = skillsOf(weapon);
-  if (!set) return null;
+  return set && <BookList set={set} />;
+}
+
+/** Both spell books of the mage. */
+export function SpellList() {
+  return (
+    <>
+      <div className={css.sectionLabel}>✨ Standing</div>
+      <BookList set={SPELLS[0]} />
+      <div className={css.sectionLabel}>✨ Hold {L.down} (crouch) and press</div>
+      <BookList set={SPELLS[1]} />
+    </>
+  );
+}
+
+function BookList({ set }: { set: Book }) {
   return (
     <ul className={css.rules} style={{ marginBottom: 14 }}>
       {SKILL_KEYS.map((k) => {

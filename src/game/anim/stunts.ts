@@ -24,6 +24,13 @@ const VAULT: Partial<Pose> = { drop: 0, torso: 0.05, neck: -0.35, hF: 0.95, kF: 
 const OPEN: Partial<Pose> = { drop: 0, torso: 0.1, neck: -0.05, hF: 0.65, kF: 0.75, hB: 0.05, kB: 0.55, aF: 1.9, eF: 0.4, aB: -1.5, eB: 0.4 };
 const LAND: Partial<Pose> = { drop: 0.42, torso: 0.6, neck: -0.4, hF: 1.2, kF: 1.85, hB: 0.1, kB: 1.5, aF: 0.95, eF: 0.5, aB: -1.4, eB: 0.35 };
 
+/** Wound up like a spring; arms across to the other side. */
+const COIL: Partial<Pose> = { ...SINK, torso: 0.4, neck: 0.1, aF: -0.9, eF: 0.7, aB: -0.5, eB: 1.2 };
+/** Going round: arms in, one knee up. */
+const WHIP: Partial<Pose> = { drop: 0, torso: 0.02, neck: 0.15, hF: 0.35, kF: 1.5, hB: 0.95, kB: 1.9, aF: 1.0, eF: 1.9, aB: 1.15, eB: 1.8 };
+/** Leg straight out, the body leaning away from it. */
+const KICK: Partial<Pose> = { drop: 0, torso: -0.6, neck: 0.25, hF: 1.72, kF: 0.02, hB: 0.3, kB: 1.65, aF: -0.7, eF: 0.7, aB: 1.35, eB: 0.8 };
+
 /** Key at the moment the fighter is turned round: half a twist before, none after. */
 const about = (tick: number, pose: Partial<Pose>, roll: number): Key[] => [[tick - 0.5, { ...pose, roll, turn: 0.5 }, 'linear'], [tick - 0.5, { ...pose, roll }]];
 
@@ -111,6 +118,34 @@ const KEYS: Record<string, Key[]> = {
     [11, { torso: 0, neck: -0.4, drop: 0, aF: 3.3, eF: 0.15, aB: 2.9, eB: 0.15, hF: 1.45, kF: 0.1, hB: -1.35, kB: 0.1, roll: 0.5 }, 'in'],
     [37, { torso: 0, neck: -0.4, drop: 0, aF: 3.3, eF: 0.15, aB: 2.9, eB: 0.15, hF: 1.35, kF: 0.15, hB: -1.45, kB: 0.1, roll: 0.5, turn: 4 }, 'linear'],
     [45, { ...TUCK, aF: 2.4, aB: 2.2, roll: 0.86, turn: 4 }, 'out'], [50, { ...LAND, roll: 1, turn: 4 }, 'out'],
+  ],
+  kick_hook: [
+    [4, { ...COIL, turn: -0.12 }, 'out'], [9, { ...WHIP, drop: 0.1, turn: 0.45 }, 'in'], [12, { ...WHIP, hF: 1.5, kF: 1.7, torso: -0.45, turn: 0.8 }, 'linear'],
+    [14, { ...KICK, hF: 2.05, torso: -0.72, drop: 0.04, turn: 1 }, 'out'], [18, { ...KICK, hF: 1.75, kF: 0.9, torso: -0.6, drop: 0.04, turn: 1.06 }, 'linear'], [26, { ...OPEN, drop: 0.16, turn: 1 }, 'out'],
+  ],
+  kick_wheel: [
+    [4, { ...COIL, drop: 0.5, torso: 0.6, turn: -0.1 }, 'out'],
+    [11, { drop: 0.56, torso: 0.7, neck: -0.4, hF: 1.5, kF: 0.08, hB: 0.7, kB: 2.45, aF: 0.9, eF: 0.15, aB: 1.2, eB: 0.2, turn: 0.45 }, 'in'],
+    [20, { drop: 0.56, torso: 0.66, neck: -0.4, hF: 1.52, kF: 0.03, hB: 0.7, kB: 2.45, aF: 0.85, eF: 0.15, aB: 1.15, eB: 0.2, turn: 2 }, 'linear'],
+    [28, { ...LAND, drop: 0.34, turn: 2 }, 'out'],
+  ],
+  kick_360: [
+    [4, { ...COIL, turn: -0.15 }, 'out'], [8, { ...WHIP, turn: 0.28 }, 'in'], [13, { ...WHIP, hF: 1.35, kF: 2.2, torso: -0.2, turn: 0.78 }, 'linear'],
+    [16, { ...KICK, turn: 1 }, 'out'], [21, { ...KICK, hF: 1.62, turn: 1.04 }, 'linear'], [26, { ...OPEN, turn: 1 }, 'out'], [30, { ...LAND, turn: 1 }, 'out'],
+  ],
+  // One and a half: they start from half a turn back.
+  kick_540: [
+    [4, { ...COIL, turn: -0.3 }, 'out'], [6, { ...COIL, drop: 0.1, turn: -0.5 }, 'linear'], [11, { ...WHIP, turn: -0.05 }, 'in'], [19, { ...WHIP, hF: 1.5, kF: 2.3, torso: -0.3, turn: 0.75 }, 'linear'],
+    [23, { ...KICK, hF: 1.9, torso: -0.75, turn: 1 }, 'out'], [29, { ...KICK, hF: 1.6, turn: 1.05 }, 'linear'], [34, { ...OPEN, turn: 1 }, 'out'], [38, { ...LAND, turn: 1 }, 'out'],
+  ],
+  kick_720: [
+    [4, { ...COIL, drop: 0.42, turn: -0.2 }, 'out'], [9, { ...WHIP, aF: 2.6, eF: 0.3, aB: 2.5, eB: 0.3, turn: 0.2 }, 'in'], [18, { ...WHIP, turn: 1.05 }, 'linear'], [27, { ...WHIP, hF: 1.6, kF: 2.35, torso: -0.3, turn: 1.8 }, 'linear'],
+    [31, { ...KICK, hF: 1.8, torso: -0.82, turn: 2 }, 'out'], [38, { ...KICK, hF: 1.35, torso: -0.45, turn: 2.05 }, 'linear'], [44, { ...OPEN, turn: 2 }, 'out'], [48, { ...LAND, drop: 0.5, turn: 2 }, 'out'],
+  ],
+  kick_hurricane: [
+    [4, { ...COIL, turn: -0.15 }, 'out'], [9, { ...WHIP, turn: 0.2 }, 'in'],
+    [12, { ...KICK, torso: -0.12, hB: 0.25, kB: 1.95, aF: 1.5, eF: 0.3, aB: -1.5, eB: 0.3, turn: 0.5 }, 'out'], [44, { ...KICK, torso: -0.12, hB: 0.25, kB: 1.95, aF: 1.5, eF: 0.3, aB: -1.5, eB: 0.3, turn: 4 }, 'linear'],
+    [48, { ...OPEN, turn: 4 }, 'out'], [51, { ...LAND, turn: 4 }, 'out'],
   ],
 };
 

@@ -1,3 +1,4 @@
+import { evadeTravel } from '../config/evades';
 import { surfaceBelow, type LevelDef } from '../level/building';
 import { isAlive } from '../sim/combat';
 import { bossAwake, storyBoss, storyHero } from '../sim/story';
@@ -12,6 +13,7 @@ export function storyInput(state: MatchState, f: Fighter, level: LevelDef): Inpu
   const hero = storyHero(state);
   if (!isAlive(f) || f === hero || (f === storyBoss(state) && !bossAwake(state))) return EMPTY_INPUT;
   const mem = (state.bots[f.id] ??= createBotMemory());
+  if (f.team === hero.team) return helperInput(state, f, hero, level);
   const dx = hero.pos.x - f.pos.x;
   const towards = dx >= 0 ? 1 : -1;
   const free = f.action === 'NONE' || f.action === 'BLOCK';
@@ -33,6 +35,18 @@ export function storyInput(state: MatchState, f: Fighter, level: LevelDef): Inpu
   return careful(state, f, input, dy, level);
 }
 
+/** The bot of a commander: at the nearest enemy, otherwise after the hero. */
+function helperInput(state: MatchState, f: Fighter, hero: Fighter, level: LevelDef): InputFrame {
+  const boss = storyBoss(state);
+  const foes = state.fighters.filter((o) => o.team !== f.team && isAlive(o) && (o !== boss || bossAwake(state)) && Math.abs(o.pos.y - f.pos.y) < 0.9 && Math.abs(o.pos.x - f.pos.x) < 12);
+  const near = foes.sort((a, b) => Math.abs(a.pos.x - f.pos.x) - Math.abs(b.pos.x - f.pos.x))[0];
+  if (near && state.tick >= state.story!.hold) return careful(state, f, engage(state, f, near, state.bots[f.id], level), 0, level);
+  const dx = hero.pos.x - f.pos.x;
+  const dy = hero.pos.y - f.pos.y;
+  const go = Math.abs(dx) > 1.8;
+  return careful(state, f, { ...EMPTY_INPUT, right: go && dx > 0, left: go && dx < 0, jumpPressed: dy > 0.4 && f.grounded && state.tick % 40 === 0 }, dy, level);
+}
+
 /** Not over the edge, unless the hero is down there and the landing is dry. */
 function careful(state: MatchState, f: Fighter, input: InputFrame, dy: number, level: LevelDef): InputFrame {
   if (f.mode !== 'GROUND') return input;
@@ -43,6 +57,7 @@ function careful(state: MatchState, f: Fighter, input: InputFrame, dy: number, l
   if (input.left && !safe(f.pos.x - 0.7)) input.left = false;
   const ahead = input.right ? 1 : input.left ? -1 : 0;
   if (input.jumpPressed && !input.down && !safe(f.pos.x + ahead * 3)) input.jumpPressed = false;
-  if (input.dodgePressed && !safe(f.pos.x - f.facing * 2.5)) input.dodgePressed = false;
+  const away = evadeTravel(f, input);
+  if (input.dodgePressed && away && !safe(f.pos.x + away * 1.25 + Math.sign(away) * 0.7)) input.dodgePressed = false;
   return input;
 }

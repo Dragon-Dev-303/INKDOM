@@ -4,6 +4,7 @@
  * MatchState. Only render-relevant fields travel; AI memory, RNG and input logs stay on the server.
  */
 import { BLADE_MOVES } from '../combat/bladeMoves';
+import { MAGIC_MOVES } from '../combat/magicMoves';
 import { MOVES, OBJECT_MOVES, TOOL_MOVES } from '../combat/moves';
 import { BOT_TYPE_IDS } from '../config/botTypes';
 import type {
@@ -64,7 +65,7 @@ const COMMANDS: readonly SquadCommand[] = ['FOLLOW', 'HOLD', 'ATTACK'];
 const MODES: readonly Mode[] = ['GROUND', 'AIR', 'STAIR', 'LADDER'];
 const ACTIONS: readonly ActionState[] = ['NONE', 'ATTACK', 'BLOCK', 'BLOCKSTUN', 'GUARDBREAK', 'HITSTUN', 'KNOCKDOWN', 'GETUP', 'DODGE', 'DEAD'];
 const REACTIONS: readonly HitReaction[] = ['high', 'mid', 'low', 'launch'];
-const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES, ...BLADE_MOVES].map((m) => m.id);
+const MOVE_IDS: readonly string[] = [...MOVES, ...OBJECT_MOVES, ...TOOL_MOVES, ...BLADE_MOVES, ...MAGIC_MOVES].map((m) => m.id);
 const ROUND_PHASES: readonly RoundPhase[] = ['BUY', 'LIVE', 'OVER'];
 /** Added to the aim angle while the gun follows the mouse. */
 const AIMING = 10;

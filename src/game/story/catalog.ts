@@ -9,6 +9,7 @@ import { PIRATE } from './pirate';
 import { SOCK } from './sock';
 import { VAMPIRE } from './vampire';
 import { WIFI } from './wifi';
+import { ORIGIN_BUILDS, ORIGIN_CARDS } from './origins';
 import type { Story, StoryCard } from './types';
 
 /** The ten stories in menu order. A new one: write its script (see road.ts), add its map id and its card. */
@@ -25,5 +26,11 @@ export const STORIES: readonly StoryCard[] = [
   { id: 'gym', title: 'Zeus Needs a Gym', icon: '⚡', story: GYM.story, boss: 'Zeus, King of Leg Day', road: 'Village → mountain stairs → cave of excuses → cloud treadmill → Olympus', blurb: 'The gods got lazy and the weather is broken. Climb Olympus and make them do push-ups.' },
 ];
 
+/** How every fighter type became what it is: shorter stories that also teach the game. */
+export const ORIGINS: readonly StoryCard[] = ORIGIN_CARDS.map((c, i) => ({ ...c, story: ORIGIN_BUILDS[i].story }));
+
+const BY_MAP = new Map<string, Story>([...STORIES, ...ORIGINS].flatMap((s) => (s.story ? [[s.story.map, s.story] as const] : [])));
 /** The story played on a map, if any. */
-export const storyOf = (map: MapId | string): Story | null => STORIES.find((s) => s.story?.map === map)?.story ?? null;
+export const storyOf = (map: MapId | string): Story | null => BY_MAP.get(map) ?? null;
+/** Is this the story of how somebody became a fighter type? */
+export const originOf = (map: MapId | string) => storyOf(map)?.chapters.find((c) => c.becomes)?.becomes ?? null;
