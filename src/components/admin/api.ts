@@ -74,7 +74,11 @@ export interface Overview {
 export interface PlayerRow {
   user_id: string; username: string | null; display_name: string | null; /** Null for moderators. */ balance: number | null;
   banned_at: string | null; ban_reason: string | null; created_at: string; email: string | null; last_sign_in_at: string | null;
+  /** Two letters; null = not known yet. */ country?: string | null; seen_at?: string | null;
 }
+
+/** `country` null = players whose country is not known yet. */
+export interface CountryRow { country: string | null; players: number; new_30d: number; active_30d: number; buyers: number; revenue_cents: number }
 
 export interface PaymentRow {
   id: string; user_id: string; username?: string | null; provider: PaymentProvider; provider_ref: string | null;

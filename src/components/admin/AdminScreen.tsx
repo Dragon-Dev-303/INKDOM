@@ -5,6 +5,7 @@ import { Tabs } from '../hub/Tabs';
 import { HubPage } from '../hub/ui';
 import type { StaffRole } from '@/lib/admin/rules';
 import { EconomyTab, MessagesTab, PricesTab } from './ContentTabs';
+import CountriesTab from './CountriesTab';
 import EventsTab from './EventsTab';
 import HighlightsTab from './HighlightsTab';
 import ReferralsTab from './ReferralsTab';
@@ -20,11 +21,12 @@ import ServerTab from './ServerTab';
 import SettingsTab from './SettingsTab';
 import StatsTab from './StatsTab';
 
-export type AdminTab = 'referrals' | 'reports' | 'teams' | 'world' | 'events' | 'prices' | 'economy' | 'messages' | 'overview' | 'stats' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'power' | 'highlights' | 'audit';
+export type AdminTab = 'referrals' | 'reports' | 'teams' | 'world' | 'events' | 'prices' | 'economy' | 'messages' | 'overview' | 'stats' | 'countries' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'power' | 'highlights' | 'audit';
 const TABS: { id: AdminTab; label: string; /** Moderators see it too. */ all?: boolean }[] = [
   { id: 'overview', label: '📊 Overview', all: true },
   { id: 'stats', label: '📈 Statistics' },
   { id: 'players', label: '👥 Players', all: true },
+  { id: 'countries', label: '🌍 Countries' },
   { id: 'reports', label: '🚩 Reports', all: true },
   { id: 'payments', label: '💳 Payments' },
   { id: 'matches', label: '⚔️ Matches', all: true },
@@ -48,6 +50,7 @@ const tabsFor = (role: StaffRole) => TABS.filter((t) => role === 'admin' || t.al
 export default function AdminScreen({ adminEmail, role }: { adminEmail: string; role: StaffRole }) {
   const tabs = tabsFor(role);
   const [tab, setTabState] = useState<AdminTab>('overview');
+  const [country, setCountry] = useState('');
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
@@ -67,7 +70,8 @@ export default function AdminScreen({ adminEmail, role }: { adminEmail: string; 
       <Tabs<AdminTab> label="Admin sections" value={tab} onChange={setTab} tabs={tabs}>
         {tab === 'overview' && <OverviewTab go={setTab} role={role} />}
         {tab === 'stats' && <StatsTab />}
-        {tab === 'players' && <PlayersTab />}
+        {tab === 'players' && <PlayersTab key={country} country={country} onCountry={setCountry} />}
+        {tab === 'countries' && <CountriesTab show={(c) => { setCountry(c); setTab('players'); }} />}
         {tab === 'reports' && <ReportsTab />}
         {tab === 'referrals' && <ReferralsTab />}
         {tab === 'teams' && <TeamsTab />}

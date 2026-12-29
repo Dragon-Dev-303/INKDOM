@@ -31,6 +31,7 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 |---|---|---|
 | Overview | Players, revenue, pending payments, matches, feedback, wallet consistency, configuration flags, live server numbers, playtest summary | Links to the other tabs |
 | Statistics | Matches, new players and revenue per day; most played modes and room types; average match length | Choose the period |
+| Countries | Players, new and active players, buyers and revenue per country. The country is saved at the first signed-in visit (from the host, no IP address). Needs `20261231000000_player_country.sql` | Open the players of a country |
 | Players | Search by username, exact email or user id; "suspended only" filter | Open a player |
 | Player page | Account, balance, items, payments, points ledger, online matches, admin history | Adjust points · grant or revoke an item (optionally refunding the points paid) · rename · kick · suspend or lift a suspension · payment actions |
 | Reports | What players reported, with the number of other reports about the same player | Resolve · dismiss · open again |

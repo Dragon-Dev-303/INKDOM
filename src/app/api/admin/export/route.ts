@@ -4,7 +4,7 @@ import { toCsv } from '@/lib/server/admin/csv';
 import { errorResponse, json } from '@/lib/server/http';
 
 const TABLES = {
-  players: { table: 'profiles', columns: ['user_id', 'username', 'display_name', 'balance', 'banned_at', 'ban_reason', 'created_at'] },
+  players: { table: 'profiles', columns: ['user_id', 'username', 'display_name', 'balance', 'banned_at', 'ban_reason', 'created_at', 'country'] },
   payments: { table: 'payments', columns: ['id', 'user_id', 'provider', 'provider_ref', 'pack_id', 'points', 'amount_cents', 'currency', 'status', 'created_at', 'paid_at'] },
   matches: { table: 'online_matches', columns: ['id', 'created_at', 'mode', 'room_code', 'attacker_name', 'defender_name', 'winner', 'reason', 'duration_seconds', 'attacker_kos', 'defender_kos', 'disconnects', 'build_version', 'details'] },
   audit: { table: 'admin_audit', columns: ['id', 'created_at', 'admin_email', 'action', 'target_type', 'target_id', 'details'] },
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   try {
     const rows: Record<string, unknown>[] = [];
     while (rows.length < MAX_ROWS) {
-      const { data, error } = await db.from(table).select(columns.join(',')).order('created_at', { ascending: false }).range(rows.length, rows.length + CHUNK - 1);
+      const { data, error } = await db.from(table).select(what === 'players' ? '*' : columns.join(',')).order('created_at', { ascending: false }).range(rows.length, rows.length + CHUNK - 1);
       if (error) throw new Error(error.message);
       const part = (data ?? []) as unknown as Record<string, unknown>[];
       rows.push(...part);

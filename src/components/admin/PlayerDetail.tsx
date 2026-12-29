@@ -11,7 +11,7 @@ import { Chip, Empty, ErrorNote, HubPage, Loading, Panel, RarityChip } from '../
 import { adminPost, type PlayerDetail as Detail } from './api';
 import { PaymentActions } from './PaymentActions';
 import { AuditTable, OnlineMatchTable } from './RecordsTabs';
-import { ConfirmDialog, fmtUsd, fmtWhen, KV, PaymentStatusChip, ResultNote, shortId, useAdminData } from './shared';
+import { ConfirmDialog, CountryTag, fmtUsd, fmtWhen, KV, PaymentStatusChip, ResultNote, shortId, useAdminData } from './shared';
 
 type Dialog =
   | { kind: 'adjust' }
@@ -84,8 +84,10 @@ export default function PlayerDetail({ id }: { id: string }) {
               ['Sign-in methods', p.providers.length ? p.providers.join(', ') : '—'],
               ['Username', p.username ?? '—'],
               ['Display name', p.display_name ?? '—'],
+              ['Country', <CountryTag key="c" code={p.country} />],
               ['Joined', fmtWhen(p.created_at)],
               ['Last sign-in', fmtWhen(p.last_sign_in_at)],
+              ['Last visit', fmtWhen(p.seen_at)],
               ...(full ? [['Balance', <strong key="b" className={(p.balance ?? 0) < 0 ? 'hub-down' : ''}>◆ {fmtNum(p.balance ?? 0)}</strong>] as [string, React.ReactNode]] : []),
             ]} />
           </Panel>

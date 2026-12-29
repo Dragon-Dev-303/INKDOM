@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { STATUS_LABEL } from '@/lib/admin/paymentState';
+import { countryName } from '@/lib/country';
 import { PAGE_SIZE, type PaymentStatus } from '@/lib/admin/rules';
 import type { Loadable } from '../hub/hooks';
 import { Chip, type ChipTone } from '../hub/ui';
@@ -32,6 +33,9 @@ export const ExportLink = ({ what }: { what: 'players' | 'payments' | 'matches' 
   <a className="btn small" href={`/api/admin/export?what=${what}`} download title="The newest 5000 rows, for Excel or Google Sheets">⬇ Export CSV</a>;
 
 export const fmtUsd = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Country code and name. Windows has no flag pictures, so the code stands in for the flag. */
+export const CountryTag = ({ code }: { code: string | null | undefined }) =>
+  <span className="adm-country">{code && <abbr aria-hidden="true">{code}</abbr>}<span className={code ? '' : 'muted'}>{countryName(code)}</span></span>;
 export const shortId = (id: string | null | undefined) => (id ? `${id.slice(0, 8)}…` : '—');
 export const fmtWhen = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
