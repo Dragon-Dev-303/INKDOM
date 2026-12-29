@@ -13,6 +13,7 @@ import { getCharacter } from '@/game/config/characters';
 import { resolveLoadout } from '@/game/config/shop';
 import { DEFAULT_FIGHTER, loadFighter, loadSquad, loadStyle } from '@/game/fighterPref';
 import { useAccount } from '@/lib/account/AccountContext';
+import { DISCORD_URL } from '@/lib/brand';
 import { eventKind } from '@/meta/events';
 import { services } from '@/services';
 import { currentSeason, effects, phaseOf } from './EventsScreen';
@@ -76,6 +77,7 @@ export default function HubHome() {
         <RailButton icon="trophy" label="Ranking" href="/leaderboard" />
         <RailButton icon="friends" label="Invite" href="/friends" />
         <RailButton icon="cap" label="Training" href="/tutorial" />
+        <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" className="rail-btn discord" aria-label="Join our Discord (opens in a new tab)"><GameIcon name="chat" size={40} /><span>Discord</span></a>
       </nav>
 
       <div className="lobby-boss" style={{ '--who': boss.color } as CSSProperties}>

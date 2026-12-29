@@ -9,7 +9,7 @@ export interface Economy {
   worldCost: number;
   /** Daily rewards for day 1, 2, 3 … in a row; starts again after the last one. */
   daily: number[];
-  /** Per building and day; bonus for governing (6+) and for all ten buildings of a city. */
+  /** Per building and day; bonus for governing (16+) and for all 30 buildings of a city. */
   buildingIncome: number;
   governPct: number;
   fullBonus: number;
@@ -64,8 +64,8 @@ export const ECONOMY_FIELDS: Record<NumberKey, { label: string; unit: string; mi
   garrisonCost: { label: 'Garrison bot, per bot', unit: 'points', min: 0, max: 10_000, group: 'Prices' },
   wonderCost: { label: 'City wonder', unit: 'points', min: 1, max: 1_000_000, group: 'Prices' },
   buildingIncome: { label: 'Each building', unit: 'points / day', min: 0, max: 1_000, group: 'Territory income' },
-  governPct: { label: 'Bonus for governing a city (6+)', unit: '%', min: 0, max: 200, group: 'Territory income' },
-  fullBonus: { label: 'Bonus for all ten buildings', unit: 'points / day', min: 0, max: 10_000, group: 'Territory income' },
+  governPct: { label: 'Bonus for governing a city (16+)', unit: '%', min: 0, max: 200, group: 'Territory income' },
+  fullBonus: { label: 'Bonus for all 30 buildings', unit: 'points / day', min: 0, max: 10_000, group: 'Territory income' },
   labPct: { label: 'Research laboratory', unit: '%', min: 0, max: 200, group: 'Territory income' },
   upkeep: { label: 'Upkeep per defence level above 1', unit: 'points / day', min: 0, max: 100, group: 'Territory income' },
   captureReward: { label: 'Capture from another team', unit: 'points', min: 0, max: 10_000, group: 'Sieges' },

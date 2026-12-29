@@ -1,4 +1,4 @@
-/** Vertical advert for TikTok, fifteen seconds. Words, faces and the name stay clear of the app's own buttons (top 240, bottom 660, sides 120). */
+/** Vertical advert for TikTok, nineteen seconds. Words, faces and the name stay clear of the app's own buttons (top 240, bottom 660, sides 120). */
 import type { SfxName } from '@/game/audio/sfx';
 import { getMove, moveTotal } from '@/game/combat/moves';
 import type { BotTypeId } from '@/game/config/botTypes';
@@ -12,7 +12,7 @@ import type { Band } from './score';
 
 export const AD_W = 1080;
 export const AD_H = 1920;
-export const AD_LENGTH = 15;
+export const AD_LENGTH = 19;
 const W = AD_W;
 const H = AD_H;
 /** 120 beats a minute: every cut falls on a beat. */
@@ -27,7 +27,8 @@ export class Ad {
   private now = 0;
   private confetti = (() => { const r = random(3); return Array.from({ length: 130 }, (_, i) => ({ x: r() * W, y: -r() * H, v: 330 + r() * 330, a: r() * 6, s: 8 + r() * 11, c: ['#ff5a36', '#3b9bff', '#ffd23f', '#59d98c', '#fff7e3'][i % 5] })); })();
 
-  constructor(private brand: readonly string[]) {
+  /** `link` is the address that people type to play, `chat` the Discord invite. */
+  constructor(private brand: readonly string[], private link: string, private chat: string) {
     const log = (name: SfxName, param?: number) => { this.sounds.push({ t: this.now, name, param }); };
     const as = (character: string, weapon: string, style?: string) => ({ character, weapon, style, tools: [] }) as Partial<MatchConfig['players'][number]>;
     const out = { w: W, h: H };
@@ -58,9 +59,10 @@ export class Ad {
       const say: Record<number, [string, string, string]> = { 2: ['STORM', 'BUILDINGS', '#ffd23f'], 3: ['MASTER', 'EVERY MOVE', '#ff7a50'], 4: ['CAST', 'SPELLS', '#c79bff'], 5: ['BRING', 'THE HEAT', '#ff8a4c'], 6: ['FIGHT ON', 'THE MOON', '#7cc0ff'], 7: ['GO', 'GIANT', '#7ff0a8'] };
       const [a, b, c] = say[n];
       slam(ctx, [[a, '#fff']], W / 2, 330, 128, u - 0.02); slam(ctx, [[b, c]], W / 2, 478, b.length > 9 ? 142 : 158, u - 0.14);
+      this.address(this.link, W / 2, 622, 500, n === 2 ? back((u - 0.4) / 0.25) : 1);
     }
     for (const c of CUT.slice(1)) { const d = t - c; if (d >= 0) flash(ctx, 0.9 - d * 8); }
-    flash(ctx, (t - 14.8) / 0.2, INK);
+    flash(ctx, (t - AD_LENGTH + 0.2) / 0.2, INK);
   }
 
   /** One fighter, one flag, and then everybody else. */
@@ -101,32 +103,44 @@ export class Ad {
     ctx.restore(); if (s > 0) flash(ctx, 0.9 - s * 12);
   }
 
+  /** An address in a bar, white like the one of a browser. */
+  private address(text: string, x: number, y: number, wide: number, scale: number, bar = '#fff', ink = '#2a1a68') {
+    if (scale <= 0) return;
+    const ctx = this.ctx; ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '400 100px Display'; const px = Math.min(96, ((wide * 0.88) / ctx.measureText(text).width) * 100); const h = px * 1.55; const o = px * 0.13;
+    for (const [dy, c, e] of [[o * 1.3, INK, o], [0, INK, o], [0, bar, 0]] as const) { ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(-wide / 2 - e, -h / 2 - e + dy, wide + e * 2, h + e * 2, h * 0.36); ctx.fill(); }
+    ctx.fillStyle = ink; ctx.font = `400 ${px}px Display`; ctx.fillText(text, 0, px * 0.05); ctx.restore();
+  }
+
   private end(u: number) {
     const ctx = this.ctx; const k = Math.round(u * 60);
     const g = ctx.createRadialGradient(W / 2, 640, 60, W / 2, 640, H * 0.7); g.addColorStop(0, '#6a45dd'); g.addColorStop(0.6, '#2a1a68'); g.addColorStop(1, '#120f33'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     rays(ctx, W / 2, 640, u * 0.22, 'rgba(255,214,110,.14)', 20);
-    const ground = 1720; const px = 158;
+    const ground = 1800; const px = 132;
     drawRoof(ctx, W, H, ground, px);
     (['mage', 'warrior', 'commander', 'tank', 'assassin'] as const).forEach((id, i) => { const v = u - 0.2 - i * 0.05; if (v > 0) drawMenuFighter(ctx, { id, team: i % 2 ? 'DEFENDER' : 'ATTACKER', x: W * (0.16 + i * 0.17), y: ground + (1 - back(v / 0.3)) * 420 - Math.abs(Math.sin(u * 6.28 + i)) * 24, px: px * (i === 2 ? 1.14 : 1), tick: k + i * 13, act: 'cheer' }); });
     const r = random(8); for (let i = 0; i < 60; i++) { const a = r() * 6.28; const d = (160 + r() * 800) * ease(u / 0.45); const q = (9 + r() * 30) * Math.max(0, 1 - u * 0.5); if (q < 1) continue; ctx.fillStyle = i % 3 ? (Math.cos(a) < 0 ? '#ff5a36' : '#3b9bff') : '#ffd23f'; ctx.strokeStyle = INK; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(W / 2 + Math.cos(a) * d, 560 + Math.sin(a) * d, q, 0, 7); ctx.fill(); ctx.stroke(); }
     const s = u < 0.12 ? 3 - 2.1 * (u / 0.12) : u < 0.24 ? 0.9 + 0.12 * ((u - 0.12) / 0.12) : 1.02 - 0.02 * Math.min(1, (u - 0.24) / 0.1);
-    ctx.save(); ctx.translate(W / 2, 545); ctx.rotate(-0.06); ctx.transform(1, 0, -0.1, 1, 0, 0); ctx.scale(s, s); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.save(); ctx.translate(W / 2, 450); ctx.rotate(-0.06); ctx.transform(1, 0, -0.1, 1, 0, 0); ctx.scale(s * 0.8, s * 0.8); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     const size = (word: string, wide: number) => { ctx.font = '400 100px Display'; return Math.min(300, (wide / ctx.measureText(word).width) * 100); };
     const lines = this.brand.map((word, i) => ({ word, px: size(word, 740), y: i ? 135 : -125, color: i ? '#3b9bff' : '#ff5a36' }));
     for (const [w, c, dy] of [[0.3, INK, 26], [0.3, INK, 0], [0.15, '#fff', 0]] as const) for (const l of lines) { ctx.font = `400 ${l.px}px Display`; ctx.strokeStyle = c; ctx.lineWidth = l.px * w; ctx.strokeText(l.word, 0, l.y + dy); }
     for (const l of lines) { ctx.font = `400 ${l.px}px Display`; ctx.fillStyle = l.color; ctx.fillText(l.word, 0, l.y); }
     ctx.restore();
-    const b = back((u - 0.4) / 0.3); if (u > 0.4) { ctx.save(); ctx.translate(888, 318); ctx.rotate(0.16 + Math.sin(u * 9) * 0.05); ctx.scale(b * 0.72, b * 0.72); bomb(ctx, u * 5); ctx.restore(); }
+    const b = back((u - 0.4) / 0.3); if (u > 0.4) { ctx.save(); ctx.translate(818, 269); ctx.rotate(0.16 + Math.sin(u * 9) * 0.05); ctx.scale(b * 0.64, b * 0.64); bomb(ctx, u * 5); ctx.restore(); }
     // The button that everybody understands, and what it costs.
     if (u > 0.6) {
       const p = back((u - 0.6) / 0.25) * (1 + Math.max(0, Math.sin(u * 6.283 * 2)) * 0.035);
-      ctx.save(); ctx.translate(W / 2, 985); ctx.scale(p, p); ctx.lineJoin = 'round';
+      ctx.save(); ctx.translate(W / 2, 786); ctx.scale(p * 0.78, p * 0.78); ctx.lineJoin = 'round';
       for (const [dy, c, o] of [[18, INK, 14], [0, INK, 14], [0, '#ffd23f', 0]] as const) { ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(-330 - o, -82 - o + dy, 660 + o * 2, 164 + o * 2, 54); ctx.fill(); }
       ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.roundRect(-300, -66, 600, 34, 17); ctx.fill();
       ctx.fillStyle = '#23180a'; ctx.font = '400 104px Display'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('PLAY FREE', 0, 8); ctx.restore();
     }
-    slam(ctx, [['In your browser. ', '#fff'], ['No download.', '#ffd23f']], W / 2, 1165, 62, u - 0.95, -0.02);
+    slam(ctx, [['In your browser. ', '#fff'], ['No download.', '#ffd23f']], W / 2, 1056, 50, u - 1.2, -0.02);
+    slam(ctx, [['JOIN OUR ', '#fff'], ['DISCORD', '#9aa5ff']], W / 2, 1150, 62, u - 2, -0.02);
     for (const c of this.confetti) { const y = c.y + c.v * u * 1.6; if (y < -20 || y > H) continue; ctx.save(); ctx.translate(c.x + Math.sin(u * 3 + c.a) * 26, y); ctx.rotate(c.a + u * 4); ctx.scale(1, Math.cos(u * 8 + c.a)); ctx.fillStyle = c.c; ctx.fillRect(-c.s, -c.s * 0.6, c.s * 2, c.s * 1.2); ctx.restore(); }
+    this.address(this.link, W / 2, 944, 830, u > 0.8 ? back((u - 0.8) / 0.25) * (1 + Math.max(0, Math.sin((u - 0.8) * 6.283)) * 0.02) : 0); // over the confetti
+    this.address(this.chat, W / 2, 1246, 830, u > 2.2 ? back((u - 2.2) / 0.25) * (1 + Math.max(0, Math.sin((u - 2.7) * 6.283)) * 0.02) : 0, '#5865f2', '#fff');
   }
 }
 
@@ -146,4 +160,8 @@ export function adSong({ tone, hiss, kick, snare, hat, brass, note }: Band) {
   kick(12, 1.5); tone(12, 60, 1.4, 'sine', 1, 28); hiss(12, 1.3, 'highpass', 5000, 0.5); brass(12, [40, 52, 59, 64, 68, 71], 1.2, 0.17);
   for (const t of [12.5, 12.75, 13, 13.25, 13.5, 13.75, 14]) { hat(t); if (t % 1 === 0.5) snare(t); }
   brass(13, [45, 57, 61, 64, 69], 0.9, 0.14); kick(13); brass(14, [40, 52, 59, 64, 68, 76], 0.95, 0.18); kick(14, 1.3); snare(14);
+  // Four more seconds, so that both addresses can be read.
+  for (const t of [14.5, 14.75, 15, 15.25, 15.5, 15.75, 16, 16.25, 16.5, 16.75, 17, 17.25, 17.5, 17.75, 18]) { hat(t); if (t % 1 === 0.5) snare(t); }
+  brass(15, [45, 57, 61, 64, 69], 0.9, 0.14); kick(15); brass(16, [40, 52, 59, 64, 68, 76], 0.95, 0.18); kick(16, 1.3); snare(16);
+  brass(17, [45, 57, 61, 64, 69], 0.9, 0.14); kick(17); brass(18, [40, 52, 59, 64, 68, 76], 0.95, 0.18); kick(18, 1.3); snare(18);
 }

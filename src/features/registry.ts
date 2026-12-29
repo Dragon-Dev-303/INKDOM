@@ -46,8 +46,8 @@ export const FEATURES: readonly FeatureDef[] = [
   { id: 'tutorial', title: 'Training', route: '/tutorial', group: 'play', status: 'live', icon: '🎓', description: 'Five guided lessons: movement, combat, combos, squad orders and the flag.', gdd: '§13 Tutorial' },
   { id: 'moves', title: 'Move list', route: '/moves', group: 'play', status: 'live', icon: '🥋', description: 'Every move with inputs and frame data, from the move database.', gdd: 'Plan §2.2' },
   // World
-  { id: 'world', title: 'World map', route: '/world', group: 'world', status: 'live', icon: '🗺️', description: 'Worlds, regions and cities; who controls what.', gdd: '§9 Territory' },
-  { id: 'city', title: 'City', route: '/world/city/[id]', group: 'world', status: 'live', icon: '🏙️', description: 'Ten buildings, controller, bonuses and wonders.', gdd: '§9, §12 Wonders', parent: 'world' },
+  { id: 'world', title: 'World map', route: '/world', group: 'world', status: 'live', icon: '🗺️', description: 'The city with its 30 buildings and roads; who controls what.', gdd: '§9 Territory' },
+  { id: 'city', title: 'City', route: '/world/city/[id]', group: 'world', status: 'live', icon: '🏙️', description: 'Thirty buildings, controller, bonuses and wonders.', gdd: '§9, §12 Wonders', parent: 'world' },
   { id: 'building', title: 'Building', route: '/world/building/[id]', group: 'world', status: 'live', icon: '🏢', description: 'Owner, floors, defence, vulnerability window and history.', gdd: '§7, §9, §16 Building detail', parent: 'world' },
   { id: 'events', title: 'Events', route: '/events', group: 'world', status: 'live', icon: '📅', description: 'World events, seasons and the calendar.', gdd: '§12 Events & seasons' },
   // Army

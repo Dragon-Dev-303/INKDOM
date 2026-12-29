@@ -45,7 +45,7 @@ const TEXT: Record<string, string> = {
   siege_over: 'This siege is over.',
   not_your_siege: 'Only the two teams and their allies can take part in this siege.',
   not_your_building: 'This building does not belong to your team.',
-  not_governing: 'Your team needs at least six buildings in this city.',
+  not_governing: 'Your team needs at least 16 buildings in this city.',
   at_maximum: 'There is nothing left to improve here.',
   changed: 'Somebody on your team was faster. Look at the new values and try again.',
   shield_not_ready: 'The shield generator is not built, or was used in the last seven days.',

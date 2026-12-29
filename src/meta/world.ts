@@ -1,15 +1,16 @@
 /**
- * The world map (GDD §7, §9, §12): World → Region → City (10 buildings) → Building. The map itself
- * is fixed data made here (no level data: hub pages load it too); who holds what is stored in the database (`buildings`, `sieges`,
+ * The world map (GDD §7, §9, §12): World → City (30 buildings joined by roads, see cityMap.ts) → Building.
+ * One city is open; another one is one more name in PRIME_CITIES. The map itself is fixed data made here (no level data: hub pages load it too); who holds what is stored in the database (`buildings`, `sieges`,
  * `city_wonders`). Pure: used by the web app, the game server and the tests.
  *
  * Private worlds use their own small map. Their city and building ids start with "<world id>~".
  */
 import type { AiLevel, MapId } from '@/game/sim/types';
 
-export const BUILDINGS_PER_CITY = 10;
-export const GOVERNANCE_THRESHOLD = 6;
-export const FULL_CONTROL_THRESHOLD = 10;
+export const BUILDINGS_PER_CITY = 30;
+/** More than half. The database has the same two numbers: `city_govern()` and `city_full()`. */
+export const GOVERNANCE_THRESHOLD = 16;
+export const FULL_CONTROL_THRESHOLD = BUILDINGS_PER_CITY;
 export const GLOBAL_WORLD = 'prime';
 
 export type BuildingArchetype =
@@ -36,11 +37,10 @@ export const WONDERS: Record<WonderType, { name: string; icon: string; effect: s
   'transport-hub': { name: 'Transport hub', icon: '🚁', effect: 'Upgrades, repairs and garrison bots in this city cost 20% less' },
 };
 
-export interface RegionDef { id: string; name: string; box: { x: number; y: number; w: number; h: number }; cityIds: string[] }
-export interface CityDef { id: string; regionId: string; name: string; isCapital: boolean; pos: { x: number; y: number }; buildingIds: string[] }
-export interface BuildingDef { id: string; cityId: string; name: string; archetype: BuildingArchetype; map: MapId; floors: number; /** Weekly attack time (UTC). */ window: AttackWindow }
+export interface CityDef { id: string; name: string; buildingIds: string[] }
+export interface BuildingDef { id: string; cityId: string; name: string; /** Short name on the map: "Margin St." */ street: string; archetype: BuildingArchetype; map: MapId; floors: number; /** Weekly attack time (UTC). */ window: AttackWindow }
 export interface AttackWindow { weekday: number; startHourUtc: number; durationHours: number }
-export interface WorldDef { regions: RegionDef[]; cities: CityDef[]; buildings: BuildingDef[] }
+export interface WorldDef { cities: CityDef[]; buildings: BuildingDef[] }
 
 // ---------------- seeded generator: the same map everywhere, always ----------------
 export function hashSeed(s: string): number {
@@ -48,7 +48,7 @@ export function hashSeed(s: string): number {
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return h >>> 0;
 }
-function seeded(key: string) {
+export function seeded(key: string) {
   let a = hashSeed(key);
   const next = () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -57,49 +57,39 @@ function seeded(key: string) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  return { int: (min: number, max: number) => min + Math.floor(next() * (max - min + 1)), pick: <T>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)] };
+  return { next, int: (min: number, max: number) => min + Math.floor(next() * (max - min + 1)), pick: <T>(arr: readonly T[]): T => arr[Math.floor(next() * arr.length)] };
 }
 
-const PRIME_REGIONS = [
-  { id: 'northreach', name: 'Northreach', box: { x: 20, y: 20, w: 470, h: 280 }, cities: ['Quillport', 'Inkwell', 'Blotmoor'] },
-  { id: 'glass-coast', name: 'Glass Coast', box: { x: 510, y: 20, w: 470, h: 280 }, cities: ['Nibhaven', 'Sketchford', 'Scrawlton'] },
-  { id: 'ashmarsh', name: 'Ashmarsh', box: { x: 20, y: 320, w: 470, h: 280 }, cities: ['Penumbra', 'Graphite Ridge', 'Vellum'] },
-  { id: 'iron-basin', name: 'Iron Basin', box: { x: 510, y: 320, w: 470, h: 280 }, cities: ['Smudge Hollow', 'Parchment Bay', 'Charcoal Keep'] },
-];
-const PRIVATE_REGIONS = [{ id: 'quiet-cove', name: 'Quiet Cove', box: { x: 20, y: 20, w: 960, h: 580 }, cities: ['Linewater', 'Stencil Point'] }];
+/** The open cities of the shared world, and the city of every private world. Never rename or reorder: the names are the ids of saved buildings. */
+const PRIME_CITIES = ['Quillport'];
+const PRIVATE_CITIES = ['Linewater'];
 const STREETS = ['Margin', 'Serif', 'Gutter', 'Kerning', 'Folio', 'Ledger', 'Spine', 'Baseline', 'Ascender', 'Ink', 'Draft', 'Cursive'];
+/** Streets of the buildings after the tenth. */
+const MORE_STREETS = ['Harbour', 'Lantern', 'Copper', 'Willow', 'Market', 'Foundry', 'Mill', 'Bridge', 'Garden', 'Anchor', 'Comet', 'Orchard', 'Station', 'Falcon', 'Amber', 'Summit', 'Velvet', 'Thunder', 'Canal', 'Juniper'];
 const ARCHETYPES = Object.keys(BUILDING_ARCHETYPES) as BuildingArchetype[];
 
-function build(regions: typeof PRIME_REGIONS, prefix: string): WorldDef {
-  const out: WorldDef = { regions: [], cities: [], buildings: [] };
-  for (const rd of regions) {
-    const region: RegionDef = { id: rd.id, name: rd.name, box: rd.box, cityIds: [] };
-    rd.cities.forEach((name, c) => {
-      const plain = name.toLowerCase().replace(/\s+/g, '-');
-      const r = seeded(`city:${plain}`);
-      const city: CityDef = {
-        id: prefix + plain, regionId: rd.id, name, isCapital: c === 0, buildingIds: [],
-        pos: { x: Math.round(rd.box.x + rd.box.w * (0.2 + 0.3 * c) + r.int(-20, 20)), y: Math.round(rd.box.y + rd.box.h * (c % 2 === 0 ? 0.42 : 0.7) + r.int(-15, 15)) },
-      };
-      const used = new Set<string>();
-      for (let b = 1; b <= BUILDINGS_PER_CITY; b++) {
-        const br = seeded(`building:${plain}-${b}`);
-        const archetype: BuildingArchetype = b === 1 && city.isCapital ? 'command-center' : ARCHETYPES[br.int(0, ARCHETYPES.length - 2)];
-        let street = br.pick(STREETS);
-        while (used.has(street)) street = STREETS[(STREETS.indexOf(street) + 1) % STREETS.length];
-        used.add(street);
-        const { label, map, floors } = BUILDING_ARCHETYPES[archetype];
-        const id = `${city.id}-${b}`;
-        out.buildings.push({
-          id, cityId: city.id, name: `${street} St. ${label}`, archetype, map, floors,
-          window: { weekday: br.int(0, 6), startHourUtc: br.pick([12, 16, 18, 19, 20]), durationHours: br.pick([2, 2, 3]) },
-        });
-        city.buildingIds.push(id);
-      }
-      region.cityIds.push(city.id);
-      out.cities.push(city);
-    });
-    out.regions.push(region);
+function build(names: readonly string[], prefix: string): WorldDef {
+  const out: WorldDef = { cities: [], buildings: [] };
+  for (const name of names) {
+    const plain = name.toLowerCase().replace(/\s+/g, '-');
+    const city: CityDef = { id: prefix + plain, name, buildingIds: [] };
+    const used = new Set<string>();
+    for (let b = 1; b <= BUILDINGS_PER_CITY; b++) {
+      const br = seeded(`building:${plain}-${b}`);
+      const archetype: BuildingArchetype = b === 1 ? 'command-center' : ARCHETYPES[br.int(0, ARCHETYPES.length - 2)];
+      const names = b <= 10 ? STREETS : MORE_STREETS;
+      let street = br.pick(names);
+      while (used.has(street)) street = names[(names.indexOf(street) + 1) % names.length];
+      used.add(street);
+      const { label, map, floors } = BUILDING_ARCHETYPES[archetype];
+      const id = `${city.id}-${b}`;
+      out.buildings.push({
+        id, cityId: city.id, name: `${street} St. ${label}`, street: `${street} St.`, archetype, map, floors,
+        window: { weekday: br.int(0, 6), startHourUtc: br.pick([12, 16, 18, 19, 20]), durationHours: br.pick([2, 2, 3]) },
+      });
+      city.buildingIds.push(id);
+    }
+    out.cities.push(city);
   }
   return out;
 }
@@ -110,12 +100,12 @@ export const isPrivateWorldId = (id: string) => /^w[a-z0-9]{6}$/.test(id);
 
 /** The map of a world, or null for an impossible id. Whether the player may see it is up to the database. */
 export function worldDef(id: string): WorldDef | null {
-  if (id === GLOBAL_WORLD) return (prime ??= build(PRIME_REGIONS, ''));
+  if (id === GLOBAL_WORLD) return (prime ??= build(PRIME_CITIES, ''));
   if (!isPrivateWorldId(id)) return null;
   let w = privates.get(id);
   if (!w) {
     if (privates.size > 500) privates.clear();
-    privates.set(id, (w = build(PRIVATE_REGIONS, `${id}~`)));
+    privates.set(id, (w = build(PRIVATE_CITIES, `${id}~`)));
   }
   return w;
 }

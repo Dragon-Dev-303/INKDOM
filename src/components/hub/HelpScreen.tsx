@@ -15,7 +15,7 @@ const FAQ: { q: string; a: ReactNode }[] = [
   { q: 'Can I change the keys?', a: <>Yes, in <Link href="/settings">Settings → Controls</Link>.</> },
   { q: 'Does buying points make me stronger?', a: 'No. Points buy looks, teams and private worlds. Online everybody fights with the same values.' },
   { q: 'What do the boss attributes do?', a: <>They count in matches against the computer. You get more of them with every level. See the <Link href="/boss">boss editor</Link>.</> },
-  { q: 'How does the world map work?', a: <>Teams attack buildings and keep them. Six of ten buildings govern a city. Buildings earn points for the team every day. See the <Link href="/world">map</Link>.</> },
+  { q: 'How does the world map work?', a: <>Teams attack buildings and keep them. The city has 30 buildings; a team with 16 of them governs it. Buildings earn points for the team every day. See the <Link href="/world">map</Link>.</> },
   { q: 'Why can I not attack a building right now?', a: 'Owned buildings can only be attacked at one time each week, so nobody has to guard them around the clock. After a capture they are protected for a while.' },
   { q: 'Can I play without an account?', a: <>Yes, everything on one computer. You need an <Link href="/account">account</Link> for online matches, teams, points and messages.</> },
 ];

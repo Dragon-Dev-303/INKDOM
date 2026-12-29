@@ -23,8 +23,8 @@ const api = {
     return c.toDataURL('image/png');
   },
   film: (stills) => shoot(new Film(), { w: W, h: H, seconds: LENGTH, bitrate: 4_900_000, cuts: [390, 420, 450, 492] }, stills),
-  /** Vertical advert; `brand` is the name in two halves. */
-  ad: (brand, stills) => shoot(new Ad(brand), { w: AD_W, h: AD_H, seconds: AD_LENGTH, bitrate: 9_000_000, drive: 2.6, cuts: [180, 540, 660], song: adSong }, stills),
+  /** Vertical advert; `brand` is the name in two halves, `link` the address to play, `chat` the Discord invite. */
+  ad: (brand, link, chat, stills) => shoot(new Ad(brand, link, chat), { w: AD_W, h: AD_H, seconds: AD_LENGTH, bitrate: 9_000_000, drive: 2.6, cuts: [180, 540, 660], song: adSong }, stills),
 };
 /** Films all frames; with `stills` only those seconds come back, as pictures. */
 async function shoot(film, o, stills) {
