@@ -35,6 +35,7 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 | Players | Search by username, exact email or user id; "suspended only" filter | Open a player |
 | Player page | Account, balance, items, payments, points ledger, online matches, admin history | Adjust points · grant or revoke an item (optionally refunding the points paid) · rename · kick · suspend or lift a suspension · payment actions |
 | Reports | What players reported, with the number of other reports about the same player | Resolve · dismiss · open again |
+| Promo codes | Codes for promoters: visitors, new players, paying players and commission (7 days, 30 days, all time). Needs `20270103000000_promo_codes.sql`. How to use it: `docs/PROMO.md` | Create or change a code · switch it off · copy the link or a report for the promoter |
 | Invitations | Who invited whom, first purchases and rewards | For rewards in money: mark as sent · cancel |
 | Teams | Members, treasury and buildings of every team | Rename · change the treasury · close a team |
 | World | Every building of the shared map | Set owner, defence, condition, garrison and protection |

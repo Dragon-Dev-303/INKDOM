@@ -11,6 +11,7 @@ import type { WelcomeOffer } from '@/meta/welcome';
 import type { CalendarData, FriendsData, InboxData, MeData, RankingsData, TeamData, WorldData } from '@/meta/types';
 import { findBuilding, findCity, GLOBAL_WORLD, windowAt, WONDER_TYPES, worldDef, worldOf } from '@/meta/world';
 import { EMAIL_RE } from '@/lib/account/flow';
+import { CODE_MAX } from '@/lib/referral';
 import { REPORT_REASONS } from '@/lib/reportReasons';
 import { num, oneOf, str, ValidationError } from '../validate';
 import { call, RuleError, type Rpc } from './db';
@@ -88,7 +89,7 @@ export async function getFriends(db: Rpc, user: string): Promise<FriendsData> {
   return { ...d, percent: e.referralPct, cash: e.referralCash === 1, holdDays: e.referralHoldDays };
 }
 export async function postFriends(db: Rpc, user: string, b: Body): Promise<unknown> {
-  if (oneOf(b.action, 'action', ['claim', 'payout']) === 'claim') return { linked: await call(db, 'referral_claim', { p_user: user, p_code: need(b.code, 'code', 12) }) };
+  if (oneOf(b.action, 'action', ['claim', 'payout']) === 'claim') return { linked: await call(db, 'referral_claim', { p_user: user, p_code: need(b.code, 'code', CODE_MAX) }) };
   const email = need(b.email, 'email', 254, 5);
   if (!EMAIL_RE.test(email)) throw new ValidationError('Please enter a valid email address.');
   await call(db, 'referral_payout', { p_user: user, p_email: email });

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { cleanRef, inviteLink } from '@/lib/referral';
+import { cleanRef, CODE_MAX, inviteLink } from '@/lib/referral';
 import type { FriendsData } from '@/meta/types';
 import { services } from '@/services';
 import { fmtDate, fmtNum } from './format';
@@ -76,13 +76,13 @@ function Friends({ d, reload }: { d: FriendsData; reload: () => void }) {
           </table></div>
         )}
       </Panel>
-      {d.invited_by ? <p className="muted small">You were invited by {d.invited_by}.</p> : (
-        <Panel title="Did somebody invite you?" icon="📨">
-          <form className="hub-row" onSubmit={(e) => { e.preventDefault(); void act.run(() => services.claimRef(code), 'Thank you, your friend is told when they earn something.').then((ok) => ok && reload()); }}>
-            <input className="hub-input" style={{ width: 160 }} maxLength={8} required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} aria-label="Code of your friend" placeholder="Code" />
+      {d.invited_by || d.promo ? <p className="muted small">{d.promo ? `You joined with the promo code ${d.promo}.` : `You were invited by ${d.invited_by}.`}</p> : (
+        <Panel title="Do you have a code?" icon="📨">
+          <form className="hub-row" onSubmit={(e) => { e.preventDefault(); void act.run(() => services.claimRef(code), 'The code is saved. Thank you!').then((ok) => ok && reload()); }}>
+            <input className="hub-input" style={{ width: 160 }} maxLength={CODE_MAX} required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} aria-label="Promo code or friend’s code" placeholder="Code" />
             <button className="btn" disabled={act.busy || !cleanRef(code)}>Save</button>
           </form>
-          <p className="muted small">Possible in your first 7 days, before your first purchase.</p>
+          <p className="muted small">A promo code or the code of a friend. Possible in your first 7 days, before your first purchase.</p>
         </Panel>
       )}
       <p className="muted small">One reward per friend, for their first purchase only. If it is refunded, the reward is taken back. Inviting yourself with a second account is not allowed. Points are bought in the <Link href="/shop">shop</Link>.</p>

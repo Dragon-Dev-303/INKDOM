@@ -8,7 +8,8 @@ import {
   checkUsername, googleEnabled, resendConfirmation, sendPasswordReset, signInWithEmail, signInWithGoogle, signInWithPassword, signUp, updatePassword,
 } from '@/lib/account/api';
 import { authProblemMessage, DEFAULT_AFTER_AUTH, EMAIL_RE, safeNext, validateSignIn, validateSignUp } from '@/lib/account/flow';
-import { cleanRef, loadRef } from '@/lib/referral';
+import { lookUpCode, type CodeInfo } from '@/lib/promo';
+import { cleanRef, CODE_MAX, loadRef } from '@/lib/referral';
 import { normalizeUsername, passwordStrength, usernameProblem } from '@/lib/usernames';
 import css from './account.module.css';
 
@@ -187,6 +188,15 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
   const [confirm, setConfirm] = useState('');
   // The form is only shown in the browser, after the account was loaded.
   const [ref, setRef] = useState(() => loadRef() ?? '');
+  const code = cleanRef(ref);
+  /** What the typed code is; `for` tells old answers from new ones. */
+  const [found, setFound] = useState<{ for: string; info: CodeInfo | null } | null>(null);
+  useEffect(() => {
+    if (!code) return;
+    const id = window.setTimeout(() => void lookUpCode(code).then((info) => setFound({ for: code, info })), 350);
+    return () => window.clearTimeout(id);
+  }, [code]);
+  const info = code && found?.for === code ? found.info : null;
   const [age, setAge] = useState(false);
   const [terms, setTerms] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -214,9 +224,10 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
     const u = normalizeUsername(username);
     const problem = validateSignUp({ username: u, email, password, confirm, age, terms, nameAvailable: nameState.available, nameProblem: nameState.problem });
     if (problem) return setMsg({ kind: 'error', text: problem });
-    const code = cleanRef(ref);
-    if (ref.trim() && !code) return setMsg({ kind: 'error', text: 'The friend’s code has 8 letters and numbers. Leave the field empty if you have none.' });
     setBusy(true);
+    // No answer (null) never stops a sign-up; the database checks the code again.
+    const known = code ? info ?? (await lookUpCode(code)) : null;
+    if ((ref.trim() && !code) || known?.kind === null) { setBusy(false); return setMsg({ kind: 'error', text: 'We do not know this code. Check the letters, or leave the field empty.' }); }
     const r = await signUp({ email: email.trim(), password, username: u, next, ref: code });
     if (!r.ok) { setBusy(false); return setMsg({ kind: 'error', text: r.error }); }
     if (r.needsConfirmation) {
@@ -249,7 +260,11 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
         <input id="su-pw2" className="input" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         <div className={`${css.hint} ${confirm && confirm !== password ? css.bad : css.ok}`}>{confirm ? (confirm === password ? 'Passwords match ✓' : 'Passwords do not match') : ''}</div>
       </div>
-      <div className={css.row}><label htmlFor="su-ref">Friend’s code (optional)</label><input id="su-ref" className="input" autoComplete="off" maxLength={8} value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} /></div>
+      <div className={css.row}>
+        <label htmlFor="su-ref">Promo code or friend’s code (optional)</label>
+        <input id="su-ref" className="input" autoComplete="off" maxLength={CODE_MAX} value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} aria-describedby="su-ref-hint" />
+        <div id="su-ref-hint" className={`${css.hint} ${info ? (info.kind ? css.ok : css.bad) : ''}`} aria-live="polite">{info && (info.kind === null ? 'We do not know this code' : info.kind === 'friend' ? 'Your friend’s code ✓' : info.gift > 0 ? `${info.gift.toLocaleString('en-US')} free points after you confirm your email ✓` : 'Promo code found ✓')}</div>
+      </div>
       <label className={css.check}><input type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} /> I am 13 years or older.</label>
       <label className={css.check}><input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} /> I accept the <Link href="/help#terms">Terms of Service</Link> and <Link href="/help#privacy">Privacy Policy</Link>.</label>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>

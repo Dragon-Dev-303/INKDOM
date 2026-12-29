@@ -8,6 +8,7 @@ import { EconomyTab, MessagesTab, PricesTab } from './ContentTabs';
 import CountriesTab from './CountriesTab';
 import EventsTab from './EventsTab';
 import HighlightsTab from './HighlightsTab';
+import PromosTab from './PromosTab';
 import ReferralsTab from './ReferralsTab';
 import ReportsTab from './ReportsTab';
 import TeamsTab from './TeamsTab';
@@ -21,7 +22,7 @@ import ServerTab from './ServerTab';
 import SettingsTab from './SettingsTab';
 import StatsTab from './StatsTab';
 
-export type AdminTab = 'referrals' | 'reports' | 'teams' | 'world' | 'events' | 'prices' | 'economy' | 'messages' | 'overview' | 'stats' | 'countries' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'power' | 'highlights' | 'audit';
+export type AdminTab = 'promos' | 'referrals' | 'reports' | 'teams' | 'world' | 'events' | 'prices' | 'economy' | 'messages' | 'overview' | 'stats' | 'countries' | 'players' | 'payments' | 'matches' | 'feedback' | 'server' | 'settings' | 'power' | 'highlights' | 'audit';
 const TABS: { id: AdminTab; label: string; /** Moderators see it too. */ all?: boolean }[] = [
   { id: 'overview', label: '📊 Overview', all: true },
   { id: 'stats', label: '📈 Statistics' },
@@ -31,6 +32,7 @@ const TABS: { id: AdminTab; label: string; /** Moderators see it too. */ all?: b
   { id: 'payments', label: '💳 Payments' },
   { id: 'matches', label: '⚔️ Matches', all: true },
   { id: 'feedback', label: '📝 Feedback', all: true },
+  { id: 'promos', label: '📢 Promo codes' },
   { id: 'referrals', label: '🎉 Invitations' },
   { id: 'teams', label: '🛡️ Teams' },
   { id: 'world', label: '🗺️ World' },
@@ -73,6 +75,7 @@ export default function AdminScreen({ adminEmail, role }: { adminEmail: string; 
         {tab === 'players' && <PlayersTab key={country} country={country} onCountry={setCountry} />}
         {tab === 'countries' && <CountriesTab show={(c) => { setCountry(c); setTab('players'); }} />}
         {tab === 'reports' && <ReportsTab />}
+        {tab === 'promos' && <PromosTab />}
         {tab === 'referrals' && <ReferralsTab />}
         {tab === 'teams' && <TeamsTab />}
         {tab === 'world' && <WorldTab />}
