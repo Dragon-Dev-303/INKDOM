@@ -1,5 +1,7 @@
+import { getRoomType, type RoomTypeDef } from '../config/rooms';
+import { fighterKit } from '../config/botTypes';
 import { DT, TUNING } from '../config/tuning';
-import { floorFromY, type LevelDef } from '../level/building';
+import { floorFromY, type LadderDef, type LevelDef } from '../level/building';
 import type { AABB, Fighter, GameEvent, InputFrame } from './types';
 
 const M = TUNING.movement;
@@ -52,6 +54,12 @@ export function moveY(level: LevelDef, f: Fighter, dy: number): 'land' | 'ceilin
     if (dy <= 0) { f.pos.y = s.y1; result = 'land'; }
     else { f.pos.y = s.y0 - H; result = 'ceiling'; }
   }
+  // Thin platforms only catch what comes down onto them.
+  if (dy <= 0 && !result) for (const p of level.platforms ?? []) {
+    if (f.pos.x + HW <= p.x0 || f.pos.x - HW >= p.x1 || f.pos.y > p.y1 || f.pos.y - dy < p.y1 - 1e-6) continue;
+    f.pos.y = p.y1;
+    result = 'land';
+  }
   return result;
 }
 
@@ -80,17 +88,22 @@ export function depenetrate(level: LevelDef, f: Fighter): void {
   }
 }
 
+/** Standing on a thin platform. */
+function onPlatform(level: LevelDef, f: Fighter): boolean {
+  return f.vel.y <= 0 && !!level.platforms?.some((p) => Math.abs(p.y1 - f.pos.y) < 0.02 && f.pos.x - HW < p.x1 && f.pos.x + HW > p.x0);
+}
+
 export function groundProbe(level: LevelDef, f: Fighter): boolean {
   const x0 = f.pos.x - HW;
   const x1 = f.pos.x + HW;
   for (const s of level.solids) {
     if (Math.abs(s.y1 - f.pos.y) < 0.02 && x0 < s.x1 && x1 > s.x0) return true;
   }
-  return false;
+  return onPlatform(level, f);
 }
 
 export function runSpeed(f: Fighter): number {
-  return f.isBoss ? M.bossRunSpeed : M.botRunSpeed;
+  return (f.isBoss ? M.bossRunSpeed : M.botRunSpeed) * fighterKit(f).speed * f.boost.speed * (f.carry >= 0 ? TUNING.objects.carrySpeed : 1);
 }
 
 function enterStair(level: LevelDef, f: Fighter, idx: number, atTop: boolean) {
@@ -118,9 +131,24 @@ function enterLadder(level: LevelDef, f: Fighter, idx: number, atTop: boolean) {
   f.grounded = false;
 }
 
+/** Within reach of the top end of a ladder (outside: from the window it leans on). */
+function atLadderTop(l: LadderDef, f: Fighter): boolean {
+  if (l.free || Math.abs(f.pos.y - l.y1) >= 0.05) return false;
+  return l.inside ? Math.abs(f.pos.x - l.x) < M.ladderEntryRange : f.pos.x < M.ladderGrabFromTopRange && f.pos.x > l.x - 0.5;
+}
+
 /** Try entering a stair or ladder from the ground. Returns true if a traversal mode was entered. */
-function tryTraversalEntry(level: LevelDef, f: Fighter, input: InputFrame): boolean {
-  if (!f.grounded || (!input.up && !input.down)) return false;
+function tryTraversalEntry(level: LevelDef, f: Fighter, input: InputFrame, canClimb: (ladder: number) => boolean): boolean {
+  if (!input.up && !input.down) return false;
+  // A free-standing ladder can be grabbed at any height, in a jump too.
+  const free = input.up && !input.left && !input.right ? level.ladders.findIndex((l) => l.free && Math.abs(f.pos.x - l.x) < 0.7 && f.pos.y >= l.y0 - 0.05 && f.pos.y < l.y1 - 0.2) : -1;
+  if (free >= 0 && canClimb(free)) {
+    const y = f.pos.y;
+    enterLadder(level, f, free, false);
+    f.pos.y = y;
+    return true;
+  }
+  if (!f.grounded) return false;
   for (let i = 0; i < level.stairs.length; i++) {
     const st = level.stairs[i];
     if (input.up && Math.abs(f.pos.y - st.foot.y) < 0.05 && Math.abs(f.pos.x - st.foot.x) < M.stairEntryRange) {
@@ -134,12 +162,13 @@ function tryTraversalEntry(level: LevelDef, f: Fighter, input: InputFrame): bool
   }
   for (let i = 0; i < level.ladders.length; i++) {
     const l = level.ladders[i];
+    if (l.free || !canClimb(i)) continue;
     if (input.up && Math.abs(f.pos.y - l.y0) < 0.05 && Math.abs(f.pos.x - l.x) < M.ladderEntryRange) {
       enterLadder(level, f, i, false);
       return true;
     }
-    const facingLeft = input.left || (!input.right && f.facing === -1);
-    if (input.down && facingLeft && Math.abs(f.pos.y - l.y1) < 0.05 && f.pos.x < M.ladderGrabFromTopRange && f.pos.x > l.x - 0.5) {
+    const facingLeft = l.inside || input.left || (!input.right && f.facing === -1);
+    if (input.down && facingLeft && atLadderTop(l, f)) {
       enterLadder(level, f, i, true);
       return true;
     }
@@ -203,6 +232,21 @@ function updateLadder(level: LevelDef, f: Fighter, input: InputFrame, actionable
   f.vel.y = 0;
   f.stride += Math.abs(dy);
   f.grounded = false;
+  if (l.free) {
+    f.pos.y = Math.max(l.y0, Math.min(l.y1, f.pos.y));
+    f.floor = floorFromY(level, f.pos.y);
+    const dir = actionable ? (input.right ? 1 : 0) - (input.left ? 1 : 0) : 0;
+    if (dir) {
+      // Push off sideways.
+      f.mode = 'AIR';
+      f.facing = dir as 1 | -1;
+      f.vel = { x: dir * M.bossRunSpeed * 0.8, y: 4 };
+    } else if (f.pos.y <= l.y0 && actionable && input.down) {
+      f.mode = 'GROUND';
+      f.grounded = true;
+    }
+    return;
+  }
   if (f.pos.y >= l.y1) {
     f.pos.y = l.y1;
     if (actionable && input.up) {
@@ -210,7 +254,7 @@ function updateLadder(level: LevelDef, f: Fighter, input: InputFrame, actionable
       f.pos.x = l.topExit.x;
       f.pos.y = l.topExit.y;
       f.floor = l.topFloor;
-      f.facing = 1;
+      if (!l.inside) f.facing = 1;
       f.grounded = true;
     }
   } else if (f.pos.y <= l.y0) {
@@ -230,46 +274,55 @@ function updateLadder(level: LevelDef, f: Fighter, input: InputFrame, actionable
  */
 export function updateLocomotion(
   level: LevelDef, f: Fighter, input: InputFrame, tick: number, events: GameEvent[],
+  canClimb: (ladder: number) => boolean = () => true, speedFactor = 1, room: Pick<RoomTypeDef, 'gravity' | 'grip' | 'speed'> = getRoomType(null),
 ): void {
   const actionable = f.action === 'NONE';
   if (f.mode === 'STAIR') { updateStair(level, f, input, actionable); return; }
   if (f.mode === 'LADDER') { updateLadder(level, f, input, actionable); return; }
 
-  if (actionable && tryTraversalEntry(level, f, input)) {
+  if (actionable && tryTraversalEntry(level, f, input, canClimb)) {
     if ((f.mode as string) === 'STAIR') updateStair(level, f, input, actionable);
     return;
   }
 
   // Horizontal velocity.
   const dir = actionable ? (input.right ? 1 : 0) - (input.left ? 1 : 0) : 0;
-  const speed = runSpeed(f);
+  const speed = runSpeed(f) * speedFactor * room.speed;
   if (f.grounded) {
     if (actionable) {
       const target = dir * speed;
       const accelerating = target !== 0 && Math.sign(target) === Math.sign(f.vel.x || target) && Math.abs(target) >= Math.abs(f.vel.x);
-      f.vel.x = approach(f.vel.x, target, (accelerating ? M.groundAccel : M.groundDecel) * DT);
+      f.vel.x = approach(f.vel.x, target, (accelerating ? M.groundAccel : M.groundDecel) * room.grip * DT);
     } else if (f.dashTicks > 0) {
       // Scripted travel (lunges, dodge): keep the velocity set by the move.
     } else if (f.action === 'ATTACK' || f.action === 'BLOCK' || f.action === 'DODGE') {
-      f.vel.x *= M.attackRootFriction;
+      f.vel.x *= 1 - (1 - M.attackRootFriction) * room.grip;
       if (Math.abs(f.vel.x) < 0.01) f.vel.x = 0;
     } else {
-      f.vel.x = approach(f.vel.x, 0, STUN_FRICTION * DT);
+      f.vel.x = approach(f.vel.x, 0, STUN_FRICTION * room.grip * DT);
     }
   } else if (actionable && dir !== 0) {
     f.vel.x = approach(f.vel.x, dir * speed, M.airAccel * DT);
   }
 
+  // Down + jump: through the thin platform.
+  if (actionable && input.down && f.buffer.jump > 0 && f.grounded && onPlatform(level, f)) {
+    f.pos.y -= 0.05;
+    f.grounded = false;
+    f.buffer.jump = 0;
+    f.lastGroundedTick = -1000;
+  }
+
   // Jump (with coyote time and input buffer).
   if (actionable && f.buffer.jump > 0 && (f.grounded || tick - f.lastGroundedTick <= M.coyoteTicks)) {
-    f.vel.y = M.jumpVelocity;
+    f.vel.y = M.jumpVelocity * fighterKit(f).jump;
     f.grounded = false;
     f.buffer.jump = 0;
     f.lastGroundedTick = -1000;
     events.push({ type: 'JUMP', fighter: f.id });
   }
 
-  f.vel.y = Math.max(f.vel.y - M.gravity * DT, -M.maxFallSpeed);
+  f.vel.y = Math.max(f.vel.y - M.gravity * room.gravity * DT, -M.maxFallSpeed);
 
   const x0 = f.pos.x;
   if (moveX(level, f, f.vel.x * DT)) f.vel.x = 0;
@@ -280,7 +333,7 @@ export function updateLocomotion(
   if (f.grounded) {
     f.mode = 'GROUND';
     f.lastGroundedTick = tick;
-    f.floor = floorFromY(f.pos.y);
+    f.floor = floorFromY(level, f.pos.y);
     if (f.vel.y < 0) f.vel.y = 0;
     f.stride += Math.abs(f.pos.x - x0);
   } else {
@@ -288,33 +341,10 @@ export function updateLocomotion(
   }
 }
 
-/** Gentle push between overlapping enemies so bodies never fully block stairs (plan §5.6.3). */
-export function separateEnemies(level: LevelDef, fighters: Fighter[]): void {
-  for (let i = 0; i < fighters.length; i++) {
-    const a = fighters[i];
-    if (a.action === 'DEAD' || a.mode === 'LADDER' || a.mode === 'STAIR') continue;
-    for (let j = i + 1; j < fighters.length; j++) {
-      const b = fighters[j];
-      if (b.team === a.team || b.action === 'DEAD' || b.mode === 'LADDER' || b.mode === 'STAIR') continue;
-      if (Math.abs(a.pos.y - b.pos.y) > 1.2) continue;
-      const dx = b.pos.x - a.pos.x;
-      const overlap = 2 * HW - Math.abs(dx);
-      if (overlap <= 0) continue;
-      const sign = dx !== 0 ? Math.sign(dx) : a.id < b.id ? 1 : -1;
-      const push = Math.min(overlap / 2, M.separationMaxPerTick);
-      moveX(level, a, -push * sign);
-      moveX(level, b, push * sign);
-    }
-  }
-}
-
 /** Standing where "down" means descend (stair top or ladder top), so it must not crouch. */
-export function nearDescent(level: LevelDef, f: Fighter): boolean {
+export function nearDescent(level: LevelDef, f: Fighter, canClimb: (ladder: number) => boolean = () => true): boolean {
   for (const st of level.stairs) {
     if (Math.abs(f.pos.y - st.top.y) < 0.05 && Math.abs(f.pos.x - st.top.x) < M.stairEntryRange * 1.5) return true;
   }
-  for (const l of level.ladders) {
-    if (Math.abs(f.pos.y - l.y1) < 0.05 && f.pos.x < M.ladderGrabFromTopRange && f.pos.x > l.x - 0.5) return true;
-  }
-  return false;
+  return level.ladders.some((l, i) => atLadderTop(l, f) && canClimb(i));
 }

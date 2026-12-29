@@ -48,8 +48,9 @@ describe('collision', () => {
     expect(f.floor).toBe(0);
   });
 
-  it('blocks walking through the right wall and lets fighters through door D1', () => {
+  it('blocks walking through the right wall and lets fighters through the broken front door', () => {
     const s = duelState();
+    s.doors.forEach((d) => { d.state = 'BROKEN'; });
     const f = P1(s);
     place(f, 22, 0);
     run(s, 120, input({ right: true }));
@@ -89,6 +90,7 @@ describe('traversal', () => {
 
   it('does not enter a stair when running past its foot without Up', () => {
     const s = duelState();
+    s.doors.forEach((d) => { d.state = 'BROKEN'; });
     const f = P1(s);
     place(f, 17, 0);
     run(s, 50, input({ right: true }));
@@ -97,8 +99,9 @@ describe('traversal', () => {
     expect(f.pos.x).toBeGreaterThan(20.5);
   });
 
-  it('climbs the outside ladder to the F2 window and back down', () => {
+  it('climbs the outside ladder to the F2 window and back down once its shutter is open', () => {
     const s = duelState();
+    s.doors.forEach((d) => { d.state = 'BROKEN'; });
     const f = P1(s);
     place(f, -1.2, 0);
     run(s, 120, input({ up: true }));

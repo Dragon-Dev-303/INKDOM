@@ -10,7 +10,7 @@ export const stripeConfigured = () => Boolean(process.env.STRIPE_SECRET_KEY && p
 export function getStripe(): Stripe | null {
   if (stripe !== undefined) return stripe;
   const key = process.env.STRIPE_SECRET_KEY;
-  stripe = key ? new Stripe(key, { appInfo: { name: 'Inkdom' }, maxNetworkRetries: 2, timeout: 20000 }) : null;
+  stripe = key ? new Stripe(key, { appInfo: { name: 'Stikaboom' }, maxNetworkRetries: 2, timeout: 20000 }) : null;
   return stripe;
 }
 
@@ -42,7 +42,7 @@ export async function createCheckoutSession(req: CheckoutRequest): Promise<{ id:
             currency: req.currency,
             unit_amount: req.priceCents,
             product_data: {
-              name: `${req.points.toLocaleString('en-US')} Inkdom Points`,
+              name: `${req.points.toLocaleString('en-US')} Stikaboom Points`,
               description: 'In-game points for cosmetic items. No cash value.',
             },
           },

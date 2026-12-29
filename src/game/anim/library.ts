@@ -4,8 +4,10 @@ import { POSE_KEYS, type Clip, type ClipKey, type StrikeLimb } from './clips';
 import { MOCAP_ATTRIBUTION, MOCAP_CLIPS, type MocapClip } from './data/mocap.generated';
 
 /**
- * Clip library: motion-capture clips first (tools/mocap → data/mocap.generated.ts), then the
- * authored fallback. Swapping or adding motion is a data change only.
+ * Clip library: authored strikes first (clean, exaggerated stick-fighter poses), then the
+ * motion-capture clips (tools/mocap → data/mocap.generated.ts). Mocap projected to 2D reads
+ * mushy on a thin figure; it is still used for the breathing guard stance.
+ * Swapping or adding motion is a data change only.
  */
 const cache = new Map<string, Clip>();
 
@@ -46,7 +48,8 @@ export function getClip(id: string): Clip | null {
   const hit = cache.get(id);
   if (hit) return hit;
   const mocap = MOCAP_CLIPS[id];
-  const clip = mocap ? fromMocap(mocap) : AUTHORED_CLIPS[id] ?? null;
+  const authored = AUTHORED_CLIPS[id];
+  const clip = mocap && (!authored || authored.loop) ? fromMocap(mocap) : authored ?? null;
   if (clip) cache.set(id, clip);
   return clip;
 }

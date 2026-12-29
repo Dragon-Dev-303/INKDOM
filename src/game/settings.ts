@@ -5,10 +5,29 @@ export interface Settings {
   muted: boolean;
   showHints: boolean;
   screenShake: boolean;
+  /** Camera follows the player instead of showing the whole level. */
+  closeCamera: boolean;
+  /** Clicking in the battle turns mouse aiming on. */
+  mouseAim: boolean;
   colorScheme: 'standard' | 'highContrast';
   showFps: boolean;
   shareStats: boolean;
+  /** No white flashes: hits, muzzles, explosions and lightning. */
+  reducedFlashes: boolean;
+  /** Captions for sounds that tell you something. */
+  subtitles: boolean;
+  /** Ping in online matches. */
+  showLatency: boolean;
+  /** Size of menus and of the display in the battle, 0.8 to 1.5. */
+  uiScale: number;
+  /** Moving menus: the lobby, page changes, bursts. Off shows everything still. */
+  menuMotion: boolean;
+  /** The short film after the loading screen. */
+  introVideo: boolean;
 }
+
+/** Fired on `window` after every save, so open pages follow. */
+export const SETTINGS_EVENT = 'inkdom:settings';
 
 export const DEFAULT_SETTINGS: Settings = {
   masterVolume: 0.8,
@@ -16,9 +35,17 @@ export const DEFAULT_SETTINGS: Settings = {
   muted: false,
   showHints: true,
   screenShake: true,
+  closeCamera: true,
+  mouseAim: true,
   colorScheme: 'standard',
   showFps: false,
   shareStats: true,
+  reducedFlashes: false,
+  subtitles: false,
+  showLatency: true,
+  uiScale: 1,
+  menuMotion: true,
+  introVideo: true,
 };
 
 const KEY = 'inkdom.settings.v1';
@@ -40,6 +67,7 @@ export function saveSettings(s: Settings): void {
   } catch {
     /* storage unavailable: settings last for this visit only */
   }
+  window.dispatchEvent(new Event(SETTINGS_EVENT));
 }
 
 /** Anonymous random id grouping one browser's matches; no personal data. */

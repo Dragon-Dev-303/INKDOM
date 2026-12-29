@@ -1,11 +1,29 @@
 import type { LevelDef } from './building';
 
+/** Maps without storeys: everything must stand on something, and nobody may be able to use bots there. */
+function validateFreeform(level: LevelDef): string[] {
+  const errors: string[] = [];
+  const heights = new Set(level.floors.map((f) => f.y));
+  const on = (x: number, y: number) => (y === 0 ? x > level.bounds.x0 && x < level.bounds.x1 : !!level.platforms?.some((p) => p.y1 === y && x > p.x0 + 0.3 && x < p.x1 - 0.3) || level.solids.slice(3).some((p) => p.y1 === y && x > p.x0 + 0.3 && x < p.x1 - 0.3));
+  for (const p of level.platforms ?? []) if (!heights.has(p.y1)) errors.push(`platform at ${p.y1} has no floor`);
+  if (level.floors.some((f, i) => f.id !== i || (i > 0 && f.y <= level.floors[i - 1].y))) errors.push('floors must be sorted by height');
+  for (const team of ['ATTACKER', 'DEFENDER'] as const) {
+    if (!level.spawns[team]?.length) errors.push(`${team} spawns are required`);
+    for (const s of level.spawns[team] ?? []) if (!on(s.x, s.y)) errors.push(`${team} spawn (${s.x},${s.y}) in the air`);
+    const b = level.ctfBases?.[team];
+    if (b && !on(b.x, b.y)) errors.push(`${team} base in the air`);
+  }
+  if (level.nav.nodes.length) errors.push('free-form maps have no way-finding');
+  return errors;
+}
+
 /**
  * Structural checks on level data (plan §4.8.3). Returns a list of problems; empty = valid.
  * Runs in unit tests and in development builds at startup.
  */
 export function validateLevel(level: LevelDef): string[] {
   const errors: string[] = [];
+  if (level.freeform) return validateFreeform(level);
   const nodes = new Map(level.nav.nodes.map((n) => [n.id, n]));
 
   for (const n of level.nav.nodes) {
@@ -84,7 +102,7 @@ export function validateLevel(level: LevelDef): string[] {
       if (!f) errors.push(`${team} spawn (${sp.x},${sp.y}) not on a floor`);
     }
   }
-  if (level.flagZone && Math.abs(level.flagZone.y0 - level.floors[4]?.y) > 1e-6) errors.push('flag zone not on roof');
+  if (level.flagZone && Math.abs(level.flagZone.y0 - level.floors[level.floors.length - 1].y) > 1e-6) errors.push('flag zone not on roof');
   for (const [team, b] of Object.entries(level.ctfBases ?? {})) if (b && !onFloor(b.x, b.y)) errors.push(`${team} CTF base not on a floor`);
   for (const z of level.zones ?? []) {
     const fl = level.floors[z.floor];

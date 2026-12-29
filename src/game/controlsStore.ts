@@ -37,6 +37,9 @@ export function loadBindings(scheme: SchemeId): Bindings {
     const v = saved[a];
     if (isCodeList(v) && v.length > 0) out[a] = v;
   }
+  // A default added later must not double up with a key the player already remapped.
+  const taken = new Set(ACTIONS.filter((a) => saved[a]).flatMap((a) => out[a]));
+  for (const a of ACTIONS) if (!saved[a] && out[a].some((c) => taken.has(c))) out[a] = out[a].filter((c) => !taken.has(c));
   return out;
 }
 

@@ -1,41 +1,44 @@
+import { Captions } from './audio/captions';
 import { Sfx } from './audio/sfx';
 import type { ResolvedCosmetics } from './config/shop';
 import { controlLabels, GLOBAL_KEYS, type Bindings } from './config/controls';
 import { DT } from './config/tuning';
 import { loadBindings } from './controlsStore';
 import { KeyboardInput } from './core/input';
+import { MouseInput } from './core/mouse';
+import { PlayerPanels } from './core/playerInput';
 import { getLevel } from './level/maps';
-import { applySnapshot, encodeInput, settle } from './net/codec';
+import { encodeInput } from './net/codec';
+import { OnlineView } from './net/onlineView';
 import type { OnlineClient } from './net/OnlineClient';
-import { SNAPSHOT_EVERY_TICKS, type ServerMsg } from './net/protocol';
+import type { ServerMsg } from './net/protocol';
+import { EMOTES } from './config/emotes';
+import { EmoteBoard } from './presentation/EmoteBoard';
 import { MatchPresenter } from './presentation/MatchPresenter';
 import { Fx } from './render/fx';
 import { PALETTES, Renderer } from './render/renderer';
 import type { Settings } from './settings';
-import { createMatch } from './sim/match';
-import type { MatchState } from './sim/types';
 
 /**
  * Online match view (INKDOM_v2_Plan.md §4.3): samples the local keyboard at 60 Hz and sends
- * input frames; renders the server's 30 Hz snapshots with interpolation; plays server events
- * through the shared presenter. No local simulation (the server is authoritative).
- * Client-side prediction can be added behind `predict()` later without changing the server.
+ * input frames, draws what net/onlineView.ts makes of the server's snapshots, and plays the
+ * events through the shared presenter. The server is authoritative.
  */
 export class OnlineGameController {
   private renderer: Renderer;
   private input = new KeyboardInput();
   private fx = new Fx();
+  readonly emotes = new EmoteBoard();
   private presenter: MatchPresenter;
-  private state: MatchState;
+  private view: OnlineView;
   private bindings: Bindings = loadBindings('solo');
   private hints = controlLabels(this.bindings);
+  private panels = new PlayerPanels();
+  private mouse = new MouseInput();
+  private captions = new Captions();
   private raf = 0;
   private last = 0;
   private acc = 0;
-  private seq = 0;
-  private snapAt = 0;
-  private snapInterval = (SNAPSHOT_EVERY_TICKS * 1000) / 60;
-  private first = true;
   private unsub: () => void;
   private resizeObs: ResizeObserver | null = null;
   private fps = 60;
@@ -50,8 +53,7 @@ export class OnlineGameController {
     private onMenu: () => void,
   ) {
     this.renderer = new Renderer(canvas, getLevel(start.config.map));
-    this.state = createMatch(start.config, start.seed);
-    this.state.timeLeftTicks = start.timeLeftTicks;
+    this.view = new OnlineView(start);
     this.names = start.names;
     this.you = start.you;
     this.presenter = new MatchPresenter(this.fx, sfx, () => this.names);
@@ -61,27 +63,37 @@ export class OnlineGameController {
   }
 
   private names: string[];
+  /** Own player slot; -1 = only watching. */
   readonly you: number;
+  private get watching(): boolean { return this.you < 0; }
 
   applySettings(s: Settings): void {
     this.settings = s;
     this.fx.shakeEnabled = s.screenShake;
+    this.fx.calm = s.reducedFlashes;
     this.sfx.setVolumes(s.masterVolume, s.sfxVolume, s.muted);
+    if (!s.mouseAim) this.mouse.active = false;
   }
 
   private onMessage(m: ServerMsg) {
-    if (m.t !== 'snap') return;
-    applySnapshot(this.state, m.s);
-    if (this.first) { settle(this.state); this.first = false; }
-    const now = performance.now();
-    if (this.snapAt) this.snapInterval = this.snapInterval * 0.9 + Math.min(200, now - this.snapAt) * 0.1;
-    this.snapAt = now;
-    this.presenter.handle(this.state, m.ev, PALETTES[this.settings.colorScheme]);
-    this.presenter.tickSounds(this.state);
+    if (m.t === 'snap') this.view.receive(m, performance.now());
+    else if (m.t === 'joined') {
+      this.view.joined(m.slot, m.player);
+      this.names = Object.assign([...this.names], { [m.slot]: m.name });
+      this.presenter.toast(`${m.name} joined the fight`, '#86efac');
+    }
+    else if (m.t === 'emote' && m.slot >= 0 && EMOTES[m.e] && this.emotes.show(m.slot, EMOTES[m.e].id)) this.sfx.play('emote');
+  }
+
+  isDown(slot: number): boolean {
+    const f = this.view.state.fighters.find((o) => o.isBoss && o.playerIndex === slot);
+    return !!f && f.action === 'DEAD';
   }
 
   start(): void {
+    this.sfx.onPlay = (name) => this.captions.note(name, performance.now());
     this.input.attach(window);
+    this.mouse.attach(this.canvas);
     this.input.onGlobalKey = (code) => {
       if ((GLOBAL_KEYS.pause as readonly string[]).includes(code)) this.onMenu();
     };
@@ -94,6 +106,8 @@ export class OnlineGameController {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.input.detach();
+    this.mouse.detach();
+    this.sfx.onPlay = null;
     this.resizeObs?.disconnect();
     this.unsub();
   }
@@ -106,21 +120,29 @@ export class OnlineGameController {
     // Send one input frame per 60 Hz tick (taps between ticks are kept by KeyboardInput).
     this.acc += dt;
     let n = 0;
+    if (this.watching) { this.acc = 0; this.input.endTick(); this.mouse.endTick(); }
     while (this.acc >= DT && n < 4) {
-      const frame = this.input.sample(this.bindings);
+      const mouse = this.settings.mouseAim ? this.mouse : null;
+      const frame = this.panels.read(this.input, this.bindings, this.view.state, this.you, this.input.number(), mouse, this.renderer.toWorld(this.mouse.x, this.mouse.y));
       this.input.endTick();
-      this.client.send({ t: 'input', seq: this.seq++, bits: encodeInput(frame) });
+      this.mouse.endTick();
+      const { seq, events } = this.view.input(frame);
+      this.client.sendInput(seq, encodeInput(frame));
+      this.presenter.handle(this.view.state, events, PALETTES[this.settings.colorScheme]);
       this.acc -= DT;
       n++;
     }
     if (n === 4) this.acc = 0;
     this.fx.update(dt);
 
-    const alpha = this.snapAt ? Math.min(1, (now - this.snapAt) / Math.max(16, this.snapInterval)) : 1;
-    const hints: (ReturnType<typeof controlLabels> | null)[] = this.state.config.players.map(() => null);
-    hints[this.you] = this.hints;
     const nowMs = performance.now();
-    this.renderer.render(this.state, alpha, this.fx, {
+    const state = this.view.state;
+    this.presenter.handle(state, this.view.advance(nowMs), PALETTES[this.settings.colorScheme]);
+    this.presenter.tickSounds(state);
+    this.mouse.setCursor(this.panels.menu.hovers(this.mouse) || state.phase === 'ENDED');
+    const hints: (ReturnType<typeof controlLabels> | null)[] = state.config.players.map(() => null);
+    if (!this.watching) hints[this.you] = this.hints;
+    this.view.drawn(nowMs, this.acc / DT, () => this.renderer.render(state, this.view.alpha(nowMs), this.fx, {
       palette: PALETTES[this.settings.colorScheme],
       showHints: this.settings.showHints,
       debug: false,
@@ -133,8 +155,16 @@ export class OnlineGameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: hints,
+      panels: state.config.players.map((_, i) => (i === this.you ? this.panels : null)),
+      mouse: this.settings.mouseAim && !this.watching ? this.mouse : undefined,
+      you: this.you,
+      follow: this.settings.closeCamera && !this.watching ? [this.you] : undefined,
       playerNames: this.names,
-    });
+      emotes: this.emotes,
+      calm: this.settings.reducedFlashes,
+      caption: this.settings.subtitles ? this.captions.at(nowMs) : null,
+      uiScale: this.settings.uiScale,
+    }));
     this.presenter.prune(nowMs);
   };
 }

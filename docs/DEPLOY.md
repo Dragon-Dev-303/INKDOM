@@ -4,7 +4,7 @@ The app is a standard Next.js project: static game page plus three small Node.js
 
 ## 1. Database (Supabase): one-time
 
-A project named **stick-empire-beta** (region eu-west-2; created before the game was renamed to Inkdom) holds the data. Its URL is `https://yuoumdofbcivewdcuovv.supabase.co`.
+A project named **stick-empire-beta** (region eu-west-2; created before the game was renamed to Inkdom, and then to Stikaboom) holds the data. Its URL is `https://yuoumdofbcivewdcuovv.supabase.co`.
 
 Apply the schema once:
 1. Open the Supabase dashboard → project **stick-empire-beta** → **SQL Editor**.

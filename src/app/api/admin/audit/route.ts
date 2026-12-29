@@ -2,7 +2,7 @@ import { requireAdmin } from '@/lib/server/admin/access';
 import { pageOf } from '@/lib/server/admin/query';
 import { errorResponse, json } from '@/lib/server/http';
 
-const TARGETS = ['player', 'payment', 'room', 'server'];
+const TARGETS = ['player', 'payment', 'room', 'server', 'team', 'world', 'event', 'shop', 'report'];
 
 /** GET /api/admin/audit?target=&page= — every admin action, newest first. */
 export async function GET(req: Request) {

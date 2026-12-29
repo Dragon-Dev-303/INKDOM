@@ -1,7 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { PAGE_SIZE } from '@/lib/admin/rules';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { STATUS_LABEL } from '@/lib/admin/paymentState';
+import { countryName } from '@/lib/country';
+import { PAGE_SIZE, type PaymentStatus } from '@/lib/admin/rules';
 import type { Loadable } from '../hub/hooks';
 import { Chip, type ChipTone } from '../hub/ui';
 import { adminGet } from './api';
@@ -26,7 +28,14 @@ export function useAdminData<T>(path: string): [Loadable<T>, () => void] {
   return [state.path === path ? state.value : { status: 'loading' }, reload];
 }
 
+/** Downloads the newest rows as a CSV file. */
+export const ExportLink = ({ what }: { what: 'players' | 'payments' | 'matches' | 'audit' }) =>
+  <a className="btn small" href={`/api/admin/export?what=${what}`} download title="The newest 5000 rows, for Excel or Google Sheets">⬇ Export CSV</a>;
+
 export const fmtUsd = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Country code and name. Windows has no flag pictures, so the code stands in for the flag. */
+export const CountryTag = ({ code }: { code: string | null | undefined }) =>
+  <span className="adm-country">{code && <abbr aria-hidden="true">{code}</abbr>}<span className={code ? '' : 'muted'}>{countryName(code)}</span></span>;
 export const shortId = (id: string | null | undefined) => (id ? `${id.slice(0, 8)}…` : '—');
 export const fmtWhen = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
@@ -38,8 +47,12 @@ export const fmtSpan = (seconds: number) => {
 /** Time from `then` to `now` (both epoch ms; `now` comes from the server response, keeping render pure). */
 export const fmtSince = (then: number, now: number) => fmtSpan((now - then) / 1000);
 
+/** ISO time ↔ value of a datetime-local field (the admin's own time zone). */
+export const toLocal = (iso: string): string => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+export const fromLocal = (v: string): string => { const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toISOString() : ''; };
+
 const STATUS_TONE: Record<string, ChipTone> = { paid: 'good', pending: 'warn', failed: 'bad', expired: 'neutral', refunded: 'info' };
-export const PaymentStatusChip = ({ status }: { status: string }) => <Chip tone={STATUS_TONE[status] ?? 'neutral'}>{status}</Chip>;
+export const PaymentStatusChip = ({ status }: { status: string }) => <Chip tone={STATUS_TONE[status] ?? 'neutral'}>{STATUS_LABEL[status as PaymentStatus] ?? status}</Chip>;
 
 export function Pager({ page, total, onPage }: { page: number; total: number; onPage: (p: number) => void }) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -53,80 +66,8 @@ export function Pager({ page, total, onPage }: { page: number; total: number; on
   );
 }
 
-export function ResultNote({ result, onClose }: { result: { ok: boolean; text: string } | null; onClose: () => void }) {
-  if (!result) return null;
-  return (
-    <div className={`notice ${result.ok ? 'success' : 'error'} adm-result`} role={result.ok ? 'status' : 'alert'}>
-      <span>{result.text}</span>
-      <button className="btn small" onClick={onClose} aria-label="Dismiss">✕</button>
-    </div>
-  );
-}
-
-export interface ConfirmProps {
-  title: string;
-  /** What will happen, in plain words. */
-  effect: ReactNode;
-  confirmLabel: string;
-  danger?: boolean;
-  /** Ask for a note/reason (stored in the audit log). */
-  note?: { label: string; required: boolean; placeholder?: string };
-  /** Extra form fields rendered above the note. */
-  children?: ReactNode;
-  /** Return an error string to keep the dialog open, or null when done. */
-  onConfirm: (note: string) => Promise<string | null>;
-  onClose: () => void;
-}
-
-/** Modal confirm step for every state-changing action (native <dialog>: focus trap + Esc). */
-export function ConfirmDialog(p: ConfirmProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) d.showModal();
-    return () => d?.close();
-  }, []);
-
-  const noteOk = !p.note?.required || note.trim().length >= 3;
-  return (
-    <dialog ref={ref} className="adm-dialog" onClose={p.onClose} aria-labelledby="adm-dialog-title">
-      <form
-        method="dialog"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!noteOk || busy) return;
-          setBusy(true);
-          setError(null);
-          const err = await p.onConfirm(note.trim());
-          setBusy(false);
-          if (err) setError(err);
-          else ref.current?.close();
-        }}
-      >
-        <h2 id="adm-dialog-title">{p.title}</h2>
-        <div className="adm-dialog-effect">{p.effect}</div>
-        {p.children}
-        {p.note && (
-          <div className="field">
-            <label htmlFor="adm-note">{p.note.label}{p.note.required ? ' (required)' : ''}</label>
-            <textarea id="adm-note" className="input" rows={2} maxLength={200} value={note} placeholder={p.note.placeholder} onChange={(e) => setNote(e.target.value)} />
-          </div>
-        )}
-        {error && <div className="notice error" role="alert">{error}</div>}
-        <div className="hub-row adm-dialog-actions">
-          <button type="button" className="btn" onClick={() => ref.current?.close()} disabled={busy}>Cancel</button>
-          <button type="submit" className={`btn ${p.danger ? 'adm-danger' : 'primary'}`} disabled={!noteOk || busy}>
-            {busy ? 'Working…' : p.confirmLabel}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
+export { ResultLine as ResultNote } from '../hub/ui';
+export { ConfirmDialog, type ConfirmProps } from '../hub/ConfirmDialog';
 
 /** Key/value rows for detail panels. */
 export function KV({ rows }: { rows: [ReactNode, ReactNode][] }) {

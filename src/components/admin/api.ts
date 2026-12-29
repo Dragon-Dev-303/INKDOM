@@ -1,7 +1,9 @@
 'use client';
 
-import type { PaymentProvider } from '@/lib/admin/rules';
+import type { PaymentProvider, StaffRole } from '@/lib/admin/rules';
+import type { ServerRules } from '@/game/net/protocol';
 import type { Team } from '@/game/sim/types';
+import type { MatchDetails } from '@/lib/matchDetails';
 
 /** Browser wrapper for /api/admin/* (same-origin cookies carry the session). */
 
@@ -51,15 +53,16 @@ export interface Maintenance { enabled: boolean; message: string; since: number 
 export interface SeatInfo { userId: string; name: string; side: Team; weapon: string; ready: boolean; connected: boolean; wantsRematch: boolean }
 
 export interface ServerState {
-  ok: boolean; now: number; uptimeSeconds: number; maintenance: Maintenance;
+  ok: boolean; now: number; uptimeSeconds: number; maintenance: Maintenance; rules?: ServerRules;
   stats: { rooms: number; playing: number; queued: number; connections: number };
-  rooms: { code: string; phase: 'LOBBY' | 'PLAYING' | 'ENDED'; hostId: string; quick: boolean; mode: string; seatTeams: Team[]; seats: (SeatInfo | null)[]; createdAt: number; lastActive: number; timeLeftSeconds: number | null; tick: number | null }[];
+  rooms: { name: string; settings: { map: string; room?: string }; score?: Partial<Record<Team, number>> | null; code: string; phase: 'LOBBY' | 'PLAYING' | 'ENDED'; hostId: string; quick: boolean; mode: string; seatTeams: Team[]; seats: (SeatInfo | null)[]; createdAt: number; lastActive: number; timeLeftSeconds: number | null; tick: number | null }[];
   connections: { userId: string; name: string; guest: boolean; connectedAt: number; room: string | null }[];
   queue: { userId: string; name: string; guest: boolean }[];
   base?: string | null;
 }
 
 export interface Overview {
+  openReports: number;
   version: string;
   numbers: Numbers | null;
   playtest: PlaytestSummary | null;
@@ -69,14 +72,24 @@ export interface Overview {
 }
 
 export interface PlayerRow {
-  user_id: string; username: string | null; display_name: string | null; balance: number;
+  user_id: string; username: string | null; display_name: string | null; /** Null for moderators. */ balance: number | null;
   banned_at: string | null; ban_reason: string | null; created_at: string; email: string | null; last_sign_in_at: string | null;
+  /** Two letters; null = not known yet. */ country?: string | null; seen_at?: string | null;
 }
+
+/** `country` null = players whose country is not known yet. */
+export interface CountryRow { country: string | null; players: number; new_30d: number; active_30d: number; buyers: number; revenue_cents: number }
 
 export interface PaymentRow {
   id: string; user_id: string; username?: string | null; provider: PaymentProvider; provider_ref: string | null;
-  provider_payment_intent: string | null; pack_id: string; points: number; amount_cents: number; currency: string;
-  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider_status: string | null; created_at: string; paid_at: string | null;
+  provider_payment_intent: string | null; pack_id: string; points: number; bonus_points?: number; amount_cents: number; currency: string;
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'; provider_status: string | null; created_at: string; paid_at: string | null; updated_at?: string | null;
+}
+
+export interface PaymentSummary {
+  counts: Record<PaymentRow['status'], number>; /** Payments that need a look. */ check: number;
+  money: { revenue_cents: number; revenue_cents_30d: number; refunded_cents: number } | null;
+  methods: { provider: PaymentProvider; on: boolean; test: boolean }[];
 }
 
 export interface LedgerRow { id: number; delta: number; reason: string; item_id: string | null; payment_id: string | null; balance_after: number; note?: string | null; created_at: string }
@@ -88,6 +101,17 @@ export interface OnlineMatchRow {
   disconnects: number; build_version: string; created_at: string;
   /** Present after migration 20261209000000_game_modes.sql. */
   mode?: string;
+  details?: MatchDetails;
+}
+
+export type { MatchDetails } from '@/lib/matchDetails';
+
+export interface StatsResponse {
+  range: number;
+  days: { day: string; matches: number; players: number; revenue_cents: number }[];
+  modes: { id: string; matches: number }[];
+  rooms: { id: string; matches: number }[];
+  avg_seconds: number | null;
 }
 
 export interface PlaytestMatchRow {
@@ -112,6 +136,7 @@ export interface PlayerDetail {
   matches: OnlineMatchRow[];
   audit: AuditRow[];
   stripeApi: boolean;
+  role: StaffRole;
 }
 
 export interface Paged { page: number; total: number }

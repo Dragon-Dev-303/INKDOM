@@ -39,7 +39,7 @@ export default function ShopPage() {
       setAccount(a);
       const pay = a.payments?.find((p) => p.id === watch.paymentId);
       if (pay?.status === 'paid') {
-        setNotice({ kind: 'success', text: `Payment received: +${pay.points.toLocaleString('en-US')} points!` });
+        setNotice({ kind: 'success', text: `Payment received: +${(pay.points + (pay.bonus_points ?? 0)).toLocaleString('en-US')} points!${pay.bonus_points ? ` That includes ${pay.bonus_points.toLocaleString('en-US')} extra for your first purchase.` : ''}` });
         setWatch(null);
       } else if (pay && (pay.status === 'failed' || pay.status === 'expired')) {
         setNotice({ kind: 'error', text: 'The payment did not complete. You were not charged for points.' });

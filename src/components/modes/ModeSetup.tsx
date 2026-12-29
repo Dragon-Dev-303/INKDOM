@@ -4,19 +4,22 @@ import Link from 'next/link';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import type { Career } from '@/game/career';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
+import { weaponFor } from '@/game/config/limits';
+import { getRoomType, type RoomTypeId } from '@/game/config/rooms';
 import { getLevel, MAPS } from '@/game/level/maps';
-import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, slotTeams, validateChoices } from '@/game/modes/build';
+import { buildConfig, fmtDuration, normalizeChoices, OBJECTIVE_INFO, optionsFor, roomsWithout, slotBlade, slotTeams, suggestedTimer, validateChoices } from '@/game/modes/build';
 import { AI_FACTOR, ONLINE_BONUS } from '@/game/modes/rewards';
 import type { ModeChoices, ModeDef } from '@/game/modes/types';
 import { TEAM_COLOR_NAME, TEAM_CSS_VAR, TEAM_SHAPE } from '@/game/sim/teams';
 import type { Controller, DummyBehavior, Team, WeaponId } from '@/game/sim/types';
 import MapPreview from '../MapPreview';
 import { BAND_COLOR, CareerStrip } from './ModeSelect';
+import RoomTypePicker from './RoomTypePicker';
+import { BladeOptions, bladesHere } from './SkillList';
+import { WeaponOptions } from './WeaponPicker';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
-const WEAPONS: { id: WeaponId; label: string }[] = [
-  { id: 'FISTS', label: 'Fists' }, { id: 'SHORT_SWORD', label: 'Sword' }, { id: 'IRON_BAR', label: 'Bar' },
-];
 /** Default keys of a scheme in one short line. */
 function keyLine(scheme: SchemeId): string {
   const L = controlLabels(DEFAULT_BINDINGS[scheme]);
@@ -77,8 +80,8 @@ export function RewardsTable({ mode, online }: { mode: ModeDef; online?: boolean
 }
 
 /** The mode's options (shared by local setup and the online room host). */
-export function ModeOptions({ mode, choices, onChange, disabled, online }: {
-  mode: ModeDef; choices: ModeChoices; onChange: (c: ModeChoices) => void; disabled?: boolean; online?: boolean;
+export function ModeOptions({ mode, choices, onChange, disabled, online, closedRooms }: {
+  mode: ModeDef; choices: ModeChoices; onChange: (c: ModeChoices) => void; disabled?: boolean; online?: boolean; closedRooms?: readonly RoomTypeId[];
 }) {
   const o = optionsFor(mode, choices);
   const set = (patch: Partial<ModeChoices>) => onChange(normalizeChoices(mode, { ...choices, ...patch }, online ? 99 : mode.humans.max));
@@ -86,6 +89,10 @@ export function ModeOptions({ mode, choices, onChange, disabled, online }: {
   const teams = [...new Set(slotTeams(choices.teamCount, choices.slotsPerTeam))];
   return (
     <>
+      <div className={css.optRow}>
+        <span className={css.optLabel}>Room type</span>
+        <RoomTypePicker value={choices.room} onPick={(room) => set({ room })} disabled={disabled} closed={[...(closedRooms ?? []), ...roomsWithout(mode)]} />
+      </div>
       {o.objectives.length > 1 && (
         <Seg label="Objective" value={choices.objective} disabled={disabled} onChange={(v) => set({ objective: v })}
           options={o.objectives.map((v) => ({ v, label: OBJECTIVE_INFO[v].label }))} />
@@ -94,20 +101,27 @@ export function ModeOptions({ mode, choices, onChange, disabled, online }: {
         <Seg label="Teams" value={choices.teamCount} disabled={disabled} onChange={(v) => set({ teamCount: v })}
           options={o.teamCounts.map((v) => ({ v, label: v === 4 ? '4 teams (free-for-all)' : '2 teams' }))} />
       )}
-      {o.slotsPerTeam.length > 1 && (
-        <Seg label="Bosses per team" value={choices.slotsPerTeam} disabled={disabled} onChange={(v) => set({ slotsPerTeam: v })}
+      {o.slotsPerTeam.length > 1 && !(mode.playersOnly && !online) && (
+        <Seg label={mode.playersOnly ? 'Players per team' : 'Bosses per team'} value={choices.slotsPerTeam} disabled={disabled} onChange={(v) => set({ slotsPerTeam: v })}
           options={o.slotsPerTeam.map((v) => ({ v, label: String(v) }))} />
       )}
-      {o.bots.length > 1 && (
+      {online && !mode.playersOnly && (
+        <Seg label="Bots" value={choices.noBots ? 'off' : 'on'} disabled={disabled} onChange={(v) => set({ noBots: v === 'off' })}
+          options={[{ v: 'on', label: '🤖 With bots' }, { v: 'off', label: '👤 No bots, real players only' }]} />
+      )}
+      {o.bots.length > 1 && !choices.noBots && (
         <Seg label={mode.id === 'training' ? 'Training dummies' : 'Bots per boss'} value={choices.bots} disabled={disabled} onChange={(v) => set({ bots: v })}
           options={[...o.bots].sort((a, b) => a - b).map((v) => ({ v, label: String(v) }))} />
       )}
       <div className={css.optRow}>
-        <span className={css.optLabel}>Battlefield</span>
+        <span className={css.optLabel}>{choices.objective === 'SIEGE' ? 'Building' : 'Battlefield'}</span>
         <div className={css.maps}>
           {o.maps.map((id) => (
-            <button key={id} type="button" className={css.mapBtn} aria-pressed={choices.map === id} disabled={disabled} onClick={() => set({ map: id })}>
+            <button key={id} type="button" className={css.mapBtn} aria-pressed={choices.map === id} disabled={disabled} onClick={() => set({ map: id, timerSeconds: suggestedTimer(mode, id, choices.objective) })}>
               <span className={css.mapName}>{MAPS[id].name}</span>
+              {choices.objective === 'SIEGE' && MAPS[id].gates && (
+                <span className={css.mapSize}>{MAPS[id].floors.length - 1} floors · {MAPS[id].building.x1} m wide</span>
+              )}
               <span className={css.mapBlurb}>{MAPS[id].blurb}</span>
             </button>
           ))}
@@ -115,8 +129,12 @@ export function ModeOptions({ mode, choices, onChange, disabled, online }: {
         <div className={css.preview}><MapPreview level={level} objective={choices.objective} teams={teams} /></div>
       </div>
       {o.durations.length > 1 && (
-        <Seg label="Battle duration" value={choices.timerSeconds} disabled={disabled} onChange={(v) => set({ timerSeconds: v })}
+        <Seg label={choices.objective === 'ROUNDS' ? 'Round length' : 'Battle duration'} value={choices.timerSeconds} disabled={disabled} onChange={(v) => set({ timerSeconds: v })}
           options={o.durations.map((v) => ({ v, label: v > 0 ? fmtDuration(v) : 'No timer' }))} />
+      )}
+      {choices.objective === 'ROUNDS' && (
+        <Seg label="Weapons" value={choices.arms} disabled={disabled} onChange={(v) => set({ arms: v })}
+          options={[{ v: 'BUY', label: '💰 Buy them every round' }, { v: 'RANDOM', label: '🎲 Random every round' }]} />
       )}
       {o.scoreLimits.length > 0 && (
         <Seg label={`Score limit (${o.scoreUnit})`} value={choices.scoreLimit} disabled={disabled} onChange={(v) => set({ scoreLimit: v })}
@@ -151,6 +169,7 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
     }
     onChange(normalizeChoices(mode, { ...choices, slots }));
   };
+  const room = getRoomType(choices.room);
   let ordinal = 0;
   const twoHumans = humans >= 2;
   return (
@@ -171,14 +190,14 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
                   <button type="button" className={css.miniBtn} aria-pressed={human} onClick={() => setSlot(i, 'HUMAN', null)}>
                     {human ? `P${ordinal}${keys ? ` · ${keys}` : ''}` : 'Human'}
                   </button>
-                  <button type="button" className={css.miniBtn} aria-pressed={!human} disabled={lastHuman} onClick={() => setSlot(i, 'CPU', null)}>CPU</button>
+                  {!mode.playersOnly && <button type="button" className={css.miniBtn} aria-pressed={!human} disabled={lastHuman} onClick={() => setSlot(i, 'CPU', null)}>CPU</button>}
                 </div>
               </td>
               <td>
                 <div className={css.mini}>
-                  {WEAPONS.map((w) => (
-                    <button key={w.id} type="button" className={css.miniBtn} aria-pressed={s.weapon === w.id} onClick={() => setSlot(i, null, w.id)}>{w.label}</button>
-                  ))}
+                  <select className={css.miniBtn} aria-label={`Weapon of slot ${i + 1}`} value={mode.blades ? slotBlade(bladesHere(), s, i) : weaponFor(s.character, room, s.weapon)} onChange={(e) => setSlot(i, null, e.target.value as WeaponId)}>
+                    {mode.blades ? <BladeOptions rule={bladesHere()} /> : <WeaponOptions room={room} character={s.character} />}
+                  </select>
                 </div>
               </td>
               <td className={css.hint}>{bots ? `${bots} bot${bots === 1 ? '' : 's'}` : '—'}</td>
@@ -191,9 +210,9 @@ function Roster({ mode, choices, onChange }: { mode: ModeDef; choices: ModeChoic
 }
 
 /** Briefing + setup for one mode (INKDOM_Game_Modes_Plan.md §6). */
-export default function ModeSetup({ mode, choices, career, onChange, onStart, onBack }: {
+export default function ModeSetup({ mode, choices, career, onChange, onNext, onBack }: {
   mode: ModeDef; choices: ModeChoices; career: Career;
-  onChange: (c: ModeChoices) => void; onStart: () => void; onBack: () => void;
+  onChange: (c: ModeChoices) => void; onNext: () => void; onBack: () => void;
 }) {
   const errors = validateChoices(mode, choices);
   const band = BAND_COLOR[mode.category];
@@ -206,10 +225,11 @@ export default function ModeSetup({ mode, choices, career, onChange, onStart, on
   }, [onBack]);
   return (
     <div className={css.stage} style={{ '--band': band } as CSSProperties}>
+      <SceneBackdrop />
       <div className={css.inner}>
         <header className={css.header}>
           <button className={css.back} onClick={onBack}>← MODES</button>
-          <span className={css.wordmark}><span className={css.atk}>INK</span><span className={css.def}>DOM</span></span>
+          <span className={css.wordmark}><span className={css.atk}>STIKA</span><span className={css.def}>BOOM</span></span>
           <span className={css.spacer} />
           <CareerStrip career={career} />
         </header>
@@ -236,16 +256,16 @@ export default function ModeSetup({ mode, choices, career, onChange, onStart, on
               <span className={css.optLabel}>Roster · {fighters} fighters</span>
               <Roster mode={mode} choices={choices} onChange={onChange} />
               <p className={css.hint}>
-                One human: {keyLine('solo')}. Two humans share the keyboard: P1 {keyLine('localP1')}; P2 {keyLine('localP2')}.
-                {' '}Empty slots are played by the CPU. Remap keys in Settings → Controls.
+                {!mode.playersOnly && <>One human: {keyLine('solo')}. </>}Two humans share the keyboard: P1 {keyLine('localP1')}; P2 {keyLine('localP2')}.
+                {mode.playersOnly ? ' For up to 16 against 16, play it on your home network or online: every player on their own computer.' : ' Empty slots are played by the CPU.'} Remap keys in Settings → Controls.
               </p>
             </div>
             {errors.length > 0 && <p className={css.error} role="alert">{errors.join(' · ')}</p>}
             <div className={css.actions}>
               {mode.online && (
-                <Link className="btn" href={`/online?mode=${mode.id}`}>Play online →</Link>
+                <Link className="btn" href={`/online?mode=${mode.id}`}>{mode.playersOnly ? 'Home network or online →' : 'Play online →'}</Link>
               )}
-              <button className={css.start} onClick={onStart} disabled={errors.length > 0} autoFocus>START BATTLE</button>
+              <button className={css.start} onClick={onNext} disabled={errors.length > 0} autoFocus>CHOOSE FIGHTERS</button>
             </div>
           </section>
         </div>

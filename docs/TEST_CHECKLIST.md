@@ -9,7 +9,7 @@
 | `npm test` | 165 tests: everything from the beta plus combos (strings, chains, directional, air, chords, buffering), hit rules (block heights, counter-hit, scaling, juggle, stamina, energy), move-database validity, AI combo use, mocap clip quality, protocol codec, game server (full match, rematch, reconnect + AI takeover, quick match, malformed input), UI registry/services | ✅ 165/165 |
 | `npm run soak -- 200` | 200 CPU-vs-CPU matches, invariants every tick | ✅ 0 failures, 0 stuck-bot respawns |
 | `npm run build` | Production build | ✅ (Turbopack and `--webpack` both build) |
-| `node scripts/online-smoke.mjs ws://host:3001/ws` | Two guests play 5 s on a running game server | ✅ 30 snapshots/s, ~740 B each |
+| `npx tsx scripts/online-smoke.ts ws://host:3001/ws` | Two guests play 5 s on a running game server | ✅ 30 snapshots/s |
 | `node scripts/smoke.mjs <url>` | Page, API validation, auth-required shop/checkout routes, webhook signature rejection | ✅ 15/15 |
 
 ## Manual acceptance (plan §8.4, brief §10). Run on Chrome **and** Edge.

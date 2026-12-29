@@ -1,10 +1,15 @@
+import { Captions } from './audio/captions';
 import { Sfx } from './audio/sfx';
 import type { ResolvedCosmetics } from './config/shop';
 import { controlLabels, GLOBAL_KEYS, type Bindings, type SchemeId } from './config/controls';
 import { DT } from './config/tuning';
 import { loadBindings } from './controlsStore';
+import { EmoteBoard } from './presentation/EmoteBoard';
 import { MatchPresenter } from './presentation/MatchPresenter';
+import type { EmoteId } from './config/emotes';
 import { KeyboardInput } from './core/input';
+import { MouseInput } from './core/mouse';
+import { PlayerPanels } from './core/playerInput';
 import { newSeed } from './core/rng';
 import { getLevel } from './level/maps';
 import { Fx } from './render/fx';
@@ -23,6 +28,8 @@ export interface ControllerCallbacks {
   /** `log` is null for modes the anonymous playtest log does not cover. */
   onMatchOver: (results: MatchResults, log: MatchLogPayload | null) => void;
   onMuteToggle: () => void;
+  /** After every simulation step (guided lessons). */
+  onTick?: (state: MatchState, events: readonly GameEvent[], inputs: readonly InputFrame[]) => void;
 }
 
 const MAX_STEPS_PER_FRAME = 5;
@@ -35,6 +42,9 @@ export class GameController {
   private renderer: Renderer;
   private input = new KeyboardInput();
   private fx = new Fx();
+  readonly emotes = new EmoteBoard();
+  /** Player slots on this keyboard: the camera keeps them in view. */
+  private humans: number[] = [];
   private state!: MatchState;
   private logger!: MatchLogger;
   private raf = 0;
@@ -48,6 +58,9 @@ export class GameController {
   private presenter: MatchPresenter;
   /** Bindings per player slot (null = CPU slot). */
   private bindings: (Bindings | null)[] = [];
+  private panels: (PlayerPanels | null)[] = [];
+  private mouse = new MouseInput();
+  private captions = new Captions();
   private hints: (ReturnType<typeof controlLabels> | null)[] = [];
   private fpsSmooth = 60;
   private stepMs = 0;
@@ -79,7 +92,9 @@ export class GameController {
   }
 
   start(): void {
+    this.sfx.onPlay = (name) => this.captions.note(name, performance.now());
     this.input.attach(window);
+    this.mouse.attach(this.canvas);
     this.input.onGlobalKey = (code) => this.onGlobalKey(code);
     this.resizeObs = new ResizeObserver(() => this.renderer.resize());
     this.resizeObs.observe(this.canvas);
@@ -92,6 +107,8 @@ export class GameController {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.input.detach();
+    this.mouse.detach();
+    this.sfx.onPlay = null;
     this.resizeObs?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     window.removeEventListener('blur', this.onBlur);
@@ -100,7 +117,9 @@ export class GameController {
   applySettings(s: Settings): void {
     this.settings = s;
     this.fx.shakeEnabled = s.screenShake;
+    this.fx.calm = s.reducedFlashes;
     this.sfx.setVolumes(s.masterVolume, s.sfxVolume, s.muted);
+    if (!s.mouseAim) this.mouse.active = false;
   }
 
   /**
@@ -110,9 +129,11 @@ export class GameController {
   private loadControls(config: MatchConfig): void {
     const humans = config.players.map((p, i) => (p.controller === 'HUMAN' ? i : -1)).filter((i) => i >= 0);
     const schemes: SchemeId[] = humans.length <= 1 ? ['solo'] : ['localP1', 'localP2'];
+    this.humans = humans.slice(0, 2);
     this.bindings = config.players.map(() => null);
     humans.slice(0, 2).forEach((slot, n) => { this.bindings[slot] = loadBindings(schemes[n]); });
     this.hints = this.bindings.map((b) => (b ? controlLabels(b) : null));
+    this.panels = this.bindings.map((b) => (b ? new PlayerPanels() : null));
     this.input.setExtraBindings(this.bindings.filter((b): b is Bindings => !!b));
   }
 
@@ -126,7 +147,10 @@ export class GameController {
     this.acc = 0;
     this.presenter.reset();
     this.fx.clear();
+    this.emotes.clear();
     this.input.clear();
+    this.mouse.clear();
+    this.mouse.active = false;
   }
 
   restart(): void {
@@ -138,6 +162,7 @@ export class GameController {
     if (this.paused === p) return;
     this.paused = p;
     this.input.clear();
+    this.mouse.clear();
     this.last = performance.now();
     this.cb.onPauseChange(p);
   }
@@ -202,6 +227,7 @@ export class GameController {
     }
 
     const nowMs = performance.now();
+    this.mouse.setCursor(this.paused || this.finished || this.panels.some((p) => p?.menu.hovers(this.mouse)));
     this.renderer.render(this.state, this.paused ? 1 : Math.min(1, this.acc / DT), this.fx, {
       palette: PALETTES[this.settings.colorScheme],
       showHints: this.settings.showHints,
@@ -215,6 +241,13 @@ export class GameController {
       smallWindow: window.innerWidth < 1280 || window.innerHeight < 680,
       cosmetics: this.cosmetics,
       controlHints: this.hints,
+      panels: this.panels,
+      mouse: this.mouseOf() ?? undefined,
+      follow: this.settings.closeCamera || this.state.story ? this.humans : undefined,
+      emotes: this.emotes,
+      calm: this.settings.reducedFlashes,
+      caption: this.settings.subtitles ? this.captions.at(nowMs) : null,
+      uiScale: this.settings.uiScale,
     });
     this.presenter.prune(nowMs);
 
@@ -225,15 +258,48 @@ export class GameController {
     }
   };
 
+  /** The mouse belongs to a player who is alone at this keyboard. */
+  private mouseOf(): MouseInput | null {
+    return this.settings.mouseAim && this.humans.length === 1 ? this.mouse : null;
+  }
+
   private tick() {
-    const inputs: InputFrame[] = this.bindings.map((b) => (b ? this.input.sample(b) : EMPTY_INPUT));
+    // Number keys buy directly when one player has the keyboard to themselves.
+    const number = this.humans.length === 1 ? this.input.number() : 0;
+    const at = this.renderer.toWorld(this.mouse.x, this.mouse.y);
+    const inputs: InputFrame[] = this.bindings.map((b, p) => (b
+      ? this.panels[p]!.read(this.input, b, this.state, p, number, this.mouseOf(), at)
+      : EMPTY_INPUT));
     this.input.endTick();
+    this.mouse.endTick();
     const events: GameEvent[] = [];
     stepMatch(this.state, inputs, events);
     const moved = (i: InputFrame | undefined) => !!i && (i.left || i.right || i.up || i.down);
     this.logger.record(this.state, events, [moved(inputs[0]), moved(inputs[1])]);
     this.presenter.handle(this.state, events, PALETTES[this.settings.colorScheme]);
     this.presenter.tickSounds(this.state);
+    this.cb.onTick?.(this.state, events, inputs);
+    for (const e of events) if (e.type === 'KO' && !this.state.story) this.react(e.victim, e.killer);
+  }
+
+  /** Out of play now (its avatar turns grey). */
+  isDown(slot: number): boolean {
+    const f = this.state.fighters.find((o) => o.isBoss && o.playerIndex === slot);
+    return !!f && f.action === 'DEAD';
+  }
+
+  emote(slot: number, id: EmoteId): void {
+    if (this.emotes.show(slot, id)) this.sfx.play('emote');
+  }
+
+  /** Computer bosses have feelings too: they gloat after a KO and sulk after their own. */
+  private react(victim: number, killer: number): void {
+    const cpu = (id: number) => { const f = this.state.fighters[id]; return f?.isBoss && this.state.config.players[f.playerIndex]?.controller === 'CPU' ? f.playerIndex : -1; };
+    const any = (list: readonly EmoteId[]) => list[Math.floor(Math.random() * list.length)];
+    const lost = cpu(victim);
+    const won = cpu(killer);
+    if (lost >= 0 && Math.random() < 0.7) this.emote(lost, any(['cry', 'angry', 'scared']));
+    if (won >= 0 && Math.random() < 0.35) this.emote(won, any(['laugh', 'cool', 'thumbs']));
   }
 
 }

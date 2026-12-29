@@ -1,173 +1,143 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import FighterFigure from '@/components/modes/FighterFigure';
+import { resolveLoadout } from '@/game/config/shop';
+import { ATTRIBUTE_IDS, ATTRIBUTE_RULES, attributeBonus, attributeBudget, ATTRIBUTES, allocationTotal, BASE_ATTRIBUTES, fitAllocation, NO_POINTS, type AttributeId } from '@/game/config/attributes';
+import { CHARACTERS, getCharacter } from '@/game/config/characters';
+import { evadeOf } from '@/game/config/evades';
+import { STYLES } from '@/game/config/styles';
+import { levelFor, loadCareer } from '@/game/career';
+import { signatureOf } from '@/game/combat/signatureMoves';
+import { loadAttributes, loadFighter, loadStyle, loadTools, saveAttributes, saveFighter, saveStyle, saveTools } from '@/game/fighterPref';
+import type { BossBuild } from '@/meta/boss';
+import { useAccount } from '@/lib/account/AccountContext';
 import { services } from '@/services';
-import {
-  allocationTotal, ATTRIBUTE_IDS, ATTRIBUTE_RULES, ATTRIBUTES, attributeEffect, EQUIPMENT_SLOTS, nextPointValue,
-  type Ability, type Allocation, type Archetype, type ArchetypeId, type BossBuild, type EquipmentItem, type EquipmentSlot,
-} from '@/services/boss';
-import { useServiceData } from './hooks';
-import { StickFigure } from './StickFigure';
-import { Chip, ComingSoonButton, ErrorNote, HubPage, Loading, Meter, Panel, Pips, RarityChip } from './ui';
+import { ToolPicker } from '../modes/ToolSelect';
+import { useAction, useService } from './hooks';
+import { Chip, HubPage, Loading, Meter, Panel, Pips, ResultLine } from './ui';
 
-const EMPTY: Allocation = { strength: 0, agility: 0, magic: 0, stamina: 0, defense: 0, precision: 0 };
-
-export default function BossScreen() {
-  const res = useServiceData('boss-editor', () =>
-    Promise.all([services.boss.getMyBoss(), services.boss.listArchetypes(), services.boss.listEquipment(), services.boss.listAbilities()]),
-  );
-  return (
-    <HubPage featureId="boss">
-      {res.status === 'loading' && <Loading />}
-      {res.status === 'error' && <ErrorNote error={res.error} />}
-      {res.status === 'ready' && <BossEditor build={res.data[0]} archetypes={res.data[1]} equipment={res.data[2]} abilities={res.data[3]} />}
-    </HubPage>
-  );
+const local = (): BossBuild => ({ character: loadFighter(), style: loadStyle(), allocation: loadAttributes(), tools: loadTools() });
+function store(b: BossBuild): void {
+  saveFighter(b.character); saveStyle(b.style); saveAttributes(b.allocation); saveTools(b.tools);
 }
 
-function BossEditor(props: { build: BossBuild; archetypes: Archetype[]; equipment: EquipmentItem[]; abilities: Ability[] }) {
-  const [archId, setArchId] = useState<ArchetypeId>(props.build.archetypeId);
-  const [alloc, setAlloc] = useState<Allocation>(props.build.allocation);
-  const [equip, setEquip] = useState(props.build.equipment);
-  const arch = props.archetypes.find((a) => a.id === archId)!;
-  const spent = allocationTotal(alloc);
-  const left = ATTRIBUTE_RULES.budget - spent;
+export default function BossScreen() {
+  const [me] = useService('me', () => services.me());
+  const [start, setStart] = useState<{ build: BossBuild; level: number } | null>(null);
+  const status = me.status;
+  useEffect(() => {
+    if (status === 'loading') return;
+    const data = me.status === 'ready' ? me.data : null;
+    // The boss saved in the account wins: it may come from another device.
+    const build = data?.boss ?? local();
+    if (data?.boss) store(data.boss);
+    setStart({ build, level: Math.max(levelFor(loadCareer().xp), levelFor(data?.stats?.xp ?? 0)) }); // eslint-disable-line react-hooks/set-state-in-effect -- browser storage is read after mount
+    // Once per answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+  return <HubPage featureId="boss">{start ? <Editor {...start} /> : <Loading />}</HubPage>;
+}
 
-  const change = (id: keyof Allocation, d: number) =>
-    setAlloc((a) => {
-      const v = a[id] + d;
-      if (v < 0 || v > ATTRIBUTE_RULES.maxPerAttribute) return a;
-      if (d > 0 && allocationTotal(a) >= ATTRIBUTE_RULES.budget) return a;
-      return { ...a, [id]: v };
-    });
+function Editor({ build, level }: { build: BossBuild; level: number }) {
+  const { account } = useAccount();
+  const budget = attributeBudget(level);
+  const [b, setB] = useState<BossBuild>({ ...build, allocation: fitAllocation(build.allocation, budget) });
+  const [saved, setSaved] = useState(JSON.stringify(b));
+  const act = useAction();
+  const look = account.signedIn ? account.loadout : null;
+  const cosmetics = useMemo(() => resolveLoadout(look), [look]);
+  const who = getCharacter(b.character)!;
+  const base = BASE_ATTRIBUTES[b.character];
+  const left = budget - allocationTotal(b.allocation);
+  const special = signatureOf(b.character);
+  const evade = evadeOf(b.character);
+  const change = (id: AttributeId, d: number) => setB((x) => ({ ...x, allocation: { ...x.allocation, [id]: x.allocation[id] + d } }));
+  const save = () => {
+    store(b);
+    void act.run(async () => { if (account.signedIn) await services.saveBoss(b); }, account.signedIn ? 'Saved in your account.' : 'Saved in this browser. Sign in to have your boss on every device.')
+      .then((ok) => ok && setSaved(JSON.stringify(b)));
+  };
 
   return (
     <div className="hub-stack">
-      <Panel title="Class" icon="🎭" actions={<Chip>10 archetypes · GDD §4</Chip>}>
-        <div className="hub-auto-grid tight" role="radiogroup" aria-label="Boss class">
-          {props.archetypes.map((a) => (
-            <button
-              key={a.id}
-              role="radio"
-              aria-checked={a.id === archId}
-              className={`hub-card${a.id === archId ? ' selected' : ''}`}
-              onClick={() => setArchId(a.id)}
-            >
-              <span className="hub-card-icon" aria-hidden="true">{a.icon}</span>
-              <strong>{a.name}</strong>
-              <span className="muted">{a.role}</span>
-              <Pips value={a.difficulty} max={3} label="Difficulty" />
-            </button>
-          ))}
+      <ResultLine result={act.result} onClose={act.clear} />
+      <div className="hub-row spread">
+        <span className="muted">This fighter is picked for you before every battle.</span>
+        <div className="hub-row">
+          <Link href="/shop" className="btn">🎨 Cosmetics</Link>
+          <button className="btn primary" disabled={act.busy || saved === JSON.stringify(b)} onClick={save}>{saved === JSON.stringify(b) ? 'Saved' : 'Save boss'}</button>
         </div>
-      </Panel>
+      </div>
+      <div className="boss-top">
+        <div className="boss-stage" style={{ '--who': who.color } as CSSProperties}>
+          <div className="boss-stage-name"><strong>{who.name}</strong><Chip tone="accent">Level {level} · {who.role}</Chip></div>
+          <FighterFigure key={`${b.character}-${b.style}`} id={b.character} team="ATTACKER" style={b.style} cosmetics={cosmetics} animate />
+        </div>
+        <Panel title="Fighter" icon="🎭">
+          <div className="fighter-pick" role="radiogroup" aria-label="Fighter type">
+            {CHARACTERS.map((c) => (
+              <button key={c.id} role="radio" aria-checked={c.id === b.character} className={`hub-card${c.id === b.character ? ' selected' : ''}`} onClick={() => setB({ ...b, character: c.id })}>
+                <FighterFigure id={c.id} team="ATTACKER" />
+                <strong>{c.name}</strong>
+                <span className="muted">{c.role}</span>
+                <Pips value={c.difficulty} max={3} label="Difficulty" />
+              </button>
+            ))}
+          </div>
+        </Panel>
+      </div>
 
       <div className="hub-grid hub-grid-main">
-        <Panel
-          title="Attributes"
-          icon="📊"
-          actions={
-            <div className="hub-row">
-              <button className="btn small" onClick={() => setAlloc(EMPTY)}>Clear</button>
-              <button className="btn small" onClick={() => setAlloc(props.build.allocation)}>Revert</button>
-            </div>
-          }
-        >
+        <Panel title="Attributes" icon="📊" actions={<button className="btn small" onClick={() => setB({ ...b, allocation: { ...NO_POINTS } })}>Take all back</button>}>
           <div className="hub-row spread" style={{ marginBottom: 6 }}>
-            <div>
-              <div className={`hub-budget${left < 0 ? ' over' : ''}`} aria-live="polite">{left} pts left</div>
-              <div className="muted small">Budget {ATTRIBUTE_RULES.budget} · max {ATTRIBUTE_RULES.maxPerAttribute} per attribute · {arch.name} base included</div>
-            </div>
-            <div className="muted small" style={{ maxWidth: 300 }}>
-              Diminishing returns: each point gives +5% up to 4 points, +3% up to 8, then +1.5%. Ranked PvP may normalise builds.
-            </div>
+            <div className="hub-budget" aria-live="polite">{left} {left === 1 ? 'point' : 'points'} left</div>
+            <p className="muted small" style={{ maxWidth: 340, margin: 0 }}>
+              For matches where you are the only person: against the computer and in stories. Online everybody has the same values.
+              {budget < ATTRIBUTE_RULES.maxBudget && ' Every level brings one more point.'}
+            </p>
           </div>
           {ATTRIBUTE_IDS.map((id) => {
-            const def = ATTRIBUTES[id];
-            const base = arch.base[id];
-            const total = base + alloc[id];
-            const eff = attributeEffect(total);
+            const a = ATTRIBUTES[id];
+            const own = b.allocation[id];
+            const bonus = Math.round((attributeBonus(id, base[id] + own) - attributeBonus(id, base[id])) * 10) / 10;
+            const next = Math.round((attributeBonus(id, base[id] + own + 1) - attributeBonus(id, base[id] + own)) * 10) / 10;
             return (
               <div key={id} className="hub-attr">
-                <div className="hub-attr-name">
-                  <strong><span aria-hidden="true">{def.icon}</span> {def.label}</strong>
-                  <span>{def.effect}</span>
-                </div>
+                <div className="hub-attr-name"><strong><span aria-hidden="true">{a.icon}</span> {a.label}</strong><span>+{bonus}% {a.effect}</span></div>
                 <div className="hub-stepper">
-                  <button className="btn" onClick={() => change(id, -1)} disabled={alloc[id] === 0} aria-label={`Remove a point from ${def.label}`}>−</button>
-                  <output aria-label={`${def.label} points`}>{base}+{alloc[id]}</output>
-                  <button className="btn" onClick={() => change(id, 1)} disabled={left <= 0 || alloc[id] >= ATTRIBUTE_RULES.maxPerAttribute} aria-label={`Add a point to ${def.label}`}>+</button>
+                  <button className="btn" onClick={() => change(id, -1)} disabled={own === 0} aria-label={`One point less for ${a.label}`}>−</button>
+                  <output aria-label={`${a.label} points`}>{own}</output>
+                  <button className="btn" onClick={() => change(id, 1)} disabled={left <= 0 || own >= ATTRIBUTE_RULES.maxPerAttribute} aria-label={`One point more for ${a.label}`}>+</button>
                 </div>
-                <Meter label={`+${eff}% · next point +${nextPointValue(total)}%`} value={eff} max={attributeEffect(ATTRIBUTE_RULES.maxPerAttribute + 6)} showValue="" tone={nextPointValue(total) < 3 ? 'info' : 'accent'} />
+                <Meter label={own >= ATTRIBUTE_RULES.maxPerAttribute ? 'Maximum' : `Next point: +${next}%`} value={own} max={ATTRIBUTE_RULES.maxPerAttribute} showValue="" />
               </div>
             );
           })}
         </Panel>
-
         <div className="hub-stack">
-          <Panel title={arch.name} icon={arch.icon}>
-            <div className="hub-row" style={{ alignItems: 'center', flexWrap: 'nowrap' }}>
-              <StickFigure className="hub-boss-figure" pose="fight" accent="var(--attacker)" label={`${arch.name} preview`} />
-              <div>
-                <p style={{ margin: 0 }}>{arch.description}</p>
-                <p className="muted small" style={{ margin: '6px 0 0' }}>{props.build.name} · Level {props.build.level}</p>
-              </div>
-            </div>
-            <div className="hub-row hub-mt">
-              <ComingSoonButton note="Saving builds arrives with online profiles">Save build</ComingSoonButton>
-              <Link href="/shop" className="btn small">🎨 Cosmetics</Link>
-            </div>
+          <Panel title={who.name} icon={who.icon}>
+            <p>{who.tagline}</p>
+            <ul className="small" style={{ paddingLeft: 18, lineHeight: 1.6 }}>
+              <li><b>{who.passive.name}:</b> {who.passive.text}</li>
+              <li><b>{who.badge.name}:</b> {who.badge.text}</li>
+              {special && <li><b>{special.name}</b> (down + special): {special.description}</li>}
+              <li><b>Dodge:</b> {evade.name}</li>
+              <li><b>Weapons:</b> {who.arms.text}</li>
+            </ul>
+            <Link href="/moves" className="btn small">All moves</Link>
           </Panel>
-          <Panel title="Abilities" icon="✨">
-            <div className="hub-stack" style={{ gap: 8 }}>
-              {props.abilities
-                .filter((a) => a.archetypeId === archId || a.archetypeId === null)
-                .map((a) => (
-                  <div key={a.id} className="hub-slot">
-                    <span style={{ fontSize: 20 }} aria-hidden="true">{a.icon}</span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <strong>{a.name}</strong> {a.archetypeId === null && <Chip tone="warn">Territory unlock</Chip>}
-                      <div className="muted small">{a.description}</div>
-                    </div>
-                    <span className="muted small" style={{ textAlign: 'right' }}>{a.cooldownSec}s<br />{a.energy} en</span>
-                  </div>
-                ))}
-            </div>
+          <Panel title="Fighting method" icon="🥋">
+            <select className="hub-select" aria-label="Fighting method" value={b.style} onChange={(e) => setB({ ...b, style: e.target.value as BossBuild['style'] })}>
+              {STYLES.map((s) => <option key={s.id} value={s.id}>{s.icon} {s.name}</option>)}
+            </select>
+            <p className="muted small">{STYLES.find((s) => s.id === b.style)?.blurb}</p>
           </Panel>
         </div>
       </div>
-
-      <Panel title="Equipment" icon="🎒">
-        <div className="hub-auto-grid">
-          {(Object.keys(EQUIPMENT_SLOTS) as EquipmentSlot[]).map((slot) => {
-            const items = props.equipment.filter((e) => e.slot === slot);
-            const current = items.find((e) => e.id === equip[slot]);
-            return (
-              <div key={slot} className="hub-card">
-                <label className="hub-label" htmlFor={`eq-${slot}`}>{EQUIPMENT_SLOTS[slot]}</label>
-                <select
-                  id={`eq-${slot}`}
-                  className="hub-select"
-                  value={equip[slot] ?? ''}
-                  onChange={(e) => setEquip((q) => ({ ...q, [slot]: e.target.value || undefined }))}
-                >
-                  <option value="">— Empty —</option>
-                  {items.map((it) => (
-                    <option key={it.id} value={it.id} disabled={!it.unlocked}>
-                      {it.name}{it.unlocked ? '' : it.unlockCost ? ` (🔒 ${it.unlockCost} ◆)` : ' (🔒 territory)'}
-                    </option>
-                  ))}
-                </select>
-                {current ? (
-                  <span className="hub-row" style={{ gap: 6 }}><RarityChip rarity={current.rarity} /><span className="muted small">{current.stats}</span></span>
-                ) : (
-                  <span className="muted small">Nothing equipped</span>
-                )}
-              </div>
-            );
-          })}
-        </div>
+      <Panel title="Tools" icon="🎒" actions={<Chip>For modes with a battle shop</Chip>}>
+        <ToolPicker tools={b.tools} objective="SIEGE" team="ATTACKER" bots={3} onChange={(tools) => setB({ ...b, tools })} />
       </Panel>
     </div>
   );

@@ -8,26 +8,26 @@ import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/g
 import { useAccount } from '@/lib/account/AccountContext';
 import { useBindings, useMounted } from './hooks';
 import { Tabs } from './Tabs';
-import { Chip, HubPage, Loading, Panel } from './ui';
+import { HubPage, Loading, Panel } from './ui';
 
 type Tab = 'game' | 'controls' | 'audio' | 'accessibility' | 'account' | 'privacy';
 
 export default function SettingsScreen() {
   const mounted = useMounted();
   return (
-    <HubPage featureId="settings" lead="Saved on this device. Controls and game options are live; a few extra options are previews.">
+    <HubPage featureId="settings" lead="Saved on this device.">
       {/* Settings live in localStorage: render the form only in the browser to avoid hydration mismatches. */}
       {mounted ? <SettingsForm /> : <Loading />}
     </HubPage>
   );
 }
 
-function Toggle(props: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; soon?: boolean }) {
+function Toggle(props: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   const id = `set-${props.label.replace(/\W+/g, '-').toLowerCase()}`;
   return (
     <div className="hub-setting">
       <label className="hub-setting-text" htmlFor={id}>
-        <strong>{props.label} {props.soon && <Chip tone="warn">Coming soon</Chip>}</strong>
+        <strong>{props.label}</strong>
         {props.hint && <span>{props.hint}</span>}
       </label>
       <input id={id} type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} />
@@ -50,8 +50,6 @@ function SettingsForm() {
   const [tab, setTab] = useState<Tab>('game');
   const [s, setS] = useState<Settings>(() => loadSettings());
   const [saved, setSaved] = useState(false);
-  // Preview-only options (not persisted yet).
-  const [preview, setPreview] = useState({ reducedFlashes: false, subtitles: true, latency: true, uiScale: 1 });
 
   const update = <K extends keyof Settings>(k: K, v: Settings[K]) => {
     const next = { ...s, [k]: v };
@@ -91,9 +89,12 @@ function SettingsForm() {
         {tab === 'game' && (
           <Panel>
             <Toggle label="Show hints" hint="Control hints during matches" checked={s.showHints} onChange={(v) => update('showHints', v)} />
+            <Toggle label="Intro video" hint="The short film when you open the game" checked={s.introVideo} onChange={(v) => update('introVideo', v)} />
+            <Toggle label="Close camera" hint="Follows you; off shows the whole building" checked={s.closeCamera} onChange={(v) => update('closeCamera', v)} />
+            <Toggle label="Mouse aiming" hint="Click in the battle to aim and shoot with the mouse" checked={s.mouseAim} onChange={(v) => update('mouseAim', v)} />
             <Toggle label="Screen shake" hint="Camera shake on heavy hits" checked={s.screenShake} onChange={(v) => update('screenShake', v)} />
             <Toggle label="Show FPS" hint="Frame-rate counter in the corner" checked={s.showFps} onChange={(v) => update('showFps', v)} />
-            <Toggle label="Latency indicator" hint="Ping display in online matches" checked={preview.latency} onChange={(v) => setPreview((p) => ({ ...p, latency: v }))} soon />
+            <Toggle label="Latency indicator" hint="Ping display in online matches" checked={s.showLatency} onChange={(v) => update('showLatency', v)} />
           </Panel>
         )}
         {tab === 'controls' && <ControlsPanel />}
@@ -117,14 +118,15 @@ function SettingsForm() {
               </div>
             </div>
             <Toggle label="Screen shake" checked={s.screenShake} onChange={(v) => update('screenShake', v)} />
-            <Toggle label="Reduced flashes" hint="Softer hit flashes and explosions" checked={preview.reducedFlashes} onChange={(v) => setPreview((p) => ({ ...p, reducedFlashes: v }))} soon />
-            <Toggle label="Subtitles" hint="Captions for voice lines and alerts" checked={preview.subtitles} onChange={(v) => setPreview((p) => ({ ...p, subtitles: v }))} soon />
+            <Toggle label="Menu animations" hint="Fighters, page changes and effects outside the battle" checked={s.menuMotion} onChange={(v) => update('menuMotion', v)} />
+            <Toggle label="Reduced flashes" hint="No bright flashes from hits, shots, explosions and lightning" checked={s.reducedFlashes} onChange={(v) => update('reducedFlashes', v)} />
+            <Toggle label="Subtitles" hint="Text for important sounds in the battle" checked={s.subtitles} onChange={(v) => update('subtitles', v)} />
             <div className="hub-setting">
               <label className="hub-setting-text" htmlFor="set-ui-scale">
-                <strong>UI scale <Chip tone="warn">Coming soon</Chip></strong>
-                <span>{Math.round(preview.uiScale * 100)}%</span>
+                <strong>Size of text and buttons</strong>
+                <span>{Math.round(s.uiScale * 100)}%</span>
               </label>
-              <input id="set-ui-scale" type="range" min={0.8} max={1.5} step={0.05} value={preview.uiScale} onChange={(e) => setPreview((p) => ({ ...p, uiScale: Number(e.target.value) }))} />
+              <input id="set-ui-scale" type="range" min={0.8} max={1.5} step={0.05} value={s.uiScale} onChange={(e) => update('uiScale', Number(e.target.value))} />
             </div>
           </Panel>
         )}
@@ -147,7 +149,8 @@ function SettingsForm() {
         {tab === 'privacy' && (
           <Panel>
             <Toggle label="Share anonymous match stats" hint="Helps balance the game. No personal data; random per-session id only." checked={s.shareStats} onChange={(v) => update('shareStats', v)} />
-            <p className="muted small hub-mt">Settings and key bindings are stored only in this browser. Clearing site data resets them.</p>
+            <p className="muted small hub-mt">With an account, we save the country you visit from, to see where the game is liked. When you join, the service proxycheck.io may check your IP address for a VPN or proxy. We do not save your IP address.</p>
+            <p className="muted small">Settings and key bindings are stored only in this browser. Clearing site data resets them.</p>
           </Panel>
         )}
       </Tabs>

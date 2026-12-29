@@ -4,6 +4,9 @@
  * CONTRACT for UI code: only `MoveDoc`, `listMoveDocs` and `formatInputs` are public.
  */
 import { keyName, type Action, type Bindings } from '../config/controls';
+import { getCharacter } from '../config/characters';
+import { getStyle } from '../config/styles';
+import { getWeapon } from '../config/weapons';
 import { MOVE_BY_ID, MOVES } from './moves';
 import type { MoveDef } from './types';
 
@@ -11,7 +14,7 @@ export type MoveCategory = 'punch' | 'kick' | 'heavy' | 'weapon' | 'special' | '
 export type HitHeight = 'high' | 'mid' | 'low' | 'overhead';
 
 /** One input step. `dir` is relative to facing (F = forward, B = back, D = down). `with` = pressed together. */
-export interface InputStep { button: 'P' | 'K' | 'H' | 'W' | 'S' | 'BLOCK' | 'DODGE'; dir?: 'F' | 'B' | 'D' | 'U'; with?: 'P' | 'K' | 'H' | 'W' | 'S'; air?: boolean }
+export interface InputStep { button: 'P' | 'K' | 'H' | 'W' | 'S' | 'BLOCK' | 'DODGE'; dir?: 'F' | 'B' | 'D' | 'U'; with?: readonly ('P' | 'K' | 'H' | 'W' | 'S')[]; air?: boolean }
 
 export interface MoveDoc {
   id: string;
@@ -37,13 +40,13 @@ const BUTTON_ACTION: Record<InputStep['button'], Action> = {
 };
 const DIR_LABEL = { F: 'Fwd', B: 'Back', D: 'Down', U: 'Up' } as const;
 
-/** "J → J → K", "Fwd + J", "U + K" for the given bindings. */
+/** "J → J → K", "Fwd + J", "U + K", "J + K + U" for the given bindings. */
 export function formatInputs(steps: InputStep[], b: Bindings): string {
   const key = (btn: InputStep['button']) => keyName(b[BUTTON_ACTION[btn]][0] ?? btn);
   return steps
     .map((s) => {
       let t = key(s.button);
-      if (s.with) t = `${t} + ${key(s.with)}`;
+      if (s.with) t = [t, ...s.with.map(key)].join(' + ');
       if (s.dir) t = `${DIR_LABEL[s.dir]} + ${t}`;
       if (s.air) t = `(air) ${t}`;
       return t;
@@ -85,6 +88,11 @@ function properties(m: MoveDef): string[] {
   if (h.launch) p.push('Launcher');
   if (h.knockdown === true) p.push('Knockdown');
   if (h.knockdown === 'counter') p.push('Knockdown on counter-hit');
+  if (m.heal) p.push(`Heals ${m.heal}`);
+  if (h.grab) p.push('Cannot be blocked');
+  if (m.stunt?.land && m.stunt.land > 0) p.push('Ends behind the enemy');
+  if (m.stunt?.evade) p.push('Cannot be hit in mid-move');
+  if (h.around) p.push('Hits on both sides');
   if (h.guardBreak) p.push('Breaks guard');
   if (h.guardCrush) p.push('Guard crush');
   if (m.dash && m.dash > 0.5) p.push('Advancing');
@@ -95,8 +103,10 @@ function properties(m: MoveDef): string[] {
 
 function requiresText(m: MoveDef): string | null {
   const parts: string[] = [];
+  if (m.requires?.character) parts.push(getCharacter(m.requires.character)!.name);
+  if (m.requires?.style) parts.push(getStyle(m.requires.style).name);
   const w = m.requires?.weapons;
-  if (w) parts.push(w.map((x) => (x === 'FISTS' ? 'Unarmed' : x === 'SHORT_SWORD' ? 'Sword' : 'Iron bar')).join(' / '));
+  if (w) parts.push(w.length > 3 ? 'Any gun' : w.map((x) => (x === 'FISTS' ? 'Unarmed' : getWeapon(x).name)).join(' / '));
   if (m.cost?.energy) parts.push(m.cost.energy + ' energy');
   if (m.cost?.stamina) parts.push(m.cost.stamina + ' stamina');
   return parts.length ? parts.join(' · ') : null;
@@ -117,7 +127,7 @@ export function listMoveDocs(): MoveDoc[] {
     startup: m.frames.startup,
     active: m.frames.active,
     recovery: m.frames.recovery,
-    height: m.hit.height,
+    height: m.hit.damage ? m.hit.height : null,
     properties: properties(m),
     requires: requiresText(m),
     description: m.description,

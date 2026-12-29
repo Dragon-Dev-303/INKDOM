@@ -1,11 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { SnapshotDecoder } from '@/game/net/binary';
 import { supabaseAuthenticator } from '../server/auth';
 import { startGameServer, type GameServer } from '../server/gameServer';
 import { memoryMatchStore } from '../server/persistence';
 import {
-  accountHref, DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, validateSignIn, validateSignUp, withSignedInFlag,
+  accountHref, authLinkProblem, authProblemMessage, DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, validateSignIn, validateSignUp, withSignedInFlag,
   type SignUpInput,
 } from '@/lib/account/flow';
 import { PROTOCOL_VERSION, type ServerMsg } from '@/game/net/protocol';
@@ -102,18 +103,32 @@ vi.mock('@/lib/supabase/browser', () => ({ getBrowserSupabase: () => browser.cli
 const serverSb = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock('@/lib/server/auth', () => ({ getServerSupabase: async () => serverSb.client }));
 
+/** Sign-up goes through our own server: the real route, on the same fake Supabase. */
+function serveSignUp(fake: FakeSupabase) {
+  browser.client = serverSb.client = fake.browser();
+  vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    expect(path).toBe('/api/account/signup');
+    const { POST } = await import('@/app/api/account/signup/route');
+    return POST(new Request(`https://inkdom.test${path}`, { ...init, headers: { ...init.headers, origin: 'https://inkdom.test', 'x-forwarded-for': `198.51.100.${++visitor}` } }));
+  });
+}
+let visitor = 0;
+
 // ---------------------------------------------------------------- protocol client
 
 class Player {
   ws: WebSocket;
+  private snapshots = new SnapshotDecoder();
   msgs: ServerMsg[] = [];
   private opened: Promise<void>;
   private waiters: { pred: (m: ServerMsg) => boolean; done: (m: ServerMsg) => void }[] = [];
   constructor(port: number) {
     this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     this.opened = new Promise<void>((r) => this.ws.once('open', () => r()));
-    this.ws.on('message', (d) => {
-      const m = JSON.parse(d.toString()) as ServerMsg;
+    this.ws.on('message', (d, isBinary) => {
+      const snap = isBinary ? this.snapshots.decode(d as Buffer) : null;
+      const m = snap ? { t: 'snap' as const, ...snap } : (JSON.parse(d.toString()) as ServerMsg);
       this.msgs.push(m);
       this.waiters = this.waiters.filter((w) => (w.pred(m) ? (w.done(m), false) : true));
     });
@@ -241,10 +256,12 @@ describe('post-login destination (A-3)', () => {
 
 describe('auth callback /auth/callback (A-4)', () => {
   const exchange = vi.fn();
+  const verifyOtp = vi.fn();
   beforeEach(() => {
+    verifyOtp.mockReset();
     vi.stubEnv('SITE_URL', 'https://inkdom.test');
     exchange.mockReset();
-    serverSb.client = { auth: { exchangeCodeForSession: exchange } };
+    serverSb.client = { auth: { exchangeCodeForSession: exchange, verifyOtp } };
   });
 
   const call = async (qs: string) => {
@@ -270,6 +287,37 @@ describe('auth callback /auth/callback (A-4)', () => {
     expect((await call(`?code=abc&next=${encodeURIComponent('//evil.example')}`)).location).toBe('https://inkdom.test/online?auth=signed-in');
   });
 
+  it('a link opened in another browser says the email is confirmed and keeps the invite', async () => {
+    exchange.mockResolvedValue({ error: { name: 'AuthPKCECodeVerifierMissingError', code: 'pkce_code_verifier_not_found', message: 'PKCE code verifier not found in storage.' } });
+    expect((await call('?code=abc')).location).toBe('https://inkdom.test/account?auth=other-browser');
+    expect((await call(`?code=abc&next=${encodeURIComponent('/online?room=ABCDEF')}`)).location)
+      .toBe(`https://inkdom.test/account?auth=other-browser&next=${encodeURIComponent('/online?room=ABCDEF')}`);
+    expect(authLinkProblem({ code: 'bad_code_verifier', message: 'code challenge does not match previously saved code verifier' })).toBe('other-browser');
+    expect(authLinkProblem({ message: 'expired' })).toBe('error');
+    expect(authProblemMessage('other-browser', null)).toMatch(/email is confirmed/);
+    expect(authProblemMessage('other-browser', '/account/reset')).toMatch(/same browser/);
+  });
+
+  it('accepts device-independent links (token_hash)', async () => {
+    verifyOtp.mockResolvedValue({ error: null });
+    expect((await call('?token_hash=h1&type=email')).location).toBe('https://inkdom.test/online?auth=signed-in');
+    expect(verifyOtp).toHaveBeenCalledWith({ token_hash: 'h1', type: 'email' });
+    expect((await call('?token_hash=h1&type=nonsense')).location).toBe('https://inkdom.test/account?auth=error');
+  });
+
+  it('a crash while signing in still lands on a readable page', async () => {
+    exchange.mockRejectedValue(new Error('fetch failed'));
+    expect((await call('?code=abc')).location).toBe('https://inkdom.test/account?auth=error');
+  });
+
+  it('local development returns to the port the page is really on', async () => {
+    vi.stubEnv('SITE_URL', 'http://localhost:3000');
+    exchange.mockResolvedValue({ error: null });
+    const { GET } = await import('@/app/auth/callback/route');
+    const res = await GET(new Request('http://localhost:3005/auth/callback?code=abc'));
+    expect(res.headers.get('location')).toBe('http://localhost:3005/online?auth=signed-in');
+  });
+
   it('shows an error for a missing, expired or unconfigured link', async () => {
     expect((await call('')).location).toBe('https://inkdom.test/account?auth=error');
     exchange.mockResolvedValue({ error: { message: 'expired' } });
@@ -285,8 +333,7 @@ describe('account API against Supabase Auth (A-5)', () => {
   let fake: FakeSupabase;
   beforeEach(() => {
     fake = new FakeSupabase();
-    browser.client = fake.browser();
-    vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+    serveSignUp(fake);
   });
 
   it('signs up, signs out and signs back in with a password', async () => {
@@ -317,7 +364,7 @@ describe('account API against Supabase Auth (A-5)', () => {
     const r = await api.signUp({ email: 'hero@example.com', password: 'Str0ng!pass', username: 'ink_hero', next: '/online?room=ABCDEF' });
     expect(r).toEqual({ ok: true, needsConfirmation: true });
     expect(fake.lastRedirect).toBe(`https://inkdom.test/auth/callback?next=${encodeURIComponent('/online?room=ABCDEF')}`);
-    expect(await api.signInWithPassword('hero@example.com', 'Str0ng!pass')).toMatchObject({ ok: false, error: expect.stringMatching(/confirm your email/) });
+    expect(await api.signInWithPassword('hero@example.com', 'Str0ng!pass')).toMatchObject({ ok: false, unconfirmed: true, error: expect.stringMatching(/confirm your email/) });
     fake.confirm('hero@example.com');
     expect(await api.signInWithPassword('hero@example.com', 'Str0ng!pass')).toEqual({ ok: true });
   });
@@ -328,6 +375,31 @@ describe('account API against Supabase Auth (A-5)', () => {
     expect(fake.lastRedirect).toBe('https://inkdom.test/auth/callback?next=%2Fonline');
     await api.signInWithEmail('hero@example.com', 'https://evil.example');
     expect(fake.lastRedirect).toBe('https://inkdom.test/auth/callback?next=%2Fonline');
+  });
+
+  it('a dropped connection becomes a message, never a crash', async () => {
+    const boom = async () => { throw new TypeError('Failed to fetch'); };
+    browser.client = { auth: { signInWithPassword: boom, resetPasswordForEmail: boom, signInWithOtp: boom, resend: boom, updateUser: boom, signOut: boom } };
+    const api = await import('@/lib/account/api');
+    const offline = { ok: false, error: expect.stringMatching(/Could not reach/) };
+    expect(await api.signInWithPassword('a@b.co', 'x')).toEqual(offline);
+    expect(await api.sendPasswordReset('a@b.co')).toEqual(offline);
+    expect(await api.signInWithEmail('a@b.co')).toEqual(offline);
+    expect(await api.resendConfirmation('a@b.co')).toEqual(offline);
+    expect(await api.updatePassword('x')).toEqual(offline);
+    await expect(api.signOut()).resolves.toBeUndefined();
+  });
+
+  it('a username check that could not run never claims the name is free or taken', async () => {
+    const api = await import('@/lib/account/api');
+    const reply = (status: number, body: unknown) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status }));
+    reply(200, { available: true, problem: null, unchecked: true });
+    expect(await api.checkUsername('ink_hero')).toEqual({ available: null, problem: null });
+    reply(429, { error: 'Too many requests' });
+    expect(await api.checkUsername('ink_hero')).toEqual({ available: null, problem: null });
+    reply(200, { available: false, problem: 'Already taken' });
+    expect(await api.checkUsername('ink_hero')).toEqual({ available: false, problem: 'Already taken' });
+    vi.unstubAllGlobals();
   });
 
   it('reports a missing Supabase configuration', async () => {
@@ -342,8 +414,7 @@ describe('account API against Supabase Auth (A-5)', () => {
 describe('game server token check', () => {
   it('verifies real accounts, refuses bad tokens and suspended players', async () => {
     const fake = new FakeSupabase();
-    browser.client = fake.browser();
-    vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+    serveSignUp(fake);
     const api = await import('@/lib/account/api');
     await api.signUp({ email: 'hero@example.com', password: 'Str0ng!pass', username: 'ink_hero' });
     const token = (await api.getAccessToken())!;
@@ -377,8 +448,7 @@ describe('after signing in, players join the game (A-6)', () => {
 
   /** Runs the real client API: create the account (or sign in), then hand back the session token. */
   async function signUpAndGetToken(email: string, username: string): Promise<string> {
-    browser.client = fake.browser();
-    vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+    serveSignUp(fake);
     const api = await import('@/lib/account/api');
     expect(await api.signUp({ email, password: 'Str0ng!pass', username })).toEqual({ ok: true, needsConfirmation: false });
     await api.signOut();

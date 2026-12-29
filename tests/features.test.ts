@@ -1,14 +1,15 @@
+import { senderName } from '@/lib/brand';
+import { usernameProblem } from '@/lib/usernames';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FEATURES, featureForPath, featuresByGroup, getFeature, navFeatureForPath } from '@/features/registry';
-import { mockServices, services } from '@/services';
-import {
-  allocationTotal, ARCHETYPES, ATTRIBUTE_IDS, ATTRIBUTE_RULES, attributeEffect, nextPointValue,
-} from '@/services/boss';
-import { BOT_TYPES, SQUAD_SLOTS } from '@/services/bots';
-import { MAX_ROSTER, ROLE_DEFS } from '@/services/team';
-import { BUILDINGS_PER_CITY, computeControl } from '@/services/world';
+import { configureServices, resetServices, services } from '@/services';
+import { LESSONS, LessonCoach, lessonConfig } from '@/game/tutorial/lessons';
+import { createMatch, stepMatch } from '@/game/sim/match';
+import { EMPTY_INPUT, type GameEvent, type InputFrame } from '@/game/sim/types';
+import { rankOf } from '@/meta/team';
+import { emptyWorld, siegeOffer, viewCity } from '@/meta/view';
 
 const APP = path.resolve(__dirname, '..', 'src', 'app');
 /** Routes created by other parts of the app; skipped (not failed) while they don't exist yet. */
@@ -30,15 +31,6 @@ function collectRoutes(dir: string, segs: string[] = [], out = new Map<string, s
 }
 
 const routes = collectRoutes(APP);
-
-/** Recursively assert every object in a value carries isSample: true. */
-function expectAllSample(value: unknown, where: string) {
-  if (Array.isArray(value)) value.forEach((v, i) => expectAllSample(v, `${where}[${i}]`));
-  else if (value && typeof value === 'object') {
-    const o = value as Record<string, unknown>;
-    if ('isSample' in o) expect(o.isSample, where).toBe(true);
-  }
-}
 
 describe('feature registry', () => {
   it('has unique ids and routes', () => {
@@ -75,140 +67,90 @@ describe('feature registry', () => {
   });
 });
 
-describe('services (mock)', () => {
-  it('registry starts on the mock implementations', () => {
-    expect(Object.keys(services).sort()).toEqual(Object.keys(mockServices).sort());
-  });
-
-  it('every service returns sample data flagged isSample', async () => {
-    const s = mockServices;
-    const map = await s.world.getWorldMap('prime');
-    const cityId = (await s.world.listCityIds())[0];
-    const buildingId = (await s.world.listBuildingIds())[0];
-    const season = await s.events.getCurrentSeason();
-    const results: [string, unknown][] = [
-      ['world.listWorlds', await s.world.listWorlds()],
-      ['world.getWorldMap', map],
-      ['world.getCity', await s.world.getCity(cityId)],
-      ['world.getBuilding', await s.world.getBuilding(buildingId)],
-      ['team.getMyTeam', await s.team.getMyTeam()],
-      ['team.listFactions', await s.team.listFactions()],
-      ['team.listRoles', await s.team.listRoles()],
-      ['team.getCreationInfo', await s.team.getCreationInfo()],
-      ['boss.listArchetypes', await s.boss.listArchetypes()],
-      ['boss.listEquipment', await s.boss.listEquipment()],
-      ['boss.listAbilities', await s.boss.listAbilities()],
-      ['boss.getMyBoss', await s.boss.getMyBoss()],
-      ['bots.listBotTypes', await s.bots.listBotTypes()],
-      ['bots.listPersonalities', await s.bots.listPersonalities()],
-      ['bots.listWeapons', await s.bots.listWeapons()],
-      ['bots.listSkins', await s.bots.listSkins()],
-      ['bots.getSquad', await s.bots.getSquad()],
-      ['leaderboard.players', await s.leaderboard.getPlayerRankings(season.id)],
-      ['leaderboard.factions', await s.leaderboard.getFactionRankings(season.id)],
-      ['events.season', season],
-      ['events.listSeasons', await s.events.listSeasons()],
-      ['events.listWorldEvents', await s.events.listWorldEvents()],
-      ['events.getCalendar', await s.events.getCalendar(2026, 10)],
-      ['events.getDailyRewards', await s.events.getDailyRewards()],
-      ['inbox.list', await s.inbox.list()],
-      ['support.listOrders', await s.support.listOrders()],
-      ['support.listSupportActions', await s.support.listSupportActions()],
-      ['support.getTacticalPreview', await s.support.getTacticalPreview()],
-      ['profile.getMyProfile', await s.profile.getMyProfile()],
-    ];
-    for (const [name, value] of results) {
-      expect(value, name).toBeTruthy();
-      const items = Array.isArray(value) ? value : [value];
-      expect(items.length, name).toBeGreaterThan(0);
-      for (const item of items) {
-        const o = item as Record<string, unknown>;
-        // Composite results (e.g. { city, region, buildings }) carry the flag on their parts.
-        const flagged = 'isSample' in o ? o.isSample : Object.values(o).some((v) => (v as { isSample?: boolean })?.isSample === true);
-        expect(flagged, name).toBe(true);
-      }
-      expectAllSample(value, name);
+describe('services', () => {
+  it('failures say what is wrong and keep the code for the screen', async () => {
+    const real = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Sign in to see this.', code: 'signed_out' }), { status: 401 })) as typeof fetch;
+      await expect(services.me()).rejects.toMatchObject({ message: 'Sign in to see this.', code: 'signed_out' });
+      globalThis.fetch = (async () => { throw new TypeError('failed'); }) as typeof fetch;
+      await expect(services.team()).rejects.toMatchObject({ code: 'offline' });
+    } finally {
+      globalThis.fetch = real;
     }
   });
-
-  it('is deterministic (same data on every call, copies not shared)', async () => {
-    const a = await mockServices.world.getCity('quillport');
-    const b = await mockServices.world.getCity('quillport');
-    expect(a).toEqual(b);
-    expect(a).not.toBe(b);
-    a!.buildings[0].name = 'mutated';
-    expect((await mockServices.world.getCity('quillport'))!.buildings[0].name).not.toBe('mutated');
+  it('can be replaced one by one', async () => {
+    configureServices({ unread: async () => ({ unread: 3 }) });
+    expect(await services.unread()).toEqual({ unread: 3 });
+    resetServices();
   });
 });
 
-describe('mock data invariants', () => {
-  it('every city has exactly 10 buildings and consistent control', async () => {
-    const ids = await mockServices.world.listCityIds();
-    expect(ids.length).toBeGreaterThan(0);
-    for (const id of ids) {
-      const d = (await mockServices.world.getCity(id))!;
-      expect(d.buildings).toHaveLength(BUILDINGS_PER_CITY);
-      expect(d.city.buildingIds).toHaveLength(BUILDINGS_PER_CITY);
-      expect(d.city.control).toEqual(computeControl(d.buildings.map((b) => b.ownerFactionId)));
-      for (const b of d.buildings) {
-        expect(b.floors).toBeGreaterThanOrEqual(3);
-        expect(b.floors).toBeLessThanOrEqual(5);
-        expect(b.cityId).toBe(id);
-      }
+describe('the map as the screens see it', () => {
+  const now = Date.UTC(2026, 11, 28, 12);
+  const card = (id: string) => ({ id, name: id, tag: id.toUpperCase(), emblem: '✒', color: '#e4572e', secondary: '#e4572e', motto: '' });
+  const held = (id: string, owner: string, shield: string | null = null) => ({ id, owner, captured_by: null, captured_at: null, defence: 5, repair: 100, garrison: 2, shield_until: shield });
+  it('without a database every building is free', () => {
+    const c = viewCity(emptyWorld(now), 'quillport')!;
+    expect(c.control.level).toBe('free');
+    expect(c.buildings.every((b) => b.attack.kind === 'free')).toBe(true);
+    expect(siegeOffer(emptyWorld(now), c.buildings[0], rankOf)).toMatchObject({ ok: false });
+  });
+  it('offers an attack only when the server would accept it', () => {
+    const d = { ...emptyWorld(now), online: true, factions: [card('aa'), card('bb')], buildings: [held('quillport-1', 'bb'), held('quillport-2', 'bb', '2026-12-29T00:00:00Z'), held('quillport-3', 'aa')], me: { faction: 'aa', role: 'officer' as const, treasury: 0, allies: [] as string[] } };
+    const offer = (i: number, w = d) => siegeOffer(w, viewCity(w, 'quillport')!.buildings[i], rankOf).ok;
+    expect(offer(3)).toBe(true); // free
+    expect(offer(1)).toBe(false); // protected
+    expect(offer(2)).toBe(false); // own
+    const always = { ...d, economy: { ...d.economy, attackWindows: 0 } };
+    expect(offer(0, always)).toBe(true);
+    expect(offer(0, { ...always, me: { ...d.me, role: 'member' as never } })).toBe(false);
+    expect(offer(0, { ...always, me: { ...d.me, allies: ['bb'] } })).toBe(false);
+  });
+});
+
+describe('guided lessons', () => {
+  it('every lesson starts a valid match with the player in slot 0', () => {
+    for (const l of LESSONS) {
+      const s = createMatch(lessonConfig(l.id, 'commander'), 3);
+      expect(s.config.players[0].controller, l.id).toBe('HUMAN');
+      expect(s.config.players.slice(1).every((p) => p.controller === 'CPU')).toBe(true);
     }
   });
-
-  it('building ids are unique and every map has governed, full and contested cities', async () => {
-    const ids = await mockServices.world.listBuildingIds();
-    expect(new Set(ids).size).toBe(ids.length);
-    const map = (await mockServices.world.getWorldMap('prime'))!;
-    const levels = new Set(map.regions.flatMap((r) => r.cities.map((c) => c.control.level)));
-    expect(levels).toEqual(new Set(['full', 'governed', 'contested']));
+  it('the squad lesson can be finished with the keys it names', () => {
+    const coach = new LessonCoach('squad');
+    const s = createMatch(lessonConfig('squad', 'commander'), 3);
+    const step = (input: Partial<InputFrame>) => { const ev: GameEvent[] = []; const inputs = [{ ...EMPTY_INPUT, ...input }, EMPTY_INPUT]; stepMatch(s, inputs, ev); coach.tick(s, ev, inputs); };
+    for (let i = 0; i < 300; i++) step({});
+    for (let n = 0; n < 3; n++) { step({ commandPressed: true }); step({}); }
+    step({ addBotPressed: true });
+    expect(coach.finished).toBe(true);
   });
-
-  it('governance thresholds: 6 governs, 10 is full control', () => {
-    expect(computeControl([...Array(5).fill('a'), ...Array(5).fill(null)]).level).toBe('contested');
-    expect(computeControl([...Array(6).fill('a'), ...Array(4).fill('b')]).level).toBe('governed');
-    expect(computeControl(Array(10).fill('a')).level).toBe('full');
+  it('the movement lesson ticks off what the player really does', () => {
+    const coach = new LessonCoach('move');
+    const s = createMatch(lessonConfig('move', 'commander'), 3);
+    const play = (seconds: number, input: Partial<InputFrame>) => {
+      for (let i = 0; i < seconds * 60; i++) { const ev: GameEvent[] = []; const inputs = [{ ...EMPTY_INPUT, ...input }, EMPTY_INPUT]; stepMatch(s, inputs, ev); coach.tick(s, ev, inputs); }
+    };
+    play(5, {});
+    expect(coach.snapshot).toEqual([]);
+    play(1.5, { right: true });
+    expect(coach.snapshot).toEqual(['run']);
+    play(1, { jumpPressed: true });
+    play(1, {});
+    play(1, { down: true });
+    expect(coach.snapshot).toEqual(['run', 'jump', 'crouch']);
+    expect(coach.finished).toBe(false);
   });
+});
 
-  it('team roster stays within 10 bosses with valid roles and one founder', async () => {
-    const team = (await mockServices.team.getMyTeam())!;
-    expect(team.roster.length).toBeLessThanOrEqual(MAX_ROSTER);
-    expect(team.maxRoster).toBe(10);
-    const roles = new Set(ROLE_DEFS.map((r) => r.id));
-    for (const m of team.roster) expect(roles.has(m.role)).toBe(true);
-    expect(team.roster.filter((m) => m.role === 'founder')).toHaveLength(1);
+describe('brand', () => {
+  it('shows the current name for messages the database signed with the first one', () => {
+    expect(senderName('Inkdom')).toBe('Stikaboom');
+    expect(senderName('Ann')).toBe('Ann');
   });
-
-  it('boss archetypes: 10 classes with equal base totals; sample build within budget', async () => {
-    expect(ARCHETYPES).toHaveLength(10);
-    for (const a of ARCHETYPES) expect(allocationTotal(a.base), a.id).toBe(ATTRIBUTE_RULES.baseTotal);
-    const build = await mockServices.boss.getMyBoss();
-    expect(allocationTotal(build.allocation)).toBeLessThanOrEqual(ATTRIBUTE_RULES.budget);
-    for (const id of ATTRIBUTE_IDS) expect(build.allocation[id]).toBeLessThanOrEqual(ATTRIBUTE_RULES.maxPerAttribute);
-  });
-
-  it('attribute effects have diminishing returns', () => {
-    expect(attributeEffect(0)).toBe(0);
-    for (let p = 0; p < 20; p++) {
-      expect(attributeEffect(p + 1)).toBeGreaterThan(attributeEffect(p));
-      expect(nextPointValue(p + 1)).toBeLessThanOrEqual(nextPointValue(p));
-    }
-    expect(nextPointValue(10)).toBeLessThan(nextPointValue(0));
-  });
-
-  it('10 bot types and a 4-slot squad using known types', async () => {
-    expect(BOT_TYPES).toHaveLength(10);
-    const squad = await mockServices.bots.getSquad();
-    expect(squad.slots).toHaveLength(SQUAD_SLOTS);
-    const ids = new Set(BOT_TYPES.map((b) => b.id));
-    for (const s of squad.slots) if (s.botTypeId) expect(ids.has(s.botTypeId)).toBe(true);
-  });
-
-  it('six squad orders and the GDD helicopter support types', async () => {
-    expect((await mockServices.support.listOrders()).map((o) => o.id)).toEqual(['attack', 'defend', 'follow', 'retreat', 'support', 'patrol']);
-    const support = (await mockServices.support.listSupportActions()).map((a) => a.id);
-    for (const id of ['troop-insertion', 'medevac', 'supply-drop', 'recon', 'air-strike']) expect(support).toContain(id);
+  it('keeps both names reserved, so nobody can pose as the game', () => {
+    expect(usernameProblem('Stikaboom')).toBe('That name is reserved');
+    expect(usernameProblem('inkdom')).toBe('That name is reserved');
   });
 });

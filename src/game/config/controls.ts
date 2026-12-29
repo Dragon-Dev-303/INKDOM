@@ -7,10 +7,10 @@
 export type Action =
   | 'left' | 'right' | 'up' | 'down'
   | 'punch' | 'kick' | 'heavy' | 'weapon' | 'special'
-  | 'block' | 'dodge' | 'command';
+  | 'block' | 'dodge' | 'command' | 'addBot' | 'nextBot' | 'repair' | 'grab' | 'shop' | 'useTool' | 'nextTool' | 'gear';
 
 export const ACTIONS: readonly Action[] = [
-  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command',
+  'left', 'right', 'up', 'down', 'punch', 'kick', 'heavy', 'weapon', 'special', 'block', 'dodge', 'command', 'addBot', 'nextBot', 'repair', 'grab', 'shop', 'useTool', 'nextTool', 'gear',
 ];
 
 export type Bindings = Record<Action, string[]>;
@@ -29,8 +29,16 @@ export const ACTION_LABELS: Record<Action, { name: string; hint: string }> = {
   weapon: { name: 'Weapon / elbow', hint: 'Elbow when unarmed' },
   special: { name: 'Special', hint: 'Uses energy' },
   block: { name: 'Block (hold)', hint: 'Add down to block low' },
-  dodge: { name: 'Dodge', hint: 'Invulnerable backstep, costs stamina' },
+  dodge: { name: 'Dodge', hint: 'Get out of the way; every fighter has their own. Tapping block does it too' },
   command: { name: 'Squad command', hint: 'Cycles FOLLOW → HOLD → ATTACK' },
+  addBot: { name: 'Call a bot', hint: 'Adds a reinforcement to your squad during the match' },
+  nextBot: { name: 'Next bot type', hint: 'Changes which bot type joins next' },
+  repair: { name: 'Repair (hold)', hint: 'Siege defenders: mend doors, walls, windows and furniture next to you' },
+  grab: { name: 'Grab / throw object', hint: 'Sieges: lift a chair, plant, TV… and throw it; push tall furniture over' },
+  shop: { name: 'Battle shop', hint: 'Opens and closes the shop: up/down choose, punch buys' },
+  useTool: { name: 'Use tool', hint: 'Uses the chosen tool from your bag' },
+  nextTool: { name: 'Next tool', hint: 'Chooses another tool in your bag' },
+  gear: { name: 'Change gear', hint: 'Fighting method, weapon, gun or bare hands: up/down choose, punch next, kick previous' },
 };
 
 export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
@@ -47,6 +55,14 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     block: ['KeyL'],
     dodge: ['Space'],
     command: ['KeyQ'],
+    addBot: ['KeyE'],
+    nextBot: ['KeyR'],
+    repair: ['KeyF'],
+    grab: ['KeyG'],
+    shop: ['KeyB'],
+    useTool: ['KeyH'],
+    nextTool: ['KeyN'],
+    gear: ['KeyC'],
   },
   localP1: {
     left: ['KeyA'],
@@ -61,6 +77,14 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     block: ['KeyR'],
     dodge: ['ShiftLeft'],
     command: ['KeyQ'],
+    addBot: ['KeyE'],
+    nextBot: ['KeyZ'],
+    repair: ['KeyX'],
+    grab: ['KeyC'],
+    shop: ['KeyV'],
+    useTool: ['KeyB'],
+    nextTool: ['Digit1'],
+    gear: ['Digit2'],
   },
   localP2: {
     left: ['ArrowLeft'],
@@ -75,6 +99,14 @@ export const DEFAULT_BINDINGS: Record<SchemeId, Bindings> = {
     block: ['Numpad0', 'KeyI'],
     dodge: ['Numpad5', 'KeyU'],
     command: ['NumpadEnter', 'Enter'],
+    addBot: ['NumpadAdd', 'BracketRight'],
+    nextBot: ['NumpadSubtract', 'BracketLeft'],
+    repair: ['Numpad7', 'Quote'],
+    grab: ['Numpad8', 'Backslash'],
+    shop: ['Numpad9', 'Slash'],
+    useTool: ['NumpadMultiply', 'Period'],
+    nextTool: ['NumpadDivide', 'Comma'],
+    gear: ['NumpadDecimal', 'Minus'],
   },
 };
 
@@ -103,7 +135,7 @@ const KEY_NAMES: Record<string, string> = {
   ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift',
   Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Enter: 'Enter', NumpadEnter: 'Num Enter',
   ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt', Backquote: '`', Minus: '-', Equal: '=',
-  BracketLeft: '[', BracketRight: ']', Backslash: '\\', Tab: 'Tab',
+  NumpadAdd: 'Num +', NumpadSubtract: 'Num −', NumpadMultiply: 'Num *', NumpadDivide: 'Num /', NumpadDecimal: 'Num .', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Tab: 'Tab',
 };
 
 /** "KeyJ" → "J", "Numpad1" → "Num1", "ArrowLeft" → "←". */
@@ -131,6 +163,14 @@ export function controlLabels(b: Bindings) {
     block: bindingLabel(b, 'block'),
     dodge: bindingLabel(b, 'dodge'),
     command: bindingLabel(b, 'command'),
+    addBot: bindingLabel(b, 'addBot'),
+    nextBot: bindingLabel(b, 'nextBot'),
+    repair: bindingLabel(b, 'repair'),
+    grab: bindingLabel(b, 'grab'),
+    shop: bindingLabel(b, 'shop'),
+    useTool: bindingLabel(b, 'useTool'),
+    nextTool: bindingLabel(b, 'nextTool'),
+    gear: bindingLabel(b, 'gear'),
   };
 }
 

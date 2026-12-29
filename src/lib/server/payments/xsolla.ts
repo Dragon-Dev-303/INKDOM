@@ -56,6 +56,8 @@ export interface XsollaTokenRequest {
   priceCents: number;
   currency: string;
   returnUrl: string;
+  /** The price differs from the one in the Xsolla catalog, so it has to be sent along. */
+  onSale?: boolean;
 }
 
 const basic = (user: string, pass: string) => `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
@@ -74,7 +76,7 @@ export async function createXsollaPayment(req: XsollaTokenRequest, fetchImpl: ty
   let url: string;
   let auth: string;
   let body: Record<string, unknown>;
-  if (xsollaMode() === 'catalog') {
+  if (xsollaMode() === 'catalog' && !req.onSale) {
     url = `https://store.xsolla.com/api/v3/project/${encodeURIComponent(projectId)}/admin/payment/token`;
     auth = basic(projectId, apiKey);
     body = {
@@ -100,7 +102,7 @@ export async function createXsollaPayment(req: XsollaTokenRequest, fetchImpl: ty
       },
       purchase: {
         checkout: { amount: Number((req.priceCents / 100).toFixed(2)), currency },
-        description: { value: `${req.points} Inkdom Points` },
+        description: { value: `${req.points} Stikaboom Points` },
       },
     };
   }

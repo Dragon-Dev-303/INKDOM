@@ -1,152 +1,122 @@
 'use client';
 
 import Link from 'next/link';
-import { featureHref, featuresByGroup } from '@/features/registry';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { GameIcon, type IconName } from '@/components/fx/GameIcon';
+import { useIntro } from '@/components/fx/Intro';
+import LobbyStage from '@/components/fx/LobbyStage';
+import ModeArt from '@/components/fx/ModeArt';
+import { HighlightBadge, useHighlights } from '@/components/Highlight';
+import { levelFor, loadCareer } from '@/game/career';
+import { DEFAULT_SQUAD } from '@/game/config/botTypes';
+import { getCharacter } from '@/game/config/characters';
+import { resolveLoadout } from '@/game/config/shop';
+import { DEFAULT_FIGHTER, loadFighter, loadSquad, loadStyle } from '@/game/fighterPref';
 import { useAccount } from '@/lib/account/AccountContext';
+import { DISCORD_URL } from '@/lib/brand';
+import { eventKind } from '@/meta/events';
 import { services } from '@/services';
-import { MESSAGE_KINDS } from '@/services/inbox';
-import { fmtRelative, nowFor } from './format';
-import { useServiceData } from './hooks';
-import { StickFigure } from './StickFigure';
-import { Chip, Loading, Meter, Panel, SampleTag, StatusBadge } from './ui';
+import { currentSeason, effects, phaseOf } from './EventsScreen';
+import { fmtRelative } from './format';
+import { useAction, useMounted, useNow, useService } from './hooks';
+import { RewardDialog } from './RewardDialog';
+import { WelcomeDialog } from './WelcomeDialog';
 
-/** Main hub (GDD §16): boss card, quick play, daily rewards, notifications, season, every feature. */
+/** Day the reward window was closed without collecting: it opens by itself once per visit. */
+let reminded = '';
+/** The same for the welcome gift. */
+let welcomed = false;
+
+function RailButton({ icon, label, alert = false, ...to }: { icon: IconName; label: ReactNode; alert?: boolean } & ({ href: string } | { onClick: () => void })) {
+  const inside = <><GameIcon name={icon} size={40} />{alert && <span className="rail-alert" aria-hidden="true">!</span>}<span>{label}</span></>;
+  const cls = `rail-btn${alert ? ' alert' : ''}`;
+  return 'href' in to ? <Link href={to.href} className={cls}>{inside}</Link> : <button type="button" className={cls} onClick={to.onClick}>{inside}</button>;
+}
+
+/** The lobby (GDD §16): your boss on the roof, the ways to play, today's reward, season and events. */
 export default function HubHome() {
-  const { account } = useAccount();
-  const name = account.signedIn ? ((account as { username?: string }).username ?? account.email ?? 'Player') : null;
-  const data = useServiceData('hub-home', () =>
-    Promise.all([
-      services.boss.getMyBoss(),
-      services.events.getCurrentSeason(),
-      services.events.getDailyRewards(),
-      services.inbox.list(),
-      services.boss.listArchetypes(),
-    ]),
-  );
-  const boss = data.status === 'ready' ? data.data[0] : null;
-  const arch = data.status === 'ready' && boss ? data.data[4].find((a) => a.id === boss.archetypeId) : null;
-  const season = data.status === 'ready' ? data.data[1] : null;
-  const rewards = data.status === 'ready' ? data.data[2] : null;
-  const notes = data.status === 'ready' ? data.data[3].slice(0, 4) : null;
+  const { account, refresh } = useAccount();
+  const marks = useHighlights();
+  const [me, reloadMe] = useService(`me:${account.signedIn}`, () => services.me());
+  const [cal] = useService('calendar', () => services.calendar());
+  const now = useNow();
+  const mounted = useMounted();
+  const act = useAction();
+  const gift = useAction();
+  const [giftClosed, setGiftClosed] = useState(false);
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const data = me.status === 'ready' ? me.data : null;
+  const id = data?.boss?.character ?? (mounted ? loadFighter() : DEFAULT_FIGHTER);
+  const boss = getCharacter(id)!;
+  const level = mounted ? Math.max(levelFor(loadCareer().xp), levelFor(data?.stats?.xp ?? 0)) : 1;
+  const squad = useMemo(() => (mounted ? loadSquad() : [...DEFAULT_SQUAD]), [mounted]);
+  const look = account.signedIn ? account.loadout : null;
+  const cosmetics = useMemo(() => resolveLoadout(look), [look]);
+  const season = cal.status === 'ready' && now ? currentSeason(cal.data.seasons, now) : null;
+  const live = cal.status === 'ready' && now ? cal.data.events.filter((e) => phaseOf(e, now) === 'live') : [];
+  const due = !!data && !data.daily.claimed;
+  // A dialog lies over everything: it waits until the loading screen and the film are over.
+  const intro = useIntro();
+  const welcome = !intro && !giftClosed && !welcomed ? data?.welcome ?? null : null;
+  const rewardOpen = !intro && !welcome && (asked ?? (due && reminded !== data.daily.today));
+  const claim = () => act.run(() => services.claimDaily(), (r) => `◆ ${r.points} collected. Come back tomorrow for the next one.`).then((ok) => { if (ok) { setAsked(true); reloadMe(); void refresh(); } return ok; });
+  const claimGift = () => gift.run(() => services.claimWelcome(), (r) => `◆ ${r.points}`).then((ok) => { if (ok) { reloadMe(); void refresh(); } return ok; });
 
   return (
-    <div className="hub-page">
-      <section className="hub-hero" aria-label="Quick play">
-        <div>
-          <p className="hub-badge hub-badge-live" style={{ margin: 0 }}>Beta · {name ? `Welcome back, ${name}` : 'Playing as guest'}</p>
-          <h1 style={{ marginTop: 10 }}>
-            Take the <span style={{ color: 'var(--attacker)' }}>roof</span>. Hold the <span style={{ color: 'var(--defender)' }}>flag</span>.
-          </h1>
-          <p>Fight as a boss and command your squad across 11 game modes: duels, team battles, siege, capture the flag, territory and more. Solo vs bots, two players on one keyboard, or online.</p>
-          <div className="hub-hero-actions">
-            <Link href="/play" className="btn primary">⚔ Game modes</Link>
-            <Link href="/online" className="btn">🌐 Play online</Link>
-            <Link href="/tutorial" className="btn">🎓 Training</Link>
-          </div>
-        </div>
-        <div className="hub-boss-card">
-          <StickFigure className="hub-boss-figure" color="#f3f4f6" accent="var(--attacker)" pose="fight" label="Your boss" />
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="hub-row" style={{ gap: 6 }}>
-              <strong style={{ fontSize: 18 }}>{boss?.name ?? 'Your boss'}</strong>
-              {boss && <SampleTag />}
-            </div>
-            {boss && arch ? (
-              <>
-                <div className="muted small" style={{ marginBottom: 8 }}>
-                  {arch.icon} {arch.name} · Level {boss.level}
-                </div>
-                <Meter label="Strength" value={boss.allocation.strength} max={12} />
-                <div style={{ height: 6 }} />
-                <Meter label="Agility" value={boss.allocation.agility} max={12} tone="info" />
-                <div className="hub-row" style={{ marginTop: 10 }}>
-                  <Link href="/boss" className="btn small">Edit boss</Link>
-                  <Link href="/hangar" className="btn small">Squad</Link>
-                </div>
-              </>
-            ) : (
-              <Loading />
-            )}
-          </div>
-        </div>
-      </section>
+    <div className="lobby">
+      <LobbyStage id={id} style={data?.boss?.style ?? (mounted ? loadStyle() : undefined)} squad={squad} cosmetics={cosmetics} label={boss.name} />
+      <div className="lobby-shade" aria-hidden="true" />
 
-      {season && (
-        <div className="hub-season hub-mt" role="region" aria-label="Season">
-          <div>
-            <div className="hub-row" style={{ gap: 8 }}>
-              <strong>🏆 Season {season.number}: {season.name}</strong>
-              <SampleTag />
-            </div>
-            <div className="muted small">
-              {season.theme} · ends {fmtRelative(season.endsAt, nowFor(season.isSample))}
-            </div>
-          </div>
-          <div className="hub-row">
-            <Link href="/events" className="btn small">Events</Link>
-            <Link href="/leaderboard" className="btn small">Rankings</Link>
-          </div>
-        </div>
-      )}
-
-      <div className="hub-grid hub-grid-main hub-mt">
-        <Panel title="Daily rewards" icon="🎁" sample actions={<button className="btn small" disabled title="Coming soon">Claim day 4</button>}>
-          {rewards ? (
-            <div className="hub-rewards">
-              {rewards.map((r) => (
-                <div key={r.day} className={`hub-reward ${r.state}`}>
-                  <span className="muted">Day {r.day}</span>
-                  <b>{r.points}</b>
-                  <span aria-label={r.state}>{r.state === 'claimed' ? '✓' : r.state === 'today' ? '★' : '🔒'}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Loading />
-          )}
-          <p className="muted small" style={{ marginTop: 10 }}>Rewards are claimed once per day; claiming arrives with online accounts.</p>
-        </Panel>
-        <Panel title="Notifications" icon="📬" sample actions={<Link href="/inbox" className="btn small">Inbox</Link>}>
-          {notes ? (
-            <ul className="hub-notes">
-              {notes.map((m) => (
-                <li key={m.id} className={`hub-note-item${m.read ? '' : ' unread'}`}>
-                  <span className="hub-note-icon" aria-hidden="true">{MESSAGE_KINDS[m.kind].icon}</span>
-                  <div style={{ minWidth: 0 }}>
-                    <strong style={{ fontSize: 14 }}>{m.subject}</strong>
-                    <p>{fmtRelative(m.at, nowFor(m.isSample))} · {m.from}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Loading />
-          )}
-        </Panel>
+      <div className="lobby-head">
+        <h1>Take the <em>roof</em>.<br />Hold the <i>flag</i>.</h1>
       </div>
 
-      {featuresByGroup().map((g) => (
-        <section key={g.group} aria-labelledby={`tiles-${g.group}`}>
-          <div className="hub-section-title">
-            <h2 id={`tiles-${g.group}`}>{g.label}</h2>
-          </div>
-          <div className="hub-auto-grid">
-            {g.features
-              .filter((f) => f.id !== 'hub')
-              .map((f) => (
-                <Link key={f.id} href={featureHref(f)} className="hub-card hub-tile">
-                  <StatusBadge status={f.status} />
-                  <span className="hub-card-icon" aria-hidden="true">{f.icon}</span>
-                  <span className="hub-tile-title">{f.title}</span>
-                  <span className="muted">{f.description}</span>
-                </Link>
-              ))}
-          </div>
-        </section>
-      ))}
-      <p className="muted small hub-mt">
-        <Chip tone="good">Live</Chip> works now · <Chip tone="warn">Preview</Chip> real screen on sample data · <Chip>Soon</Chip> planned.
-      </p>
+      <nav className="lobby-rail" aria-label="Today">
+        <RailButton icon="gift" label="Reward" alert={due} onClick={() => setAsked(true)} />
+        <RailButton icon="calendar" label="Events" alert={live.length > 0} href="/events" />
+        <RailButton icon="trophy" label="Ranking" href="/leaderboard" />
+        <RailButton icon="friends" label="Invite" href="/friends" />
+        <RailButton icon="cap" label="Training" href="/tutorial" />
+        <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" className="rail-btn discord" aria-label="Join our Discord (opens in a new tab)"><GameIcon name="chat" size={40} /><span>Discord</span></a>
+      </nav>
+
+      <div className="lobby-boss" style={{ '--who': boss.color } as CSSProperties}>
+        <strong>{boss.name}</strong>
+        <span>Level {level}{data?.stats ? ` · ${data.stats.rating} rating` : ''}{data?.team ? ` · [${data.team.tag}]` : ''}</span>
+        <span className="lobby-boss-links"><Link href="/boss" className="btn small">Edit boss</Link><Link href="/hangar" className="btn small">Squad</Link></span>
+      </div>
+
+      <div className="lobby-play">
+        {season && (
+          <Link href="/leaderboard" className="lobby-season">
+            <GameIcon name="trophy" size={34} />
+            <span><strong>Season {season.number}: {season.name}</strong><small>ends {fmtRelative(season.ends_at, now)}{data?.season ? ` · you are number ${data.season.rank}` : ''}</small></span>
+          </Link>
+        )}
+        {live.slice(0, 1).map((e) => (
+          <Link key={e.id} href="/events" className="lobby-season event">
+            <span aria-hidden="true" style={{ fontSize: 26 }}>{eventKind(e.kind).icon}</span>
+            <span><strong>{e.title}</strong><small>{effects(e)[0] ?? e.description} · ends {fmtRelative(e.ends_at, now)}</small></span>
+          </Link>
+        ))}
+        <Link href="/play" className="play-card play-now">
+          <ModeArt scene="duel" />
+          <span className="play-card-text"><strong>Battle</strong><small>15 modes, alone or with friends</small></span>
+          <HighlightBadge items={marks} kind="menu" id="play" />
+        </Link>
+        <Link href="/play?mode=story" className="play-card story">
+          <ModeArt scene="story" />
+          <span className="play-card-text"><strong>Story</strong><small>20 funny adventures</small></span>
+        </Link>
+        <Link href="/online" className="play-card online">
+          <ModeArt scene="online" />
+          <span className="play-card-text"><strong>Online</strong><small>Real opponents</small></span>
+          <HighlightBadge items={marks} kind="menu" id="online" />
+        </Link>
+      </div>
+
+      {welcome && data && <WelcomeDialog offer={welcome} name={data.name} busy={gift.busy} error={gift.result && !gift.result.ok ? gift.result.text : null} onClaim={claimGift} onClose={() => { welcomed = true; setGiftClosed(true); }} />}
+      {rewardOpen && <RewardDialog me={data} signedOut={me.status === 'error' && me.code === 'signed_out'} busy={act.busy} result={act.result ?? (me.status === 'error' && me.code !== 'signed_out' ? { ok: false, text: me.error } : null)} onClaim={claim} onClose={() => { reminded = data?.daily.today ?? ''; setAsked(false); }} />}
     </div>
   );
 }

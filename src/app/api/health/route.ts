@@ -5,6 +5,7 @@ import { wiseConfigured } from '@/lib/server/payments/bank';
 import { configuredProviders } from '@/lib/server/payments/checkout';
 import { getSupabase } from '@/lib/server/supabase';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
+import { vpnCheckOn } from '@/lib/server/visit';
 
 /** GET /api/health — deployment check. Reports which features are configured, never the values. */
 export async function GET() {
@@ -17,6 +18,7 @@ export async function GET() {
     storage: flag(Boolean(getSupabase())),
     auth: flag(authConfigured()),
     wallet: flag(Boolean(getSupabaseAdmin())),
+    vpnCheck: flag(vpnCheckOn()),
     payments: {
       xsolla: flag(p.xsolla),
       stripe: flag(p.stripe),

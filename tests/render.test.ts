@@ -14,7 +14,7 @@ function fakeCanvas() {
   const ctx = new Proxy({} as Record<string, unknown>, {
     get(target, prop: string) {
       if (prop in target) return target[prop];
-      if (prop === 'createLinearGradient') return () => gradient;
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => gradient;
       if (prop === 'measureText') return (s: string) => ({ width: s.length * 7 });
       return (...args: unknown[]) => {
         calls++;
@@ -28,6 +28,8 @@ function fakeCanvas() {
     getContext: () => ctx,
     getBoundingClientRect: () => ({ width: 1366, height: 768 }),
   } as unknown as HTMLCanvasElement;
+  // Furniture is painted on canvases of its own: hand out this one, so those drawings are checked too.
+  (globalThis as unknown as { document: unknown }).document = { createElement: () => canvas };
   return { canvas, stats: () => ({ calls, bad }) };
 }
 

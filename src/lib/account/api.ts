@@ -1,8 +1,10 @@
 'use client';
 
-import type { CosmeticSlot, Loadout } from '@/game/config/shop';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Catalog, CosmeticSlot, Loadout } from '@/game/config/shop';
+import type { Sale } from '@/meta/sale';
 import { getBrowserSupabase } from '../supabase/browser';
-import { DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, type AuthResult } from './flow';
+import { callbackHref, friendlyAuthError, type AuthResult } from './flow';
 
 export type { AuthResult } from './flow';
 
@@ -15,6 +17,8 @@ export interface PaymentSummary {
   reference?: string | null;
   pack_id: string;
   points: number;
+  /** Extra points of a first purchase. */
+  bonus_points?: number;
   amount_cents: number;
   currency: string;
   status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded';
@@ -26,7 +30,8 @@ export interface PaymentSummary {
 export interface LedgerEntry {
   id: number;
   delta: number;
-  reason: 'purchase' | 'spend' | 'refund' | 'adjust';
+  reason: 'purchase' | 'spend' | 'refund' | 'adjust' | 'reward' | 'team';
+  note?: string | null;
   item_id: string | null;
   payment_id: string | null;
   balance_after: number;
@@ -63,12 +68,16 @@ export interface BankInstructions {
 
 export interface AccountState {
   authEnabled: boolean;
+  /** The server could not be asked (offline, or it failed): nothing is known about the player. */
+  unreachable?: boolean;
   walletEnabled: boolean;
   providers: Record<PayMethod, boolean>;
   /** Bank details for transfers (signed in and bank transfer configured). */
   bankDetails?: BankDetailLine[] | null;
   signedIn: boolean;
-  /** Listed in ADMIN_EMAILS (shows the Admin entry in the navigation). */
+  /** Signed in, but the first visit comes through a VPN or proxy: treated as signed out until it is off. */
+  vpn?: boolean;
+  /** Listed in ADMIN_EMAILS or MODERATOR_EMAILS (shows the Admin entry in the navigation). */
   isAdmin?: boolean;
   /** Suspended by an admin: cannot buy, equip or play online. */
   banned?: boolean;
@@ -78,6 +87,12 @@ export interface AccountState {
   balance?: number;
   owned?: string[];
   loadout?: Loadout;
+  /** Prices that differ from the normal ones, and items not for sale. */
+  catalog?: Catalog;
+  /** Sale of point packs running now. */
+  sale?: Sale | null;
+  /** Extra points on the next purchase, in %; 0 once something was bought. */
+  firstBuyPct?: number;
   payments?: PaymentSummary[];
   ledger?: LedgerEntry[];
 }
@@ -104,7 +119,7 @@ const postJson = <T>(path: string, body: unknown) =>
 
 export async function fetchAccount(): Promise<AccountState> {
   const r = await call<AccountState>('/api/account');
-  if (!r.ok) return OFFLINE_ACCOUNT;
+  if (!r.ok) return { ...OFFLINE_ACCOUNT, unreachable: true };
   const { ok: _ok, ...state } = r;
   void _ok;
   return state;
@@ -114,8 +129,8 @@ export async function fetchAccount(): Promise<AccountState> {
  * Creates a checkout. Hosted methods send the browser to the provider's page; a bank transfer
  * returns the instructions to show instead.
  */
-export async function startCheckout(method: PayMethod, packId: string): Promise<{ ok: false; error: string } | { ok: true; bank?: BankInstructions }> {
-  const r = await postJson<{ url?: string; bank?: BankInstructions }>(`/api/checkout/${method}`, { packId });
+export async function startCheckout(method: PayMethod, packId: string, /** What the player saw. */ priceCents?: number): Promise<{ ok: false; error: string } | { ok: true; bank?: BankInstructions }> {
+  const r = await postJson<{ url?: string; bank?: BankInstructions }>(`/api/checkout/${method}`, { packId, priceCents });
   if (!r.ok) return { ok: false, error: r.error };
   if (r.bank) return { ok: true, bank: r.bank };
   if (!r.url) return { ok: false, error: 'The payment provider returned no page' };
@@ -123,78 +138,90 @@ export async function startCheckout(method: PayMethod, packId: string): Promise<
   return { ok: true };
 }
 
-export const buyItem = (itemId: string) => postJson<{ balance: number; itemId: string }>('/api/shop/buy', { itemId });
+/** `price` = what the player saw; the server refuses when it has gone up since. */
+export const buyItem = (itemId: string, price: number) => postJson<{ balance: number; itemId: string }>('/api/shop/buy', { itemId, price });
 export const equipItem = (slot: CosmeticSlot, itemId: string | null) => postJson<{ loadout: Loadout }>('/api/shop/equip', { slot, itemId });
 
-/** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
-const callbackUrl = (next = DEFAULT_AFTER_AUTH) => `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
+const callbackUrl = (next?: string) => callbackHref(window.location.origin, next);
 
-export async function signInWithEmail(email: string, next?: string): Promise<{ ok: boolean; error?: string }> {
+const NOT_CONFIGURED = 'Accounts are not configured on this server.';
+
+/** Runs one Supabase Auth call. Every failure, including a dropped connection, becomes a readable message. */
+async function withAuth(run: (auth: SupabaseClient['auth']) => Promise<{ error: { message: string } | null }>): Promise<AuthResult> {
   const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Sign-in is not configured' };
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: callbackUrl(next), shouldCreateUser: true } });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
-}
-
-export async function signInWithGoogle(next?: string): Promise<{ ok: boolean; error?: string }> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Sign-in is not configured' };
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callbackUrl(next) } });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
-}
-
-export async function signOut(): Promise<void> {
-  await getBrowserSupabase()?.auth.signOut();
-}
-
-// ---------------- Email + password accounts (INKDOM_v2_Plan.md §5) ----------------
-
-export async function checkUsername(u: string): Promise<{ available: boolean; problem: string | null }> {
+  if (!sb) return { ok: false, error: NOT_CONFIGURED };
   try {
-    const res = await fetch(`/api/account/username?u=${encodeURIComponent(u)}`, { cache: 'no-store' });
-    const data = (await res.json()) as { available?: boolean; problem?: string | null };
-    return { available: Boolean(data.available), problem: data.problem ?? null };
-  } catch {
-    return { available: true, problem: null };
-  }
-}
-
-export async function signUp(p: { email: string; password: string; username: string; next?: string }): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  try {
-    const r = await sb.auth.signUp({
-      email: p.email,
-      password: p.password,
-      // The confirmation email's link signs the player in and drops them into the game.
-      options: { emailRedirectTo: callbackUrl(p.next), data: { username: p.username, display_name: p.username } },
-    });
-    return interpretSignUp(r);
+    const { error } = await run(sb.auth);
+    return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
   } catch (e) {
     return { ok: false, error: friendlyAuthError(e instanceof Error ? e.message : 'Network error') };
   }
 }
 
+export const signInWithEmail = (email: string, next?: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.signInWithOtp({ email, options: { emailRedirectTo: callbackUrl(next), shouldCreateUser: true } }));
+
+export const signInWithGoogle = (next?: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callbackUrl(next) } }));
+
+/** Whether Google sign-in is switched on in Supabase. The button is only shown when it can work. */
+export async function googleEnabled(): Promise<boolean> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return false;
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, '')}/auth/v1/settings`, { headers: { apikey: key } });
+    const data = (await res.json()) as { external?: { google?: boolean } };
+    return res.ok && data.external?.google === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function signOut(): Promise<void> {
+  await withAuth((auth) => auth.signOut());
+}
+
+// ---------------- Email + password accounts (INKDOM_v2_Plan.md §5) ----------------
+
+/** `available: null` = the check could not run; sign-up still works and the database keeps names unique. */
+export async function checkUsername(u: string): Promise<{ available: boolean | null; problem: string | null }> {
+  try {
+    const res = await fetch(`/api/account/username?u=${encodeURIComponent(u)}`, { cache: 'no-store' });
+    if (!res.ok) return { available: null, problem: null };
+    const data = (await res.json()) as { available?: boolean; problem?: string | null; unchecked?: boolean };
+    return { available: data.unchecked ? null : Boolean(data.available), problem: data.problem ?? null };
+  } catch {
+    return { available: null, problem: null };
+  }
+}
+
+/** Goes through our server, which notes the country and refuses VPNs. */
+export async function signUp(p: { email: string; password: string; username: string; next?: string; /** Invite code of a friend. */ ref?: string | null }): Promise<AuthResult> {
+  if (!getBrowserSupabase()) return { ok: false, error: NOT_CONFIGURED };
+  const r = await postJson<{ needsConfirmation?: boolean }>('/api/account/signup', p);
+  return r.ok ? { ok: true, needsConfirmation: Boolean(r.needsConfirmation) } : { ok: false, error: r.status === 0 ? friendlyAuthError('network') : r.error };
+}
+
 export async function signInWithPassword(email: string, password: string): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { error } = await sb.auth.signInWithPassword({ email, password });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
+  let unconfirmed = false;
+  const r = await withAuth(async (auth) => {
+    const res = await auth.signInWithPassword({ email, password });
+    unconfirmed = /email not confirmed/i.test(res.error?.message ?? '');
+    return res;
+  });
+  return !r.ok && unconfirmed ? { ...r, unconfirmed: true } : r;
 }
 
-export async function sendPasswordReset(email: string): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: callbackUrl('/account/reset') });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
-}
+/** Sends the sign-up confirmation email again. */
+export const resendConfirmation = (email: string, next?: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.resend({ type: 'signup', email, options: { emailRedirectTo: callbackUrl(next) } }));
 
-export async function updatePassword(password: string): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: 'Accounts are not configured on this server.' };
-  const { error } = await sb.auth.updateUser({ password });
-  return error ? { ok: false, error: friendlyAuthError(error.message) } : { ok: true };
-}
+export const sendPasswordReset = (email: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.resetPasswordForEmail(email, { redirectTo: callbackUrl('/account/reset') }));
+
+export const updatePassword = (password: string): Promise<AuthResult> =>
+  withAuth((auth) => auth.updateUser({ password }));
 
 /** Current access token (sent to the game server to identify the player). */
 export async function getAccessToken(): Promise<string | null> {

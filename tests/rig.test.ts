@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { GUARD } from '@/game/anim/authored';
 import { moveClipTime, sampleClip, strikeWeight } from '@/game/anim/clips';
 import { getClip } from '@/game/anim/library';
+import { MAGIC_MOVES } from '@/game/combat/magicMoves';
 import { getMove, MOVES, moveTotal } from '@/game/combat/moves';
 import { TUNING } from '@/game/config/tuning';
 import { aimStrike, allStaticPoses, BONES, poseFor, solveRig, type Joints } from '@/game/render/rig';
-import type { ActionState, Fighter, Mode } from '@/game/sim/types';
+import { WEAPON_IDS, type ActionState, type Fighter, type Mode } from '@/game/sim/types';
 import { duelState, P1 } from './helpers';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -22,6 +23,8 @@ function checkJoints(j: Joints, scale: number, label: string) {
   for (const [a, b, len] of pairs) {
     const pa = j[a] as { x: number; y: number };
     const pb = j[b] as { x: number; y: number };
+    // Millions of these: the slow expect() only speaks up when something is wrong.
+    if (Math.abs(dist(pa, pb) - len * s) < 5e-7) continue;
     expect(Number.isFinite(pa.x) && Number.isFinite(pa.y), `${label}: ${a} finite`).toBe(true);
     expect(dist(pa, pb), `${label}: ${a}-${b} length`).toBeCloseTo(len * s, 6);
   }
@@ -47,13 +50,17 @@ describe('stickman rig sanity (no disconnected limbs)', () => {
         }
       }
     }
-    for (const weapon of ['FISTS', 'SHORT_SWORD', 'IRON_BAR'] as const) {
+    for (const weapon of WEAPON_IDS) {
       for (const m of MOVES) {
         for (let t = 0; t < moveTotal(m); t++) {
           Object.assign(f, { weapon, action: 'ATTACK', moveId: m.id, mode: 'GROUND', crouching: false, actionTick: t, actionDuration: 99 });
           checkJoints(solveRig(poseFor(f, t), f.scale, true, 0.9), f.scale, m.id + "/" + weapon + "/" + t);
         }
       }
+    }
+    for (const m of MAGIC_MOVES) for (let t = 0; t < moveTotal(m); t++) {
+      Object.assign(f, { weapon: 'FISTS', action: 'ATTACK', moveId: m.id, actionTick: t });
+      checkJoints(solveRig(poseFor(f, t), f.scale, true, 0.9), f.scale, `${m.id}/${t}`);
     }
     for (const reaction of ['high', 'mid', 'low', 'launch'] as const) {
       Object.assign(f, { action: 'HITSTUN', reaction, actionTick: 3, actionDuration: 20 });

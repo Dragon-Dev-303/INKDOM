@@ -2,14 +2,16 @@
 
 import { useState } from 'react';
 import { COSMETICS, findItem, SLOT_LABELS } from '@/game/config/shop';
+import { paymentState } from '@/lib/admin/paymentState';
 import { MAX_POINT_ADJUST } from '@/lib/admin/rules';
 import { usernameProblem } from '@/lib/usernames';
 import { fmtNum } from '../hub/format';
+import { useNow } from '../hub/hooks';
 import { Chip, Empty, ErrorNote, HubPage, Loading, Panel, RarityChip } from '../hub/ui';
 import { adminPost, type PlayerDetail as Detail } from './api';
 import { PaymentActions } from './PaymentActions';
 import { AuditTable, OnlineMatchTable } from './RecordsTabs';
-import { ConfirmDialog, fmtUsd, fmtWhen, KV, PaymentStatusChip, ResultNote, shortId, useAdminData } from './shared';
+import { ConfirmDialog, CountryTag, fmtUsd, fmtWhen, KV, PaymentStatusChip, ResultNote, shortId, useAdminData } from './shared';
 
 type Dialog =
   | { kind: 'adjust' }
@@ -18,15 +20,18 @@ type Dialog =
   | { kind: 'ban' }
   | { kind: 'unban' }
   | { kind: 'rename' }
+  | { kind: 'mail' }
   | { kind: 'kick' };
 
-const REASON_LABEL: Record<string, string> = { purchase: 'Bought points', spend: 'Bought item', refund: 'Refund', adjust: 'Admin adjustment' };
+const REASON_LABEL: Record<string, string> = { purchase: 'Bought points', spend: 'Bought item', refund: 'Refund', adjust: 'Admin adjustment', reward: 'Reward', team: 'Team' };
 
 export default function PlayerDetail({ id }: { id: string }) {
   const [res, reload] = useAdminData<Detail>(`/api/admin/players/${encodeURIComponent(id)}`);
+  const now = useNow();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [delta, setDelta] = useState('');
+  const [mail, setMail] = useState({ subject: '', body: '' });
   const [grantId, setGrantId] = useState('');
   const [refund, setRefund] = useState(false);
   const [username, setUsername] = useState('');
@@ -36,6 +41,7 @@ export default function PlayerDetail({ id }: { id: string }) {
   if (res.status === 'loading') return <HubPage featureId="admin-player" crumbs={crumbs}><Loading /></HubPage>;
   if (res.status === 'error') return <HubPage featureId="admin-player" crumbs={crumbs}><ErrorNote error={res.error} /></HubPage>;
   const { player: p, owned, payments, ledger, matches, audit, stripeApi } = res.data;
+  const full = res.data.role === 'admin';
   const name = p.username ?? shortId(p.user_id);
   const ownedIds = new Set(owned.map((o) => o.item_id));
   const loadout = Object.values(p.loadout ?? {}).filter(Boolean) as string[];
@@ -59,7 +65,7 @@ export default function PlayerDetail({ id }: { id: string }) {
       featureId="admin-player"
       crumbs={[{ label: 'Admin', href: '/admin?tab=players' }, { label: name }]}
       title={name}
-      lead={<>{p.display_name && p.display_name !== p.username ? `${p.display_name} · ` : ''}{p.email ?? 'no email'} {p.banned_at ? <Chip tone="bad">suspended</Chip> : <Chip tone="good">active</Chip>}</>}
+      lead={<>{p.display_name && p.display_name !== p.username ? `${p.display_name} · ` : ''}{full ? p.email ?? 'no email' : ''} {p.banned_at ? <Chip tone="bad">suspended</Chip> : <Chip tone="good">active</Chip>}</>}
       actions={<button className="btn small" onClick={reload}>Refresh</button>}
     >
       <div className="hub-grid">
@@ -74,19 +80,22 @@ export default function PlayerDetail({ id }: { id: string }) {
           <Panel title="Account" icon="🪪">
             <KV rows={[
               ['User id', <code key="id" className="adm-mono">{p.user_id}</code>],
-              ['Email', <>{p.email ?? '—'} {p.email && <Chip tone={p.email_confirmed ? 'good' : 'warn'}>{p.email_confirmed ? 'confirmed' : 'unconfirmed'}</Chip>}</>],
+              ...(full ? [['Email', <>{p.email ?? '—'} {p.email && <Chip tone={p.email_confirmed ? 'good' : 'warn'}>{p.email_confirmed ? 'confirmed' : 'unconfirmed'}</Chip>}</>] as [string, React.ReactNode]] : []),
               ['Sign-in methods', p.providers.length ? p.providers.join(', ') : '—'],
               ['Username', p.username ?? '—'],
               ['Display name', p.display_name ?? '—'],
+              ['Country', <CountryTag key="c" code={p.country} />],
               ['Joined', fmtWhen(p.created_at)],
               ['Last sign-in', fmtWhen(p.last_sign_in_at)],
-              ['Balance', <strong key="b" className={p.balance < 0 ? 'hub-down' : ''}>◆ {fmtNum(p.balance ?? 0)}</strong>],
+              ['Last visit', fmtWhen(p.seen_at)],
+              ...(full ? [['Balance', <strong key="b" className={(p.balance ?? 0) < 0 ? 'hub-down' : ''}>◆ {fmtNum(p.balance ?? 0)}</strong>] as [string, React.ReactNode]] : []),
             ]} />
           </Panel>
 
           <Panel title="Actions" icon="🛠️">
             <div className="adm-action-list">
-              <button className="btn" onClick={() => { setDelta(''); setDialog({ kind: 'adjust' }); }}>◆ Adjust points</button>
+              {full && <button className="btn" onClick={() => { setDelta(''); setDialog({ kind: 'adjust' }); }}>◆ Adjust points</button>}
+              {full && <button className="btn" onClick={() => { setMail({ subject: '', body: '' }); setDialog({ kind: 'mail' }); }}>📬 Write to the inbox</button>}
               <button className="btn" onClick={() => { setUsername(p.username ?? ''); setDisplayName(p.display_name ?? ''); setDialog({ kind: 'rename' }); }}>✏️ Rename</button>
               <button className="btn" onClick={() => setDialog({ kind: 'kick' })}>👢 Kick from game server</button>
               {p.banned_at
@@ -96,7 +105,7 @@ export default function PlayerDetail({ id }: { id: string }) {
           </Panel>
         </div>
 
-        <Panel title={`Items (${owned.length})`} icon="🎩">
+        {full && <><Panel title={`Items (${owned.length})`} icon="🎩">
           {owned.length === 0 ? <p className="muted small">Owns no items.</p> : (
             <div className="hub-table-wrap">
               <table className="hub-table">
@@ -137,9 +146,9 @@ export default function PlayerDetail({ id }: { id: string }) {
                     <tr key={pay.id}>
                       <td className="small">{fmtWhen(pay.created_at)}</td>
                       <td className="num">{fmtUsd(pay.amount_cents)}</td>
-                      <td className="num">◆ {fmtNum(pay.points)}</td>
+                      <td className="num">◆ {fmtNum(pay.points)}{pay.bonus_points ? ` + ${fmtNum(pay.bonus_points)}` : ''}</td>
                       <td className="hub-hide-sm small">{pay.provider}</td>
-                      <td><PaymentStatusChip status={pay.status} /></td>
+                      <td className="adm-pay-state"><PaymentStatusChip status={pay.status} /><div className="muted small">{paymentState(pay, now).text}</div></td>
                       <td><PaymentActions payment={pay} stripeApi={stripeApi} onDone={(text) => { setResult({ ok: true, text }); reload(); }} /></td>
                     </tr>
                   ))}
@@ -168,7 +177,7 @@ export default function PlayerDetail({ id }: { id: string }) {
               </table>
             </div>
           )}
-        </Panel>
+        </Panel></>}
 
         <Panel title="Online matches (last 20)" icon="⚔️">
           {matches.length === 0 ? <p className="muted small">No online matches.</p> : <OnlineMatchTable rows={matches} />}
@@ -190,6 +199,14 @@ export default function PlayerDetail({ id }: { id: string }) {
             <input id="adm-delta" className="input" inputMode="numeric" value={delta} onChange={(e) => setDelta(e.target.value.trim())} placeholder="500 or -200" />
             {delta && deltaOk && <span className="muted small">New balance: ◆ {fmtNum((p.balance ?? 0) + deltaNum)}</span>}
           </div>
+        </ConfirmDialog>
+      )}
+      {dialog?.kind === 'mail' && (
+        <ConfirmDialog title={`Write to ${name}`} confirmLabel="Send" effect="The message comes from “Stikaboom”. They cannot answer it."
+          onConfirm={async () => { const r = await adminPost('/api/admin/message', { player: p.user_id, ...mail }); if (!r.ok) return r.error; setResult({ ok: true, text: 'Message sent.' }); reload(); return null; }}
+          onClose={() => setDialog(null)}>
+          <div className="field"><label htmlFor="adm-ms">Subject</label><input id="adm-ms" className="input" maxLength={100} value={mail.subject} onChange={(e) => setMail({ ...mail, subject: e.target.value })} /></div>
+          <div className="field"><label htmlFor="adm-mb">Text</label><textarea id="adm-mb" className="input" rows={4} maxLength={2000} value={mail.body} onChange={(e) => setMail({ ...mail, body: e.target.value })} /></div>
         </ConfirmDialog>
       )}
       {dialog?.kind === 'grant' && (

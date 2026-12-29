@@ -1,4 +1,5 @@
 import { BUILD_VERSION } from '../src/game/config/tuning';
+import type { RoomTypeId } from '../src/game/config/rooms';
 import type { ModeId } from '../src/game/modes/types';
 import type { MatchResults } from '../src/game/sim/match';
 import type { Team } from '../src/game/sim/types';
@@ -9,6 +10,8 @@ export interface MatchPlayerRecord { userId: string; name: string; guest: boolea
 export interface MatchRecord {
   roomCode: string;
   mode: ModeId;
+  /** Room type (config/rooms.ts). */
+  room: RoomTypeId;
   /** Index = seat; null = CPU seat. */
   players: (MatchPlayerRecord | null)[];
   results: MatchResults;
@@ -50,6 +53,7 @@ export const supabaseMatchStore: MatchStore = {
     const details = {
       objective: r.results.objective,
       map: r.results.map,
+      room: r.room,
       score: r.results.score,
       teams: r.results.teams,
       players: r.players.map((p, i) => ({

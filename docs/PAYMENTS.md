@@ -1,6 +1,6 @@
 # Payments setup: points, Stripe, crypto and cosmetics
 
-Players sign in, buy **Inkdom Points** and spend them on cosmetic items. Payment methods, in the order the shop shows them:
+Players sign in, buy **Stikaboom Points** and spend them on cosmetic items. Payment methods, in the order the shop shows them:
 
 | Method in the shop | Provider | Covers |
 |---|---|---|
@@ -29,6 +29,7 @@ Run the migrations in order in the Supabase **SQL Editor** (project `stick-empir
 2. `supabase/migrations/20261124010000_points_payments.sql` (profiles, payments, ledger, owned items, wallet functions)
 3. `supabase/migrations/20261126000000_accounts_online.sql` (if not applied yet)
 4. `supabase/migrations/20261208010000_more_payment_providers.sql` (**new:** allows `xsolla`, `paypal`, `bank`; without it those checkouts fail)
+5. All later files in `supabase/migrations/` in date order, up to `20261228000000_meta_game.sql` (teams, world, rewards: [WORLD.md](WORLD.md)) and `20261230000000_first_purchase_bonus.sql` (extra points on the first purchase; the bonus stays off until it is applied)
 
 Then **Project Settings → API keys**: copy the **secret** key (`sb_secret_…`) into `SUPABASE_SECRET_KEY`. Never put it in a `NEXT_PUBLIC_` variable.
 
@@ -40,7 +41,12 @@ Then **Project Settings → API keys**: copy the **secret** key (`sb_secret_…`
 
 **Email magic link:** on by default. Supabase's built-in email sender only sends a few emails per hour. Before real players use it, add your own SMTP server (Authentication → Emails → SMTP, e.g. Resend, Postmark or SendGrid).
 
-**Google:**
+**Links that work on any device (recommended).** With the default emails, a link only signs the player in when it is opened in the same browser that asked for it; elsewhere the game asks them to sign in with their password. To make links work everywhere, change the link address in **Authentication → Emails → Templates**:
+- *Confirm signup*: `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email`
+- *Magic link*: `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=magiclink`
+- *Reset password*: `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=recovery`
+
+**Google** (the button appears by itself once this is on):
 1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID** (Web application).
 2. Authorized redirect URI: `https://yuoumdofbcivewdcuovv.supabase.co/auth/v1/callback`
 3. Supabase → Authentication → Providers → **Google**: paste the Client ID and Secret and enable it.

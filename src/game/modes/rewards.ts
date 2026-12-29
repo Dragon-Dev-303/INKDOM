@@ -16,6 +16,13 @@ export function placementOf(results: MatchResults, team: Team): number {
   return 1 + results.teams.filter((t) => results.score[t] > mine).length;
 }
 
+/** Somebody who joined a running match earns the share of the XP they were there for. */
+export function lateReward(r: Reward, share: number): Reward {
+  if (share >= 0.98 || r.xp <= 0) return r;
+  const xp = Math.round(r.xp * Math.max(0, share));
+  return { ...r, xp, lines: [...r.lines, { label: `Joined late (${Math.round(Math.max(0, share) * 100)} % of the match)`, xp: xp - r.xp }] };
+}
+
 export function computeRewards(
   results: MatchResults, mode: ModeDef, player: number, opts: { online?: boolean; ai?: AiLevel } = {},
 ): Reward {

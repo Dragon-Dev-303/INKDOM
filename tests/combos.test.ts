@@ -5,7 +5,7 @@ import { canUse, neutralStarter } from '@/game/combat/resolver';
 import { BUTTONS } from '@/game/combat/types';
 import { TUNING } from '@/game/config/tuning';
 import { createMatch, stepMatch } from '@/game/sim/match';
-import { EMPTY_INPUT, type GameEvent, type InputFrame, type MatchState, type WeaponId } from '@/game/sim/types';
+import { EMPTY_INPUT, WEAPON_IDS, type GameEvent, type InputFrame, type MatchState, type WeaponId } from '@/game/sim/types';
 import { duelState, input, P1, P2, place, run } from './helpers';
 
 type Step = { t: number; i: Partial<InputFrame> };
@@ -83,9 +83,10 @@ describe('combo strings (T-C01–T-C06)', () => {
     expect(play(solo(), [{ t: 0, i: { jumpPressed: true, up: true } }, K(8)], 30).started).toEqual(['flying_kick']);
   });
 
-  it('chord U+K (same tick or 2 ticks apart) → axe kick; 8 ticks apart → overhand then roundhouse', () => {
-    expect(play(solo(), [{ t: 0, i: { heavyPressed: true, kickPressed: true } }], 50).started).toEqual(['axe_kick']);
-    expect(play(solo(), [H(0), K(2)], 50).started).toEqual(['overhand', 'axe_kick']);
+  it('chord U+K (same tick or 2 ticks apart) → 360 kick, I+O → axe kick; 8 ticks apart → overhand then roundhouse', () => {
+    expect(play(solo(), [{ t: 0, i: { heavyPressed: true, kickPressed: true } }], 50).started).toEqual(['kick_360']);
+    expect(play(solo(), [{ t: 0, i: { weaponPressed: true, specialPressed: true } }], 50).started).toEqual(['axe_kick']);
+    expect(play(solo(), [H(0), K(2)], 50).started).toEqual(['overhand', 'kick_360']);
     expect(play(solo(), [H(0), K(8)], 60).started).toEqual(['overhand', 'roundhouse']);
   });
 
@@ -116,11 +117,11 @@ describe('hit rules (T-C07–T-C11)', () => {
     expect(hitsOn(r2.events, P2(lowVsCrouch).id)[0]?.blocked).toBe(true);
 
     const overVsCrouch = duel();
-    const r3 = play(overVsCrouch, [{ t: 0, i: { heavyPressed: true, kickPressed: true } }], 40, () => input({ block: true, down: true }));
+    const r3 = play(overVsCrouch, [{ t: 0, i: { weaponPressed: true, specialPressed: true } }], 40, () => input({ block: true, down: true }));
     expect(hitsOn(r3.events, P2(overVsCrouch).id)[0]?.blocked).toBe(false);
 
     const overVsStand = duel();
-    const r4 = play(overVsStand, [{ t: 0, i: { heavyPressed: true, kickPressed: true } }], 40, () => input({ block: true }));
+    const r4 = play(overVsStand, [{ t: 0, i: { weaponPressed: true, specialPressed: true } }], 40, () => input({ block: true }));
     expect(hitsOn(r4.events, P2(overVsStand).id)[0]?.blocked).toBe(true);
   });
 
@@ -192,8 +193,11 @@ describe('move database (T-C12)', () => {
       expect(m.frames.startup).toBeGreaterThan(0);
       expect(m.frames.active).toBeGreaterThan(0);
       expect(m.frames.recovery).toBeGreaterThan(0);
-      expect(m.hit.damage).toBeGreaterThan(0);
-      expect(m.hit.yBand[1]).toBeGreaterThan(m.hit.yBand[0]);
+      // The flip over is all movement, and healing hits nobody.
+      if (m.id !== 'flip_over' && !m.heal) {
+        expect(m.hit.damage, m.id).toBeGreaterThan(0);
+        expect(m.hit.yBand[1], m.id).toBeGreaterThan(m.hit.yBand[0]);
+      }
       expect(getClip(m.clip), `${m.id} clip`).not.toBeNull();
       for (const targets of Object.values(m.chains ?? {})) for (const t of targets ?? []) expect(ids.has(t), `${m.id} → ${t}`).toBe(true);
     }
@@ -205,7 +209,7 @@ describe('move database (T-C12)', () => {
   it('every weapon has a neutral move on every button that needs none', () => {
     const s = duelState();
     const f = P1(s);
-    for (const weapon of ['FISTS', 'SHORT_SWORD', 'IRON_BAR'] as const) {
+    for (const weapon of WEAPON_IDS) {
       f.weapon = weapon;
       f.energy = 100;
       for (const b of BUTTONS) {

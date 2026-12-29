@@ -1,19 +1,25 @@
 'use client';
 
-import { useEffect, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { CountUp } from '@/components/fx/CountUp';
+import { fx } from '@/components/fx/fx';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import { levelFor, levelProgress, type Career } from '@/game/career';
+import { getCharacter } from '@/game/config/characters';
 import { OBJECTIVE_INFO } from '@/game/modes/build';
 import type { ModeDef, Reward } from '@/game/modes/types';
 import type { MatchResults } from '@/game/sim/match';
 import { playerLabel, TEAM_COLOR_NAME, TEAM_CSS_VAR, TEAM_SHAPE } from '@/game/sim/teams';
 import type { MatchConfig, Team } from '@/game/sim/types';
 import { BAND_COLOR } from './ModeSelect';
+import FighterFigure from './FighterFigure';
 import css from './modes.module.css';
 
 export interface RewardInfo { reward: Reward; before: Career; after: Career }
 
 function reasonText(r: MatchResults): string {
   if (r.objective === 'TRAINING') return 'Training session complete';
+  if (r.objective === 'STORY') return r.winner ? 'The big boss is beaten. The end… for now.' : 'To be continued…';
   if (r.objective === 'SIEGE') return r.reason === 'CAPTURE' ? 'Flag captured' : 'Building held';
   if (r.reason === 'SCORE') return `${OBJECTIVE_INFO[r.objective].label}: score limit reached`;
   return `${OBJECTIVE_INFO[r.objective].label}: time up`;
@@ -40,6 +46,11 @@ export function headline(r: MatchResults, config: Pick<MatchConfig, 'players' | 
   return { word: `${title} ${r.objective === 'SIEGE' ? 'WIN' : 'WINS'}`, color: TEAM_CSS_VAR[r.winner] };
 }
 
+const fighterName = (config: Pick<MatchConfig, 'players'>, player: number) => {
+  const c = getCharacter(config.players[player]?.character);
+  return c ? ` · ${c.name}` : '';
+};
+
 export function Scoreboard({ results, config, me, names }: {
   results: MatchResults; config: Pick<MatchConfig, 'players' | 'rules'>; me: number | null; names?: readonly (string | null)[];
 }) {
@@ -58,7 +69,7 @@ export function Scoreboard({ results, config, me, names }: {
             <tbody>
               {results.players.filter((p) => p.team === t).map((p) => (
                 <tr key={p.player} className={p.player === me ? css.you : undefined}>
-                  <td>{playerLabel({ config: config as MatchConfig }, p.player, names)}{p.player === me ? ' (you)' : ''}</td>
+                  <td>{playerLabel({ config: config as MatchConfig }, p.player, names)}{p.player === me ? ' (you)' : ''}{fighterName(config, p.player)}</td>
                   <td>{p.kos}</td><td>{p.deaths}</td><td>{p.damage}</td><td>{p.squadKos}</td>
                 </tr>
               ))}
@@ -73,12 +84,22 @@ export function Scoreboard({ results, config, me, names }: {
 export function RewardPanel({ mode, info }: { mode: ModeDef; info: RewardInfo | null }) {
   if (!mode.ranked) return <p className="muted small">Custom battles are unranked: no XP.</p>;
   if (!info) return <p className="muted small">No human player in this battle: no XP.</p>;
+  return <Earned info={info} />;
+}
+
+/** The XP of this battle: the number runs up and the bar grows from where it was. */
+function Earned({ info }: { info: RewardInfo }) {
   const { reward, before, after } = info;
   const lp = levelProgress(after.xp);
+  const old = levelProgress(before.xp);
+  const [grown, setGrown] = useState(false);
+  useEffect(() => { const t = window.setTimeout(() => setGrown(true), 500); return () => window.clearTimeout(t); }, []);
+  const part = (l: { into: number; needed: number }) => Math.round((l.into / l.needed) * 100);
+  const width = grown ? part(lp) : lp.level > old.level ? 0 : part(old);
   const levelUp = levelFor(after.xp) > levelFor(before.xp);
   return (
     <>
-      <div className={css.xpTotal}>+{reward.xp} XP</div>
+      <div className={css.xpTotal}><CountUp value={reward.xp} prefix="+" ms={1300} /> XP</div>
       {levelUp && <div className={css.levelUp}>LEVEL UP · {lp.level}</div>}
       <table className={css.rewardTable}>
         <tbody>
@@ -87,7 +108,7 @@ export function RewardPanel({ mode, info }: { mode: ModeDef; info: RewardInfo | 
       </table>
       <div style={{ marginTop: 12 }}>
         <span className={css.xpLabel}>Level {lp.level} · {lp.into}/{lp.needed} XP to next</span>
-        <div className={css.xpBar}><div className={css.xpFill} style={{ width: `${Math.round((lp.into / lp.needed) * 100)}%` }} /></div>
+        <div className={css.xpBar}><div className={css.xpFill} style={{ width: `${width}%` }} /></div>
       </div>
     </>
   );
@@ -97,23 +118,28 @@ export function RewardPanel({ mode, info }: { mode: ModeDef; info: RewardInfo | 
 export default function ModeResults(props: {
   results: MatchResults; config: MatchConfig; mode: ModeDef; reward: RewardInfo | null; me: number | null;
   session: { played: number; wins: number }; uploadStatus: string;
-  onRematch: () => void; onSwap: (() => void) | null; onModes: () => void; onHome: () => void; onFeedback: () => void; onDownload: (() => void) | null;
+  onRematch: () => void; onSwap: (() => void) | null; onFighters: () => void; onModes: () => void; onHome: () => void; onFeedback: () => void; onDownload: (() => void) | null;
 }) {
   const { results: r, config, mode } = props;
   const h = headline(r, config, props.me);
   const mins = Math.floor(r.durationSeconds / 60);
   const secs = Math.floor(r.durationSeconds % 60);
   const { onModes } = props;
+  const mine = props.me === null ? null : config.players[props.me];
+  const won = !!r.winner && (!mine || mine.team === r.winner);
+  useEffect(() => { if (won) fx.confetti(); }, [won]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onModes(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onModes]);
   return (
-    <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category] } as CSSProperties}>
+    <div className={css.stage} style={{ '--band': BAND_COLOR[mode.category], '--win': h.color } as CSSProperties}>
+      <SceneBackdrop />
       <div className={css.inner}>
         <div className={css.resultHead}>
           <div className={css.kicker}>{mode.title} · {mins}:{String(secs).padStart(2, '0')}</div>
+          {won && <FighterFigure className={css.resultFigure} id={(mine ?? config.players.find((p) => p.team === r.winner))?.character ?? 'commander'} team={r.winner!} animate cheer />}
           <p className={css.resultWord} style={{ color: h.color }}>{h.word}</p>
           <p className={css.resultReason}>{reasonText(r)}{r.objective === 'SIEGE' ? ` · peak capture ${Math.round(r.peakCapture * 100)}%` : ''}</p>
         </div>
@@ -126,10 +152,11 @@ export default function ModeResults(props: {
           </aside>
         </div>
         <div className={css.actions} style={{ justifyContent: 'center' }}>
-          <button className={css.start} onClick={props.onRematch} autoFocus>{r.objective === 'TRAINING' ? 'TRAIN AGAIN' : 'REMATCH'}</button>
+          <button className={css.start} onClick={props.onRematch} autoFocus>{r.objective === 'TRAINING' ? 'TRAIN AGAIN' : r.objective === 'STORY' ? 'PLAY AGAIN' : 'REMATCH'}</button>
           {props.onSwap && <button className="btn" onClick={props.onSwap}>SWAP SIDES</button>}
+          <button className="btn" onClick={props.onFighters}>{r.objective === 'STORY' ? 'ALL STORIES' : 'CHANGE FIGHTERS'}</button>
           <button className="btn" onClick={props.onModes}>CHANGE MODE</button>
-          <button className="btn" onClick={props.onHome}>HUB</button>
+          <button className="btn" onClick={props.onHome}>LOBBY</button>
         </div>
         <div className="row">
           <button className="link" onClick={props.onFeedback}>Give feedback</button>

@@ -42,11 +42,11 @@ const bossesOf = (s: MatchState, team: Team) => s.fighters.filter((f) => f.isBos
 
 // ---------------------------------------------------------------- registry (T-R*)
 describe('mode registry (T-R1, T-R2)', () => {
-  it('has 11 modes in 3 categories; every default is valid and every listed map is compatible', () => {
-    expect(MODES).toHaveLength(11);
+  it('has 16 modes in 4 categories; every default is valid and every listed map is compatible', () => {
+    expect(MODES).toHaveLength(16);
     const cats = modesByCategory();
-    expect(cats.map((c) => c.category)).toEqual(['QUICK', 'STRATEGIC', 'PRACTICE']);
-    expect(cats.map((c) => c.modes.length)).toEqual([4, 4, 3]);
+    expect(cats.map((c) => c.category)).toEqual(['STORY', 'QUICK', 'STRATEGIC', 'PRACTICE']);
+    expect(cats.map((c) => c.modes.length)).toEqual([1, 6, 6, 3]);
     for (const mode of MODES) {
       const c = defaultChoices(mode);
       expect(validateChoices(mode, c), mode.id).toEqual([]);
@@ -352,6 +352,7 @@ describe('renderer smoke for every mode and battlefield (T-V1)', () => {
       set(target, prop: string, value) { target[prop] = value; return true; },
     });
     const canvas = { width: 0, height: 0, getContext: () => ctx, getBoundingClientRect: () => ({ width: 1366, height: 768 }) } as unknown as HTMLCanvasElement;
+    (globalThis as unknown as { document: unknown }).document = { createElement: () => canvas };
     for (const mode of MODES) {
       for (const objective of mode.objectives) {
         const c0 = normalizeChoices(mode, { objective }, 99);

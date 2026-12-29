@@ -5,9 +5,13 @@ import { levelProgress, type Career } from '@/game/career';
 import { fmtDuration, OBJECTIVE_INFO } from '@/game/modes/build';
 import { modesByCategory } from '@/game/modes/registry';
 import type { ModeCategory, ModeDef, ModeId } from '@/game/modes/types';
+import { HighlightBadge, useHighlights } from '@/components/Highlight';
+import ModeArt from '@/components/fx/ModeArt';
+import SceneBackdrop from '@/components/fx/SceneBackdrop';
 import css from './modes.module.css';
 
 export const BAND_COLOR: Record<ModeCategory, string> = {
+  STORY: 'var(--amber)',
   QUICK: 'var(--attacker)',
   STRATEGIC: 'var(--defender)',
   PRACTICE: 'var(--accent)',
@@ -15,11 +19,12 @@ export const BAND_COLOR: Record<ModeCategory, string> = {
 
 /** "1v1", "2v2 + 2 bots each", … */
 export function layoutLabel(m: ModeDef): string {
+  if (m.id === 'story') return '20 stories';
   if (m.id === 'training') return 'Solo vs dummies';
   if (m.id === 'vs-ai') return 'You vs CPU';
-  if (m.id === 'custom') return 'Up to 12 bosses';
+  if (m.id === 'custom') return 'Up to 32 players';
   const per = m.slotsPerTeam[0];
-  const base = m.teamCounts[0] === 4 ? `${m.teamCounts[0]}-way FFA` : `${per}v${per}`;
+  const base = m.teamCounts[0] === 4 ? `${m.teamCounts[0]}-way FFA` : m.slotsPerTeam.length > 1 ? `${per}v${per} to ${m.slotsPerTeam.at(-1)}v${m.slotsPerTeam.at(-1)}` : `${per}v${per}`;
   const bots = Math.max(...m.bots);
   return bots ? `${base} + ${m.bots.length > 1 ? `0–${bots}` : bots} bot${bots === 1 ? '' : 's'} each` : base;
 }
@@ -39,14 +44,17 @@ export function CareerStrip({ career }: { career: Career }) {
 }
 
 /** Arrow-key navigation over a grid of cards (rows detected from layout). */
-function useCardGrid(onBack: () => void) {
+export function useCardGrid(onBack: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  // Kept in a ref so a re-render of the parent does not move the focus back to the first card.
+  const back = useRef(onBack);
+  useEffect(() => { back.current = onBack; });
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    root.querySelector<HTMLElement>('[data-card]')?.focus();
+    (root.querySelector<HTMLElement>('[data-card][aria-pressed="true"]') ?? root.querySelector<HTMLElement>('[data-card]'))?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onBack(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); back.current(); return; }
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
       const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-card]'));
       const i = cards.indexOf(document.activeElement as HTMLElement);
@@ -70,26 +78,28 @@ function useCardGrid(onBack: () => void) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onBack]);
+  }, []);
   return ref;
 }
 
 /** Game mode selection (INKDOM_Game_Modes_Plan.md §6). */
 export default function ModeSelect({ career, onPick, onBack }: { career: Career; onPick: (id: ModeId) => void; onBack: () => void }) {
   const ref = useCardGrid(onBack);
+  const marks = useHighlights();
   return (
     <div className={css.stage}>
+      <SceneBackdrop />
       <div className={css.inner} ref={ref}>
         <header className={css.header}>
-          <button className={css.back} onClick={onBack}>← HUB</button>
-          <span className={css.wordmark}><span className={css.atk}>INK</span><span className={css.def}>DOM</span></span>
+          <button className={css.back} onClick={onBack}>← LOBBY</button>
+          <span className={css.wordmark}><span className={css.atk}>STIKA</span><span className={css.def}>BOOM</span></span>
           <span className={css.spacer} />
           <CareerStrip career={career} />
         </header>
         <section className={css.hero}>
           <div className={css.kicker}>Choose your battle</div>
           <h1 className={css.heroTitle}>Game Modes</h1>
-          <p className={css.heroSub}>Same fighters, same combos, eleven ways to fight. Pick a mode, set the battlefield, and take it.</p>
+          <p className={css.heroSub}>Same fighters, same combos, fifteen ways to fight and twenty stories. Pick a mode, set the battlefield, and take it.</p>
         </section>
         {modesByCategory().map((band, bi) => (
           <section key={band.category} className={css.band} style={{ '--band': BAND_COLOR[band.category] } as CSSProperties} aria-labelledby={`band-${band.category}`}>
@@ -111,8 +121,9 @@ export default function ModeSelect({ career, onPick, onBack }: { career: Career;
                     onClick={() => onPick(m.id)}
                     aria-label={`${m.title}: ${m.tagline}`}
                   >
-                    <span className={css.glyph} aria-hidden="true">{m.glyph}</span>
+                    <span className={css.scene}><ModeArt scene={m.id} /></span>
                     <span className={css.cardTop}>
+                      <HighlightBadge items={marks} kind="mode" id={m.id} />
                       {m.online ? <span className={`${css.badge} ${css.badgeOnline}`}>Online{m.online.quick ? '' : ' rooms'}</span> : <span className={`${css.badge} ${css.badgeLocal}`}>Local</span>}
                       {!m.ranked && <span className={`${css.badge} ${css.badgeUnranked}`}>Unranked</span>}
                     </span>

@@ -28,6 +28,12 @@ export function withSignedInFlag(next: string): string {
   return `${next}${next.includes('?') ? '&' : '?'}auth=signed-in`;
 }
 
+/** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
+export const callbackHref = (origin: string, next?: string): string => `${origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
+
+/** Shown when a new account, or the first visit with it, comes through a VPN or proxy. */
+export const VPN_MESSAGE = 'Please turn off your VPN or proxy, then try again. We need to see your real country once, when you join.';
+
 /** `/account` link that brings the player back to `next` afterwards (e.g. an invite link). */
 export function accountHref(view: 'signin' | 'signup', next?: string): string {
   const q = new URLSearchParams();
@@ -35,6 +41,41 @@ export function accountHref(view: 'signin' | 'signup', next?: string): string {
   if (next && safeNext(next, '') === next) q.set('next', next);
   const s = q.toString();
   return s ? `/account?${s}` : '/account';
+}
+
+/**
+ * Why an email link could not finish the sign-in:
+ * - `error`: the link is broken, already used or expired;
+ * - `other-browser`: the link itself was fine (the email is confirmed), but it was opened in a
+ *   different browser or device from the one that asked for it, so no session could be started.
+ */
+export type AuthLinkProblem = 'error' | 'other-browser';
+
+/** Supabase error codes meaning "this browser does not hold the secret the link was made with". */
+const OTHER_BROWSER_CODES = new Set(['pkce_code_verifier_not_found', 'bad_code_verifier', 'flow_state_not_found']);
+
+export function authLinkProblem(error: { message?: string; code?: string; name?: string } | null | undefined): AuthLinkProblem {
+  if (!error) return 'error';
+  if (OTHER_BROWSER_CODES.has(error.code ?? '') || error.name === 'AuthPKCECodeVerifierMissingError') return 'other-browser';
+  return /code verifier|code challenge/i.test(error.message ?? '') ? 'other-browser' : 'error';
+}
+
+/** Account-screen address explaining a link problem; keeps the destination (e.g. an invite) for the sign-in that follows. */
+export function authProblemHref(problem: AuthLinkProblem, next: string): string {
+  const q = new URLSearchParams({ auth: problem });
+  if (next !== DEFAULT_AFTER_AUTH) q.set('next', next);
+  return `/account?${q}`;
+}
+
+export function authProblemMessage(problem: AuthLinkProblem, next: string | null): string {
+  if (next === '/account/reset') {
+    return problem === 'other-browser'
+      ? 'Open the reset link in the same browser you asked for it from, or request a new one here.'
+      : 'That reset link has already been used or has expired. Please request a new one.';
+  }
+  return problem === 'other-browser'
+    ? 'Your email is confirmed. The link was opened in a different browser, so please sign in here with your email and password.'
+    : 'That link has already been used or has expired. If you have confirmed your email, just sign in below.';
 }
 
 export function validateSignIn(p: { email: string; password: string }): string | null {
@@ -76,16 +117,22 @@ export function friendlyAuthError(msg: string): string {
   if (m.includes('email not confirmed')) return 'Please confirm your email first (check your inbox).';
   if (m.includes('already registered') || m.includes('already been registered')) return 'An account with this email already exists. Sign in instead.';
   if (m.includes('email address not authorized') || m.includes('email_address_not_authorized')) {
-    return 'We could not send an email to this address yet (the game is in closed testing). Please use Continue with Google, or ask the team to add your email.';
+    return 'We could not send an email to this address yet (the game is in closed testing). Please ask the team to add your email.';
   }
-  if (m.includes('email rate limit')) return 'Too many sign-up emails were sent in the last hour. Please try again later or use Continue with Google.';
+  if (m.includes('email rate limit')) return 'Too many sign-up emails were sent in the last hour. Please try again later.';
   if (m.includes('rate limit') || m.includes('too many')) return 'Too many attempts. Please wait a minute and try again.';
   if (m.includes('signups not allowed') || m.includes('signup is disabled')) return 'New accounts are switched off right now. Please try again later.';
+  if (m.includes('sending') && m.includes('email')) return 'The email could not be sent. Please try again in a few minutes.';
+  if (m.includes('is invalid') && m.includes('email')) return 'That email address was not accepted. Please check it, or use another one.';
+  if (m.includes('should be different from the old')) return 'The new password must be different from your current one.';
+  if (m.includes('provider is not enabled')) return 'Google sign-in is not available right now. Please use your email.';
+  if (m.includes('session missing') || m.includes('session_not_found')) return 'Your session has ended. Please sign in again.';
   if (m.includes('fetch') || m.includes('network')) return 'Could not reach the sign-in service. Check your connection and try again.';
   return msg;
 }
 
-export type AuthResult = { ok: true; needsConfirmation?: boolean } | { ok: false; error: string };
+/** `unconfirmed`: the password was right but the email still has to be confirmed (offer to resend the link). */
+export type AuthResult = { ok: true; needsConfirmation?: boolean } | { ok: false; error: string; unconfirmed?: true };
 
 /** Shape of `supabase.auth.signUp` we depend on. */
 export interface SignUpResponse {

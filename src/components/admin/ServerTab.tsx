@@ -2,24 +2,29 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { NOTICE_MAX, UUID_RE } from '@/lib/admin/rules';
+import { NOTICE_MAX, UUID_RE, type StaffRole } from '@/lib/admin/rules';
 import { Chip, Empty, ErrorNote, Loading, Panel, Stat } from '../hub/ui';
 import { adminPost, type ServerState } from './api';
 import { ConfirmDialog, fmtSince, fmtSpan, ResultNote, useAdminData } from './shared';
 import { getMode } from '@/game/modes/registry';
+import { MAPS } from '@/game/level/maps';
 import type { Team } from '@/game/sim/types';
+import { RoomTypeTag } from '../modes/RoomTypePicker';
 
 const TEAM_TAG: Record<Team, string> = { ATTACKER: 'ATK', DEFENDER: 'DEF', EMERALD: 'GRN', AMBER: 'GLD' };
 
 type Pending =
   | { kind: 'close'; code: string }
+  | { kind: 'end'; code: string }
+  | { kind: 'message'; code?: string; userId?: string; name: string }
   | { kind: 'kick'; userId: string; name: string }
   | { kind: 'broadcast'; message: string; level: 'info' | 'warn' }
   | { kind: 'maintenance'; enabled: boolean; message: string };
 
 const PHASE_TONE = { LOBBY: 'info', PLAYING: 'good', ENDED: 'neutral' } as const;
 
-export default function ServerTab() {
+export default function ServerTab({ role }: { role: StaffRole }) {
+  const full = role === 'admin';
   const [res, reload] = useAdminData<ServerState>('/api/admin/server');
   const [auto, setAuto] = useState(true);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -27,6 +32,7 @@ export default function ServerTab() {
   const [message, setMessage] = useState('');
   const [level, setLevel] = useState<'info' | 'warn'>('info');
   const [mMessage, setMMessage] = useState('');
+  const [direct, setDirect] = useState('');
 
   useEffect(() => {
     if (!auto) return;
@@ -76,7 +82,7 @@ export default function ServerTab() {
         {s.base && <p className="muted small">Endpoint: <code>{s.base}</code></p>}
       </Panel>
 
-      <div className="hub-grid hub-grid-2">
+      {full && <div className="hub-grid hub-grid-2">
         <Panel title="Maintenance mode" icon="🚧">
           <p className="small">
             Status: {s.maintenance.enabled ? <Chip tone="warn">ON for {fmtSince(s.maintenance.since ?? s.now, s.now)}</Chip> : <Chip tone="good">off</Chip>}
@@ -108,7 +114,7 @@ export default function ServerTab() {
             <button className="btn primary" disabled={!message.trim()} onClick={() => setPending({ kind: 'broadcast', message: message.trim(), level })}>Send</button>
           </div>
         </Panel>
-      </div>
+      </div>}
 
       <Panel title={`Rooms (${s.rooms.length})`} icon="🚪">
         {s.rooms.length === 0 ? <Empty title="No rooms open" /> : (
@@ -118,7 +124,10 @@ export default function ServerTab() {
               <tbody>
                 {s.rooms.map((r) => (
                   <tr key={r.code}>
-                    <td><code>{r.code}</code> {r.quick && <Chip>quick</Chip>} <span className="small muted">{getMode(r.mode)?.title ?? r.mode}</span></td>
+                    <td><code>{r.code}</code> {r.quick && <Chip>quick</Chip>} <RoomTypeTag id={r.settings.room} />
+                      <div className="small">{r.name}</div>
+                      <div className="small muted">{getMode(r.mode)?.title ?? r.mode} · {MAPS[r.settings.map as keyof typeof MAPS]?.name ?? r.settings.map}
+                        {r.score && r.phase === 'PLAYING' && <> · score {[...new Set(r.seatTeams)].map((t) => r.score?.[t] ?? 0).join(' : ')}</>}</div></td>
                     <td><Chip tone={PHASE_TONE[r.phase]}>{r.phase}</Chip></td>
                     <td>
                       {r.seats.map((seat, i) => seat ? (
@@ -131,7 +140,13 @@ export default function ServerTab() {
                     </td>
                     <td className="num">{r.timeLeftSeconds === null ? '—' : `${Math.floor(r.timeLeftSeconds / 60)}:${String(r.timeLeftSeconds % 60).padStart(2, '0')}`}</td>
                     <td className="num">{fmtSince(r.createdAt, s.now)}</td>
-                    <td><button className="btn small adm-danger" onClick={() => setPending({ kind: 'close', code: r.code })}>Close</button></td>
+                    <td>
+                      <div className="hub-row adm-actions">
+                        <button className="btn small" onClick={() => { setDirect(''); setPending({ kind: 'message', code: r.code, name: `room ${r.code}` }); }}>Message</button>
+                        {full && r.phase === 'PLAYING' && <button className="btn small" onClick={() => setPending({ kind: 'end', code: r.code })}>End match</button>}
+                        <button className="btn small adm-danger" onClick={() => setPending({ kind: 'close', code: r.code })}>Close</button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -151,7 +166,12 @@ export default function ServerTab() {
                     <td>{UUID_RE.test(c.userId) ? <Link href={`/admin/players/${c.userId}`}>{c.name}</Link> : c.name} {c.guest && <Chip>guest</Chip>}</td>
                     <td>{c.room ? <code>{c.room}</code> : s.queue.some((q) => q.userId === c.userId) ? <Chip tone="info">queued</Chip> : <span className="muted">menu</span>}</td>
                     <td className="num">{fmtSince(c.connectedAt, s.now)}</td>
-                    <td><button className="btn small" onClick={() => setPending({ kind: 'kick', userId: c.userId, name: c.name })}>Kick</button></td>
+                    <td>
+                      <div className="hub-row adm-actions">
+                        <button className="btn small" onClick={() => { setDirect(''); setPending({ kind: 'message', userId: c.userId, name: c.name }); }}>Message</button>
+                        <button className="btn small" onClick={() => setPending({ kind: 'kick', userId: c.userId, name: c.name })}>Kick</button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -165,6 +185,25 @@ export default function ServerTab() {
           effect="Both players are sent back to the menu. A match in progress ends without a result being saved."
           onConfirm={() => run({ action: 'close_room', code: pending.code }, () => `Room ${pending.code} closed.`)}
           onClose={() => setPending(null)} />
+      )}
+      {pending?.kind === 'end' && (
+        <ConfirmDialog title={`End the match in ${pending.code} now?`} danger confirmLabel="End match"
+          effect="The match stops as if the time had run out: whoever leads wins, the result is saved and players get their XP."
+          onConfirm={() => run({ action: 'end_match', code: pending.code }, () => `The match in ${pending.code} was ended.`)}
+          onClose={() => setPending(null)} />
+      )}
+      {pending?.kind === 'message' && (
+        <ConfirmDialog title={`Message to ${pending.name}`} confirmLabel="Send"
+          effect="Shown to them as a notice, also during a match."
+          onConfirm={async () => (direct.trim()
+            ? run({ action: 'message', code: pending.code, userId: pending.userId, message: direct.trim(), level: 'info' }, (d) => `Delivered to ${String(d.delivered ?? 0)} player(s).`)
+            : 'Write a message first.')}
+          onClose={() => setPending(null)}>
+          <div className="field">
+            <label htmlFor="adm-direct">Message</label>
+            <textarea id="adm-direct" className="input" rows={3} maxLength={NOTICE_MAX} value={direct} onChange={(e) => setDirect(e.target.value)} />
+          </div>
+        </ConfirmDialog>
       )}
       {pending?.kind === 'kick' && (
         <ConfirmDialog title={`Kick ${pending.name}?`} danger confirmLabel="Kick"

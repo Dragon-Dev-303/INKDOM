@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AdminUser } from './access';
 
-export type AuditTarget = 'player' | 'payment' | 'room' | 'server';
+export type AuditTarget = 'player' | 'payment' | 'room' | 'server' | 'team' | 'world' | 'event' | 'shop' | 'report';
 
 /**
  * Append one row to admin_audit. Every state-changing admin action calls this after it

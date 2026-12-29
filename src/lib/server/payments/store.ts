@@ -7,10 +7,10 @@ const COLUMNS = 'id,user_id,provider,provider_ref,provider_payment_intent,pack_i
 export class SupabasePaymentStore implements PaymentStore {
   constructor(private db: SupabaseClient) {}
 
-  async createPending(p: { userId: string; provider: Provider; packId: string; points: number; amountCents: number; currency: string }): Promise<PaymentRow> {
+  async createPending(p: { userId: string; provider: Provider; packId: string; points: number; amountCents: number; currency: string; /** Promised extra points on a first purchase, in %. */ firstBonusPct?: number }): Promise<PaymentRow> {
     const { data, error } = await this.db
       .from('payments')
-      .insert({ user_id: p.userId, provider: p.provider, pack_id: p.packId, points: p.points, amount_cents: p.amountCents, currency: p.currency })
+      .insert({ user_id: p.userId, provider: p.provider, pack_id: p.packId, points: p.points, amount_cents: p.amountCents, currency: p.currency, ...(p.firstBonusPct ? { first_bonus_pct: p.firstBonusPct } : {}) })
       .select(COLUMNS)
       .single();
     if (error) throw new Error(`createPending: ${error.message}`);

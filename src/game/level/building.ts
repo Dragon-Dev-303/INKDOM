@@ -1,4 +1,8 @@
+import { TUNING } from '../config/tuning';
 import type { AABB, FloorId, Team, Vec2 } from '../sim/types';
+import { furnish } from './furnish';
+import { withRopes } from './ropes';
+import { withSlabs } from './slabs';
 export type { Team };
 
 /**
@@ -18,7 +22,17 @@ export interface FloorDef {
 }
 
 export interface StairDef { id: string; foot: Vec2; top: Vec2; footFloor: FloorId; topFloor: FloorId }
-export interface LadderDef { id: string; x: number; y0: number; y1: number; topExit: Vec2; bottomFloor: FloorId; topFloor: FloorId }
+export interface LadderDef {
+  id: string; x: number; y0: number; y1: number; topExit: Vec2; bottomFloor: FloorId; topFloor: FloorId;
+  /** Inside the building, through a hatch: bosses and Special Forces only. */
+  inside?: boolean;
+  /** Drawn as a rope instead of a ladder. */
+  rope?: boolean;
+  /** Hanging beams of this breakable floor piece (index into level.slabs): only there once it is broken. */
+  slab?: number;
+  /** Free-standing: grab it at any height, let go sideways. */
+  free?: boolean;
+}
 
 export type NavEdgeType = 'walk' | 'stair' | 'ladder' | 'drop';
 export interface NavNode { id: string; name: string; x: number; y: number; floor: FloorId }
@@ -33,8 +47,42 @@ export interface NavEdge {
   dir?: 1 | -1;
 }
 
+/** A piece of floor that can be broken open (level/slabs.ts). `floor` = the floor it belongs to. */
+export interface SlabDef { floor: FloorId; rect: AABB }
+
+/** A door that closes the way from floor `from` (-1 = street) to `to` in a siege (sim/siege.ts). */
+export interface GateDef {
+  id: string;
+  name: string;
+  rect: AABB;
+  from: FloorId | -1;
+  to: FloorId;
+  /** Direction attackers go through it. */
+  dir: 1 | -1;
+  hp: number;
+}
+
+/** A gun on a stand that a player of `team` can man. */
+export interface MountDef { name: string; team: Team; x: number; floor: FloorId; dir: 1 | -1 }
+
 /** A territory control point (INKDOM_Game_Modes_Plan.md §4.4). */
 export interface ZoneDef { id: string; name: string; rect: AABB; floor: FloorId }
+
+/** Colours of a building; anything not set uses the renderer's defaults. */
+export interface LevelTheme { interior: string; wall: string; slab: string; pocket: string; pocketLine: string; glass: string; accent: string }
+
+export type DecorKind =
+  // Home
+  | 'sofa' | 'armchair' | 'coffeeTable' | 'tv' | 'bookcase' | 'dining' | 'chair' | 'kitchen' | 'fridge' | 'bed' | 'nightstand' | 'wardrobe'
+  | 'dresser' | 'bath' | 'toilet' | 'washbasin' | 'plant' | 'lamp' | 'piano' | 'fireplace'
+  // Work and storage
+  | 'desk' | 'waterCooler' | 'vending' | 'server' | 'crate' | 'boxes' | 'barrel' | 'shelf' | 'workbench'
+  // Castle
+  | 'pillar' | 'armor' | 'feast' | 'throne' | 'chest'
+  // On the wall or ceiling
+  | 'painting' | 'mirror' | 'wallShelf' | 'clock' | 'banner' | 'torch' | 'lampHang' | 'chandelier';
+/** Furniture drawn behind the fighters (never collides). y = its floor. */
+export interface DecorDef { kind: DecorKind; x: number; y: number }
 
 export interface LevelDef {
   id: string;
@@ -49,6 +97,22 @@ export interface LevelDef {
   openings: AABB[];
   doors: { id: string; rect: AABB }[];
   windows: AABB[];
+  /** Closed-off ground: whoever is knocked down here is out (credited to the last hitter). */
+  pit?: AABB;
+  /** Glass windows in the back wall (drawn behind the fighters). */
+  panes?: { floor: FloorId; rect: AABB }[];
+  /** Siege doors from the street up to the roof. */
+  gates?: GateDef[];
+  /** Siege: x where defenders stand guard on each floor. */
+  garrison?: readonly number[];
+  /** Breakable pieces of floor. */
+  slabs?: SlabDef[];
+  /** Thin platforms: jump up through them, stand on top, drop through with down + jump. */
+  platforms?: AABB[];
+  /** Mounted guns (sim/mounts.ts): each looks along `dir` and belongs to one team. */
+  guns?: MountDef[];
+  /** No storeys: floors are just the heights one can stand at, and there is no way-finding for bots. */
+  freeform?: boolean;
   pockets: AABB[];
   housing?: AABB;
   nav: { nodes: NavNode[]; edges: NavEdge[] };
@@ -70,20 +134,34 @@ export interface LevelDef {
   skyline?: readonly (readonly [number, number])[];
   /** World x where floor labels are drawn; omitted = no labels. */
   labelX?: number;
+  /** Built for sieges only (not offered in other modes). */
+  siegeOnly?: boolean;
+  /** Suggested siege length in seconds. */
+  siegeSeconds?: number;
+  theme?: LevelTheme;
+  decor?: DecorDef[];
 }
 
 const box = (x0: number, y0: number, x1: number, y1: number): AABB => ({ x0, y0, x1, y1 });
 
 const pockets = [box(20, 3.7, 24, 8), box(0, 7.7, 4, 12), box(20, 11.7, 24, 16)];
 const housingMass = box(0, 15.7, 4, 19.3);
+const panes = [
+  { floor: 0, rect: box(4, 1.3, 6.4, 3.0) }, { floor: 0, rect: box(10, 1.3, 12.4, 3.0) },
+  { floor: 1, rect: box(9, 5.3, 11.4, 7.0) }, { floor: 1, rect: box(13, 5.3, 15.4, 7.0) },
+  { floor: 2, rect: box(9, 9.3, 11.4, 11.0) }, { floor: 2, rect: box(13, 9.3, 15.4, 11.0) },
+  { floor: 3, rect: box(9, 13.3, 11.4, 15.0) }, { floor: 3, rect: box(13, 13.3, 15.4, 15.0) },
+];
+const windowsOf = (floor: FloorId) => panes.filter((p) => p.floor === floor).map((p) => p.rect);
 
-export const BUILDING: LevelDef = {
+export const BUILDING: LevelDef = withSlabs(withRopes({
   id: 'tower',
   name: 'The Tower',
-  blurb: 'Four floors, a roof flag, one switchback staircase and an outside ladder.',
+  blurb: 'Four floors, a roof flag, a rope or ladder on every floor.',
   bounds: box(-12, -1, 26, 21),
   camera: box(-12, -1, 26, 20.2),
   building: box(0, 0, 24, 16),
+  pit: box(24.4, -1, 26, 1.5),
   solids: [
     box(-12.4, -1, 26.4, 0),          // ground / street
     box(-12.4, -1, -12, 30),          // world wall left
@@ -120,6 +198,15 @@ export const BUILDING: LevelDef = {
     { id: 'D2', rect: box(9.4, 16, 9.8, 18.6) },
   ],
   windows: [box(-0.4, 4, 0, 6.4)],
+  panes,
+  gates: [
+    { id: 'G1', name: 'Front door', rect: box(-0.4, 0, 0, 2.6), from: -1, to: 0, dir: 1, hp: TUNING.doors.hp[0] },
+    { id: 'G2', name: 'F1 door', rect: box(16.95, 0, 17.3, 2.6), from: 0, to: 1, dir: 1, hp: TUNING.doors.hp[1] },
+    { id: 'G3', name: 'F2 door', rect: box(6.7, 4, 7.05, 6.6), from: 1, to: 2, dir: -1, hp: TUNING.doors.hp[2] },
+    { id: 'G4', name: 'F3 door', rect: box(16.95, 8, 17.3, 10.6), from: 2, to: 3, dir: 1, hp: TUNING.doors.hp[3] },
+    { id: 'G5', name: 'F4 door', rect: box(6.7, 12, 7.05, 14.6), from: 3, to: 4, dir: -1, hp: TUNING.doors.hp[4] },
+  ],
+  garrison: [12, 11, 13, 11, 17],
   pockets,
   housing: box(0, 16, 9.8, 19.3),
   nav: {
@@ -189,12 +276,34 @@ export const BUILDING: LevelDef = {
   },
   skyline: [[-12, 6], [-9.5, 9], [-7, 5], [-5, 11], [-2.5, 7], [25, 8], [27, 12]],
   labelX: 24.7,
-};
+  siegeSeconds: 300,
+  // A family home: living room, kitchen, bedroom, study.
+  decor: [
+    ...furnish({ floor: ['bookcase', 'sofa', 'tv', 'coffeeTable', 'armchair', 'plant'], wall: ['painting', 'clock'], corner: 'boxes' }, 0, 1, 15.8, windowsOf(0), 22.2),
+    ...furnish({ floor: ['kitchen', 'dining', 'chair'], wall: ['wallShelf'], corner: 'fridge' }, 4, 8.4, 15.9, windowsOf(1), 2.2),
+    ...furnish({ floor: ['bed', 'nightstand', 'armchair', 'dresser', 'plant'], wall: ['painting'], corner: 'wardrobe' }, 8, 8.7, 15.8, windowsOf(2), 22.2),
+    ...furnish({ floor: ['desk', 'piano', 'lamp', 'plant'], wall: ['painting'], corner: 'bookcase' }, 12, 8.4, 15.6, windowsOf(3), 2.2),
+  ],
+}, 1.3)); // ropes near the stairs: the staggered floors need the middle for their weak pieces
 
 export const floorY = (level: LevelDef, floor: FloorId): number => level.floors[floor].y;
 
+/** Height of the first surface at or below a point (free-form maps). */
+export function surfaceBelow(level: LevelDef, x: number, y: number): number {
+  let best = 0;
+  for (const s of [...level.solids.slice(3), ...(level.platforms ?? [])]) if (x >= s.x0 && x <= s.x1 && s.y1 <= y + 0.1 && s.y1 > best) best = s.y1;
+  return best;
+}
+
+/** The top floor: the roof of a siege building. */
+export const topFloor = (level: LevelDef): FloorId => level.floors.length - 1;
+
 /** Floor index for a grounded y position. */
-export function floorFromY(y: number): FloorId {
-  const f = Math.round(y / 4);
-  return Math.max(0, Math.min(4, f)) as FloorId;
+export function floorFromY(level: LevelDef, y: number): FloorId {
+  if (level.freeform) {
+    let k = 0;
+    level.floors.forEach((f, i) => { if (f.y <= y + 0.1) k = i; });
+    return k;
+  }
+  return Math.max(0, Math.min(topFloor(level), Math.round(y / 4)));
 }

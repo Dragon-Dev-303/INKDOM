@@ -3,14 +3,20 @@ services:
   - type: web
     name: inkdom-game
     runtime: docker
+    # The live site is built from this branch too: both must run the same version.
+    branch: dev
     dockerfilePath: ./server/Dockerfile
-    plan: starter
+    # Free, but it sleeps after 15 quiet minutes and the next player waits about a minute. "starter" never sleeps (about $7 a month).
+    plan: free
+    # Cannot be changed later: choose the place nearest to most players before the first deploy.
+    region: virginia
     healthCheckPath: /healthz
     envVars:
       - key: ALLOWED_ORIGINS
-        sync: false
+        value: https://inkdom-2d.vercel.app
       - key: SUPABASE_URL
-        sync: false
+        value: https://zkmvaebkwliotprimgow.supabase.co
+      # Render asks for these two. Never write them into this file.
       - key: SUPABASE_SECRET_KEY
         sync: false
       # Enables the /admin API used by the web admin panel (same value as on the web app).

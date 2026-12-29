@@ -111,3 +111,22 @@ export function resolveLoadout(l: Loadout | null | undefined): ResolvedCosmetics
     trail: trail?.slot === 'trail' ? trail.style : null,
   };
 }
+
+// ---------------- Prices set in the admin panel (`game_settings` key "catalog") ----------------
+
+export interface Catalog { prices: Record<string, number>; /** Not for sale at the moment; owners keep and use them. */ hidden: string[] }
+export const PRICE_MAX = 100_000;
+export const NORMAL_CATALOG: Readonly<Catalog> = Object.freeze({ prices: {}, hidden: [] });
+export const isPrice = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= PRICE_MAX;
+
+/** Known items and valid prices only; what is normal anyway is left out. */
+export function cleanCatalog(v: unknown): Catalog {
+  const o = (v ?? {}) as { prices?: Record<string, unknown>; hidden?: unknown };
+  const prices: Record<string, number> = {};
+  for (const c of COSMETICS) {
+    const p = o.prices && typeof o.prices === 'object' && Object.hasOwn(o.prices, c.id) ? o.prices[c.id] : undefined;
+    if (isPrice(p) && p !== c.price) prices[c.id] = p;
+  }
+  return { prices, hidden: COSMETICS.map((c) => c.id).filter((id) => Array.isArray(o.hidden) && o.hidden.includes(id)) };
+}
+export const priceOf = (item: CosmeticItem, catalog: Catalog = NORMAL_CATALOG): number => catalog.prices[item.id] ?? item.price;

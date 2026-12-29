@@ -1,6 +1,6 @@
-# Inkdom (Beta MVP)
+# Stikaboom (Beta MVP)
 
-A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a 4-floor building. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
+A local two-player stickman building siege that runs in the browser. Two human bosses, each leading 3 AI soldiers, fight floor by floor through a building (six to choose from, 3 to 8 floors). Every floor is closed by a door: attackers smash the front door, and each inner door unlocks only when every defender on that floor is down. The **attacker** wins by holding the rooftop flag zone uncontested for 8 seconds. The **defender** wins by stopping that until the 5:00 timer runs out.
 
 Built to the brief `Stick_Empire_Low_Cost_Beta_MVP_Plan.docx` and the detailed plan `Stick_Empire_Beta_Completion_Plan.md` (the game was called Stick Empire then; both documents are kept outside this repository).
 
@@ -48,6 +48,30 @@ The game works fully without Supabase. Only saving match stats and feedback need
 | Block (hold) | R | Num0 (or I) |
 | Squad command FOLLOW → HOLD → ATTACK | Q | Num Enter (or P) |
 | Pause / Mute | Esc / M | Esc / M |
+
+**Attacks.** Every weapon and gun has at least five attacks: plain, forward, down, in the air and heavy (`src/game/combat/armedMoves.ts`, table in [docs/CONTROLS.md](docs/CONTROLS.md)). `npx tsx scripts/weapon-balance.ts 8 1` measures them.
+
+**Movement.** Poses and timing: `src/game/anim/` (stances and strikes in `authored.ts` and `armed.ts`, idle rhythm in `idle.ts`); planted feet: `render/footwork.ts`; comic reactions: `render/reactions.ts`.
+
+**Weapons.** Six melee weapons (sword, iron bar, baseball bat, sledgehammer, spear, frying pan) and five guns (pistol, SMG, shotgun, sniper rifle, rocket launcher), all on the weapon button. Bullets are ducked by crouching, blocked by guarding and stopped by closed doors; an empty gun is a club until it reloads by itself. Items: `src/game/config/weapons.ts`; strikes and shots: `src/game/combat/moves.ts`; bullets: `src/game/sim/shots.ts`.
+
+**Changing gear.** Every player can change fighting method, weapon or gun, or go bare-handed, at any time in a battle: C (solo and online), 2 (player 1) or Num . (player 2). Rules: `src/game/sim/gear.ts`.
+
+**Room types.** Ten special rooms (Fight Club, Moon, Ice, Blackout, Titans…) with their own rules and scenery: `src/game/config/rooms.ts`, `src/game/render/roomArt.ts`.
+
+**Battle shop.** Coins are for one battle only and have nothing to do with the points shop. Each player starts with 100, spends them before the fight or during it, and earns more from knockouts, broken doors and time. Solo keys: B shop, H use tool, N next tool. Prices and effects: `src/game/config/tools.ts`; rules: `src/game/sim/tools.ts`.
+
+**Trap time.** A siege opens with 20 seconds in which defenders set traps (N next, H set or take back) and attackers scout with a drone (movement keys). Traps and numbers: `src/game/config/traps.ts`; rules: `src/game/sim/traps.ts`.
+
+**Breaking floors.** Each floor has weak wooden pieces (`src/game/level/slabs.ts`). Blasts, falling bodies and the Floor bomb open them (`src/game/sim/floors.ts`): people and furniture fall, players climb up through the hole.
+
+**Emotions.** Avatars at the screen edge open a picker with eight animated emoticons (T, then 1 to 8, when alone at the keyboard). List: `src/game/config/emotes.ts`; art: `src/game/render/emoteArt.ts`.
+
+**Sky Flag.** Capture the flag for real players only (`playersOnly` in the mode registry), on a free-form map without floors (`src/game/level/skyflag.ts`): two on one keyboard, or up to 16 v 16 on the home network or online.
+
+**Ropes and ladders.** Every floor has one through a hatch to the floor above (`src/game/level/ropes.ts`). Only bosses and bots with `climbs` (Special Forces) can take it past a locked door. The rooftop flag stays chained until the last door is broken. Bot types: `src/game/config/botTypes.ts`.
+
+**Style credit.** The look and action follow two MIT-licensed projects, [stickman-arena](https://github.com/blackorange-mega/stickman-arena) and [stick-fighter](https://github.com/deepgram-devs/stick-fighter). No code was copied.
 
 See [docs/CONTROLS.md](docs/CONTROLS.md) for a printable card. Player 2 can be set to **CPU (practice)** on the Match Setup screen to play alone.
 
@@ -137,23 +161,34 @@ See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) and [docs/TEST_CHECKLIST.md](do
 
 ## Game modes (0.13.0-alpha)
 
-Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (three categories, keyboard navigable), then a briefing/setup screen per mode, then a results screen with XP.
+Spec: [INKDOM_Game_Modes_Plan.md](INKDOM_Game_Modes_Plan.md). `/play` opens the mode selector (four categories, keyboard navigable), then a briefing/setup screen per mode, then the fighter select (and the bot squad select where there are bots), then a results screen with XP.
 
 | Category | Modes | Objective |
 |---|---|---|
-| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All | Deathmatch: KOs score, score limit or leader at time-out |
-| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War | Rooftop flag hold; flag runs; zone control; big-squad war score |
+| Quick Play | 1v1 Duel, 2v2 Battle, Team Deathmatch, Free-for-All, Showdown, Blade Masters | Deathmatch: KOs score, score limit or leader at time-out. Showdown: rounds with one life, money and weapons |
+| Strategic Warfare | Building Siege, Capture the Flag, Territory Conquest, Alliance War, Bridge War | Rooftop flag hold; flag runs; zone control; big-squad war score |
 | Practice & Custom | Player vs AI, Training Mode, Custom Battle Room | Difficulty choice; dummies with no timer; every setting open |
 
 | Part | Where |
 |---|---|
 | Mode data (rules, layouts, battlefields, durations, score limits, AI, matchmaking, rewards) | `src/game/modes/registry.ts` |
 | Choices → `MatchConfig`, validation (shared by client and server) | `src/game/modes/build.ts` |
+| Arsenal: 9 types with 11 weapons each; round mode rules | `src/game/config/arsenal.ts`, `src/game/config/rounds.ts`, `src/game/sim/rounds.ts` |
 | XP rewards (pure; server computes online XP) and local career | `src/game/modes/rewards.ts`, `src/game/career.ts` |
 | Objective rules (siege, deathmatch, CTF, territory, training) | `src/game/sim/objectives.ts` |
 | Battlefields: Tower, Ink Pit, Foundry Yard, Market District | `src/game/level/building.ts`, `src/game/level/maps.ts` |
-| UI | `src/components/modes/` (select, setup, results), `src/components/online/OnlineScreen.tsx` |
+| Siege buildings: Office Block, Grand Hotel, Warehouse, Stone Castle, Skyscraper (add one with `makeBuilding`; measure it with `npx tsx scripts/siege-balance.ts 20 1 "" 500 office`) | `src/game/level/buildings.ts`, furniture in `src/game/render/decorArt.ts` |
+| Fighter types: 10 types with stats and a passive (`npx tsx scripts/fighter-balance.ts` measures them) | `src/game/config/characters.ts`, headgear in `src/game/render/characterLook.ts` |
+| Fighting methods (judo, karate…) | `src/game/config/styles.ts`, moves with `requires.style` in `src/game/combat/moves.ts` |
+| Room objects as weapons (`TUNING.objects`) | `src/game/sim/objects.ts` |
+| Helicopter and truck (`TUNING.rides`) | `src/game/sim/rides.ts`, drawn in `src/game/render/ridesArt.ts` |
+| Building damage and repair (`TUNING.damage`) | `src/game/sim/damage.ts` |
+| Building fight: doors, locks, garrison (`npx tsx scripts/siege-balance.ts` measures it) | `src/game/sim/siege.ts`, gates in `src/game/level/building.ts` |
+| Bot types: 14 types, squad points, bots called in mid-match | `src/game/config/botTypes.ts`, `src/components/modes/SquadPicker.tsx` |
+| UI | `src/components/modes/` (select, setup, fighter and squad select, results), `src/components/online/OnlineScreen.tsx` |
 | Online protocol v2 (mode rooms, N seats, host settings, per-mode queues with CPU fill) | `src/game/net/protocol.ts`, `server/` · [docs/ONLINE.md](docs/ONLINE.md) |
+
+**Story Mode** (local, one player): `src/game/story/` holds the ten story cards (`catalog.ts`) and one script per story (chapters, weapons, fights, lines, boss). Stories 2–10 are built by `road.ts`, which turns a list of road pieces into the level, the story and the way through; story 1 has its own level, `src/game/level/lastslice.ts`. `sim/story.ts` plays it, `ai/storyBrain.ts` moves the enemies, `render/storyArt.ts` paints it. Add a story: a script like `monday.ts`, the map id in `sim/types.ts`, `level/maps.ts` and the mode's `maps`, and its card. `tests/story.test.ts` and `tests/storyRoads.test.ts` play every story from start to end.
 
 Add a mode: one entry in `registry.ts` (reuse an objective), or a new objective in `sim/objectives.ts` + AI goal in `ai/brain.ts` + drawing in `render/renderer.ts`. Add a battlefield: a `LevelDef` in `level/maps.ts` that passes `validateLevel` (tests check every map). `npm run soak -- 20 1 all` soaks every mode.
 
@@ -166,21 +201,22 @@ Spec: [INKDOM_v2_Plan.md](INKDOM_v2_Plan.md).
 | Sign up / sign in / password reset (username + email + password, Google, magic link) | `/account`, `src/components/account/`, migration `20261126000000_accounts_online.sql` |
 | Online 1v1 (quick match, private rooms, reconnect, AI takeover) | `/online`, `server/` (Node WebSocket game server), `src/game/net/` · [docs/ONLINE.md](docs/ONLINE.md) |
 | Combo combat: 27 moves, chains, directional/air/chord moves, counter-hits, damage scaling, juggle limit, stamina, energy, crouch, dodge, unarmed (Fists) | `src/game/combat/` (data-driven) · [docs/CONTROLS.md](docs/CONTROLS.md) |
-| Real human motion from the CMU Motion Capture Database (14 clips), hand-authored fallbacks | `tools/mocap/`, `src/game/anim/` · [docs/MOCAP.md](docs/MOCAP.md) |
-| Full UI template for the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` (mock data, swappable) |
+| Hand-authored stick-fighter strikes; CMU motion capture for the guard stance (its strikes are kept as a fallback) | `tools/mocap/`, `src/game/anim/` · [docs/MOCAP.md](docs/MOCAP.md) |
+| All hub screens of the GDD (hub, world map, cities, buildings, team, boss editor, bot hangar, commander, leaderboard, events, inbox, profile, settings with key remapping, help) | `src/app/(hub)/`, `src/components/hub/`, `src/features/registry.ts`, `src/services/` · [docs/WORLD.md](docs/WORLD.md) |
 
 ### New scripts
 | Command | What it does |
 |---|---|
+| `npm run lan` | Home-network game: builds, then serves site and game server to everyone on the network (or double-click `play-lan.bat`) |
 | `npm run dev:all` | Web app (:3000) + game server (:3001, guests allowed) |
 | `npm run server` / `npm run dev:server` | Game server (reads `.env.local`) |
 | `npm run mocap` | Rebuild motion clips from CMU data |
-| `node scripts/online-smoke.mjs ws://host:3001/ws [mode]` | Two-client online smoke test (any online mode) |
+| `npx tsx scripts/online-smoke.ts ws://host:3001/ws [mode]` | Online smoke and load test: `[mode] [players per team] [rooms] [seconds]` |
 
 ### Extending (all modular)
 - **New move:** one entry in `src/game/combat/moves.ts` (plus an optional chain edge and clip). Move list, How to Play and AI pick it up.
 - **New motion:** add a clip in `tools/mocap/build.ts` (mocap) or `src/game/anim/authored.ts`.
 - **New screen:** add an entry to `src/features/registry.ts` plus a page in `src/app/(hub)/`.
-- **Real data instead of mocks:** implement the service interface and call `configureServices()` (`src/services/index.ts`).
+- **New hub data:** a SQL function in a migration, a handler in `src/lib/server/meta/handlers.ts`, a route under `src/app/api/meta/`, one line in `src/services/index.ts`.
 - **New protocol message:** `src/game/net/protocol.ts` + `server/gameServer.ts`.
 - **New control scheme (gamepad, touch):** `src/game/config/controls.ts`. The simulation only sees `InputFrame`s.

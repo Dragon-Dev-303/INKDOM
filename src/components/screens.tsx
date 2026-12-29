@@ -1,8 +1,11 @@
 'use client';
 
+import { STYLES } from '@/game/config/styles';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { controlLabels, DEFAULT_BINDINGS, type SchemeId } from '@/game/config/controls';
 import { formatInputs, listMoveDocs } from '@/game/combat/movelist';
+import { SHOP, TOOLS } from '@/game/config/tools';
+import { PREP, TRAPS } from '@/game/config/traps';
 import { BUILD_VERSION, TUNING } from '@/game/config/tuning';
 import { DEFAULT_SETTINGS, type Settings } from '@/game/settings';
 import type { FeedbackPayload } from '@/lib/api';
@@ -51,7 +54,7 @@ export function HomeScreen(props: {
           {a.signedIn ? <>◆ {(a.balance ?? 0).toLocaleString('en-US')} <span className="muted">· {a.email}</span></> : 'Sign in'}
         </button>
       )}
-      <h1 className="title"><span className="atk">INK</span><span className="def">DOM</span></h1>
+      <h1 className="title"><span className="atk">STIKA</span><span className="def">BOOM</span></h1>
       <p className="subtitle">Beta</p>
       {props.touchOnly && <div className="notice">This beta needs a desktop keyboard (two players share one keyboard).</div>}
       <div className="menu">
@@ -74,7 +77,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   const rows: [string, string][] = [
     ['Move', L.move], ['Jump (tap) / climb (hold)', L.jumpClimb], ['Crouch / go down', L.down],
     ['Punch', L.punch], ['Kick', L.kick], ['Heavy', L.heavy], ['Weapon / elbow', L.weapon], ['Special (energy)', L.special],
-    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command],
+    ['Block (hold, + down = low)', L.block], ['Dodge', L.dodge], ['Squad command', L.command], ['Call a bot', L.addBot], ['Next bot type', L.nextBot], ['Repair the building (hold, siege defenders)', L.repair], ['Grab / throw / push over an object (sieges)', L.grab], ['Battle shop', L.shop], ['Use tool', L.useTool], ['Next tool', L.nextTool], ['Change gear (method, weapon, gun, bare hands)', L.gear],
   ];
   return (
     <table className="keys">
@@ -87,7 +90,7 @@ function KeyTable({ scheme }: { scheme: SchemeId }) {
   );
 }
 
-const COMBO_IDS = ['rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick'];
+const COMBO_IDS = ['flip_over', 'leapfrog', 'meteor', 'rear_uppercut', 'roundhouse', 'power_straight', 'elbow', 'spin_backfist', 'low_kick', 'side_kick', 'lunge_punch', 'knee', 'back_kick', 'crouch_uppercut', 'sweep', 'axe_kick', 'tornado_kick', 'kick_360', 'kick_540', 'kick_720', 'kick_hurricane', 'kick_wheel', 'kick_hook'];
 
 function ComboTable() {
   const docs = listMoveDocs().filter((d) => COMBO_IDS.includes(d.id));
@@ -117,14 +120,47 @@ export function HowToContent() {
         <li><strong>Territory</strong>: stand alone in a zone for {TUNING.modes.territory.captureSeconds} s to take it. Each zone you hold scores {TUNING.modes.territory.pointsPerSecond} point per second. Two teams in a zone freeze it.</li>
         <li>Each mode&apos;s briefing lists its rules, battlefields, durations and XP rewards. Ranked modes add XP to your career level.</li>
       </ul>
+      <h3>Fighting methods</h3>
+      <ul className="tips">{STYLES.map((s) => <li key={s.id}>{s.icon} <strong>{s.name}</strong>: {s.blurb}</li>)}</ul>
       <h3>Building Siege</h3>
       <p>
-        <strong style={{ color: 'var(--attacker)' }}>▲ Attackers</strong> start in the street. Fight up through four floors and stand in the
-        rooftop flag zone. Hold it with <strong>no defender inside</strong> for {TUNING.match.captureSeconds} seconds to win.
+        <strong style={{ color: 'var(--attacker)' }}>▲ Attackers</strong> start in the street. Break the front door, then take the building floor by
+        floor: the door to the next floor stays locked until every defender on this one is dead, and then it can be smashed. Stand in the rooftop flag zone. Hold it with <strong>no defender inside</strong> for {TUNING.match.captureSeconds} seconds to win.
         <br />
-        <strong style={{ color: 'var(--defender)' }}>■ Defenders</strong> start on the top floors. Stop the capture until the{' '}
+        <strong style={{ color: 'var(--defender)' }}>■ Defenders</strong> guard every floor, their boss on floor 4. They have the keys to every door, and a
+        fallen defender returns on the floor above the fight. Stop the capture until the{' '}
         {Math.floor(TUNING.match.timerSeconds / 60)}:00 timer runs out. A defender in the zone pauses the capture. An empty zone slowly loses progress.
+        <br />
+        <strong>Room objects:</strong> press <kbd>{controlLabels(DEFAULT_BINDINGS.solo).grab}</kbd> next to a chair, plant, TV or crate to lift it, and again to throw it. Push bookcases, fridges and other tall furniture over onto enemies. Barrels explode.
+        <br />
+        <strong>Arrivals:</strong> a truck brings the attackers into the street, a helicopter drops the defending boss and called bots on the roof.
+        <br />
+        <strong>Damage and repair:</strong> swings, bullets and rockets wreck walls, windows and furniture. The more a floor is wrecked, the easier its door breaks.
+        Defenders hold <kbd>{controlLabels(DEFAULT_BINDINGS.solo).repair}</kbd> next to the damage to mend it, doors too. A door that is already broken stays broken.
       </p>
+      <p>
+        <strong>Ropes and ladders:</strong> every floor has one, leading through a hatch to the floor above. Hold up to climb, hold down at the top to go back.
+        Players do not have to break the door first, but only their Special Forces bots can follow; other bots keep working on the door. A locked door can be broken from behind.
+        The flag stays chained until the last door, under the roof, is broken.
+      </p>
+      <h3>Trap time</h3>
+      <p>
+        A siege starts with {PREP.seconds} seconds of trap time. Defenders walk through the building and set traps: <kbd>{controlLabels(DEFAULT_BINDINGS.solo).nextTool}</kbd> chooses the
+        next trap, <kbd>{controlLabels(DEFAULT_BINDINGS.solo).useTool}</kbd> sets it or takes it back. Attackers fly a drone with the movement keys: every trap it lights up stays visible.
+      </p>
+      <ul className="tips">{TRAPS.map((t) => <li key={t.id}>{t.icon} <strong>{t.name}</strong> ({t.cost} point{t.cost === 1 ? '' : 's'}): {t.text}</li>)}</ul>
+      <p>
+        <strong>Breaking the floor:</strong> the wooden pieces of floor crack under blasts and falling bodies. When one breaks, everybody on it falls and its furniture lands on the people below.
+        Players can climb the hanging cable up through the hole. Defenders can repair it from the edge.
+      </p>
+      <h3>Emotions</h3>
+      <p>Click your avatar at the edge of the screen and choose a moving emoticon. With the keyboard to yourself: <kbd>T</kbd>, then <kbd>1</kbd> to <kbd>8</kbd>.</p>
+      <h3>Battle shop</h3>
+      <p>
+        You start with {SHOP.startCoins} coins: spend them before the battle or keep them. KOs, broken doors and time earn more. Press <kbd>{controlLabels(DEFAULT_BINDINGS.solo).shop}</kbd> during
+        the fight to open the shop; the fight goes on meanwhile. These coins last for one battle and cannot be bought with money.
+      </p>
+      <ul className="tips">{TOOLS.map((t) => <li key={t.id}>{t.icon} <strong>{t.name}</strong> ({t.cost}): {t.text}{t.team ? (t.team === 'ATTACKER' ? ' Attackers only.' : ' Defenders only.') : ''}</li>)}</ul>
       <h3>Solo vs CPU and online (one keyboard per player)</h3>
       <KeyTable scheme="solo" />
       <h3>Combos (solo keys; Fwd/Back are relative to where you face)</h3>
@@ -140,9 +176,11 @@ export function HowToContent() {
         <li><strong>HOLD</strong>: bots guard the spot where you gave the order.</li>
         <li><strong>ATTACK</strong>: bots play the objective: in siege attackers push to the flag and defenders hunt; in other modes they hunt, raid flags or take zones.</li>
       </ul>
+      <h3>Calling bots during a match</h3>
+      <p>In every mode with squads you can add up to {TUNING.reinforcements.perMatch} bots (1 in 3 v 3 and 4 v 4), one every {TUNING.reinforcements.cooldownSeconds} s. The bottom of the screen shows the type that comes next; one key changes the type, one calls it in.</p>
       <h3>Tips</h3>
       <ul className="tips">
-        <li>The outside <strong>ladder</strong> to the floor-2 window is a shortcut for attackers.</li>
+        <li>The outside <strong>ladder</strong> to the floor-2 window opens once the floor-2 door is broken: a shortcut back into the fight.</li>
         <li>Walk off the edge of a <strong>stairwell opening</strong> (yellow marks) to drop one floor fast.</li>
         <li>Standing block stops high and mid attacks; hold <strong>down while blocking</strong> to stop lows. Overheads (air attacks, axe kick, bar smash) beat a crouching block.</li>
         <li>Hitting someone while they start an attack is a <strong>COUNTER</strong> (+20% damage). Long combos deal less per hit.</li>
@@ -181,7 +219,11 @@ export function SettingsScreen({ settings, onChange, onBack }: { settings: Setti
       </div>
       <Toggle id="mute" label="Mute (M)" checked={settings.muted} onChange={(v) => set('muted', v)} />
       <Toggle id="hints" label="Show control hints in game" checked={settings.showHints} onChange={(v) => set('showHints', v)} />
+      <Toggle id="closeCamera" label="Close camera (follows you)" checked={settings.closeCamera} onChange={(v) => set('closeCamera', v)} />
+      <Toggle id="mouse" label="Mouse aiming (click in the battle to start)" checked={settings.mouseAim} onChange={(v) => set('mouseAim', v)} />
       <Toggle id="shake" label="Screen shake" checked={settings.screenShake} onChange={(v) => set('screenShake', v)} />
+      <Toggle id="calm" label="Reduced flashes" checked={settings.reducedFlashes} onChange={(v) => set('reducedFlashes', v)} />
+      <Toggle id="subs" label="Captions for sounds" checked={settings.subtitles} onChange={(v) => set('subtitles', v)} />
       <Toggle id="hc" label="High-contrast team colours" checked={settings.colorScheme === 'highContrast'} onChange={(v) => set('colorScheme', v ? 'highContrast' : 'standard')} />
       <Toggle id="fps" label="Show FPS" checked={settings.showFps} onChange={(v) => set('showFps', v)} />
       <Toggle id="share" label="Share anonymous match stats (helps the playtest)" checked={settings.shareStats} onChange={(v) => set('shareStats', v)} />
