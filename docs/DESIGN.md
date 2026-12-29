@@ -7,6 +7,8 @@ The menus look like the banner of the game: a sticker comic at night. Colours, f
 - **Lettering:** titles use `--font-display` (Lilita One) with an ink rim: `-webkit-text-stroke` plus `paint-order: stroke fill`. Text to read uses `--font-body` (Nunito). Both are bundled under the Open Font License (`src/app/fonts`).
 - **Colours by meaning:** red `--attacker`, blue `--defender`, yellow `--accent` for the main button and points. A screen has one yellow button.
 - **Icons:** `GameIcon`, never emojis in navigation.
+- **City map:** `src/meta/cityMap.ts` makes streets, river, parks and roads from the name of the city; `src/components/hub/CityMap.tsx` draws them.
+- **Menu:** the columns are `MENU` in `src/components/shell/Nav.tsx`; keep them about the same length.
 - **Pictures:** fighters are always drawn by the game itself (`menuFigure.ts`), so cosmetics and new characters show up everywhere: `LobbyStage`, `ModeArt`, `FighterFigure`.
 - **Battle display:** plates and bars come from `src/game/render/hudArt.ts`, fonts from `fonts.ts`.
 

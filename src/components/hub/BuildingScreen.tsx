@@ -9,13 +9,12 @@ import { workCost, type BuildingWork } from '@/meta/economy';
 import { rankOf } from '@/meta/team';
 import { BUILDING_ARCHETYPES, defenceAi, findBuilding, findCity, worldOf } from '@/meta/world';
 import { sideIn, siegeOffer, viewCity } from '@/meta/view';
-import { AttackChip } from './CityScreen';
 import { BuildingArt } from '@/components/fx/BuildingArt';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fmtDateTime, fmtDuration, fmtNum, fmtRelative, pad2, WEEKDAYS } from './format';
 import { useAction, useService } from './hooks';
 import { Chip, Empty, ErrorNote, FactionBadge, HubPage, Loading, Meter, Panel, ResultLine, Stat } from './ui';
-import { useWorld } from './WorldScreen';
+import { AttackChip, useWorld } from './WorldScreen';
 
 const AI_WORDS = { EASY: 'easy', NORMAL: 'normal', HARD: 'hard' } as const;
 const WORK: Record<BuildingWork, { title: string; text: string; done: string }> = {
@@ -114,7 +113,7 @@ export default function BuildingScreen({ id }: { id: string }) {
                       <strong>{WORK[work].title}</strong>
                       <span className="muted small">{WORK[work].text}</span>
                       <button className="btn small" disabled={!mayWork || !possible || act.busy || cost > d.me!.treasury}
-                        title={!possible ? (work === 'shield' ? 'Needs a shield generator in this city, six buildings, and a week since the last time' : 'Nothing left to improve') : cost > d.me!.treasury ? 'Not enough in the treasury' : undefined}
+                        title={!possible ? (work === 'shield' ? 'Needs a shield generator in this city, 16 buildings, and a week since the last time' : 'Nothing left to improve') : cost > d.me!.treasury ? 'Not enough in the treasury' : undefined}
                         onClick={() => void act.run(() => services.work(id, work), WORK[work].done).then(reload)}>
                         {!possible ? (work === 'shield' ? 'Not ready' : 'Done') : cost ? `◆ ${fmtNum(cost)}` : 'Free'}
                       </button>

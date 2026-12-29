@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { GameIcon } from '@/components/fx/GameIcon';
 import SceneBackdrop from '@/components/fx/SceneBackdrop';
+import { DISCORD_URL } from '@/lib/brand';
 import { useSettings } from '../hub/hooks';
 import { InboxBell } from './InboxBell';
 import { ActiveDock, ActiveNav, DockList, InkWipe, NavList, SubNav } from './Nav';
@@ -49,6 +50,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <PlayerPlate />
         <Logo />
         <div className="hub-top-right">
+          <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" className="discord-btn" aria-label="Join our Discord (opens in a new tab)"><GameIcon name="chat" size={28} /><span>Join Discord</span></a>
           <Wallet />
           <InboxBell />
           <Link href="/settings" className="hub-icon-btn hub-hide-sm" aria-label="Settings"><GameIcon name="gear" size={28} /></Link>

@@ -12,20 +12,25 @@ Without a database the map still opens, with every building free, and the pages 
 
 | Topic | Rules |
 |---|---|
+| City | One city, Quillport, with 30 buildings joined by roads. 16 buildings govern it, 30 are full control. Another city = one more name in `PRIME_CITIES` (`src/meta/world.ts`); its streets are made from the name |
 | Teams | Up to 10 bosses. Creating one costs points. Ranks: founder, co-leader, officer, member, recruit (`src/meta/team.ts`) |
 | Sieges | Officers and higher attack a building. The battle is a 2 v 2 siege on the game server; allies may help, the computer fills empty seats. Holding the roof takes the building |
 | Attack times | Free buildings: always. Owned ones: 2 to 3 hours a week. After a capture 24 hours of protection. New small teams are protected for 3 days |
 | Defence | Level 1 to 10 decides how good the computer defenders are; garrison = bots per defending boss; condition falls with every siege |
-| Income | 20 points a day per building, +10% from six buildings in a city, +180 for all ten. Buildings 11 to 20 earn 75%, later ones 50%. Paid once per day (UTC) by the first visit to the map or team page, or by `GET /api/meta/settle` with `CRON_SECRET` |
-| Wonders | Regional capitals only, paid from the treasury of the governing team |
+| Income | 20 points a day per building, +10% from 16 buildings in a city, +180 for all 30. Buildings 11 to 20 earn 75%, later ones 50%. Paid once per day (UTC) by the first visit to the map or team page, or by `GET /api/meta/settle` with `CRON_SECRET` |
+| Wonders | Paid from the treasury of the governing team |
 | Rating | Starts at 1000, moves after online matches between people (not in custom rooms). Separate per season |
-| Private worlds | Two cities, joined with a code, no attack times, no points |
+| Private worlds | One city with 30 buildings, joined with a code, no attack times, no points |
 
 All numbers can be changed in Admin → Economy. Start values: `src/meta/economy.ts`.
 
 ## Inviting friends
 
 Needs `supabase/migrations/20261229000000_referrals.sql`, after the one above.
+
+**The big city** needs `supabase/migrations/20270102000000_big_city.sql`: 16 and 30 buildings instead of 6 and 10 for governing and full control. Without it the map works, but income still follows the old numbers. Run it once only: it also frees buildings of the cities that left the map.
+
+**Discord:** the invite link is `DISCORD_URL` in `src/lib/brand.ts`.
 
 **Welcome gift:** everybody who joins during a campaign collects points once in the lobby (Admin → Economy). Needs `supabase/migrations/20270101000000_welcome_gift.sql`, which also starts the test play: 1000 points, 28 December 2026 to 15 January 2027 (UTC), for the first 1000 players.
 

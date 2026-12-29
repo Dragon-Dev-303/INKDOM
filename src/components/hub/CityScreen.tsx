@@ -4,22 +4,14 @@ import Link from 'next/link';
 import { useState, type CSSProperties } from 'react';
 import { services } from '@/services';
 import { rankOf } from '@/meta/team';
-import { BUILDING_ARCHETYPES, worldOf, WONDERS, type WonderType } from '@/meta/world';
-import { viewCity, type AttackState } from '@/meta/view';
+import { BUILDING_ARCHETYPES, BUILDINGS_PER_CITY, GOVERNANCE_THRESHOLD, worldOf, WONDERS, type WonderType } from '@/meta/world';
+import { viewCity } from '@/meta/view';
 import { BuildingArt } from '@/components/fx/BuildingArt';
 import { ConfirmDialog } from './ConfirmDialog';
-import { fmtNum, fmtRelative } from './format';
+import { fmtNum } from './format';
 import { useAction } from './hooks';
 import { Chip, Empty, ErrorNote, FactionBadge, HubPage, Loading, Meter, Panel, ResultLine, Stat } from './ui';
-import { ControlBar, ControlChip, useWorld } from './WorldScreen';
-
-export function AttackChip({ attack, now }: { attack: AttackState; now: number }) {
-  const at = (t: number) => fmtRelative(new Date(t).toISOString(), now);
-  if (attack.kind === 'free') return <Chip tone="good">◌ Free: attack any time</Chip>;
-  if (attack.kind === 'open') return <Chip tone="bad">⚠ Open to attack{attack.until ? ` · closes ${at(attack.until)}` : ''}</Chip>;
-  if (attack.kind === 'shielded') return <Chip tone="info">🛡 Protected · ends {at(attack.until)}</Chip>;
-  return <Chip>🕒 Attack time {at(attack.opens)}</Chip>;
-}
+import { AttackChip, ControlBar, ControlChip, useWorld } from './WorldScreen';
 
 export default function CityScreen({ id }: { id: string }) {
   const { res, note, reload } = useWorld(worldOf(id));
@@ -45,9 +37,9 @@ export default function CityScreen({ id }: { id: string }) {
 
   return (
     <HubPage
-      featureId="city" title={def.name} icon={def.isCapital ? '🏛' : '🏙'}
-      lead={`${city.region.name} · ${def.isCapital ? 'Regional capital · ' : ''}10 buildings`}
-      crumbs={[...crumbs, { label: city.region.name, href: '/world' }, { label: def.name }]}
+      featureId="city" title={def.name} icon="🏙"
+      lead={`${BUILDINGS_PER_CITY} buildings, joined by roads`}
+      crumbs={[...crumbs, { label: def.name }]}
       actions={<ControlChip control={control} />}
     >
       <div className="hub-stack" style={{ marginBottom: 16 }}>
@@ -59,7 +51,7 @@ export default function CityScreen({ id }: { id: string }) {
           <div className="hub-row spread" style={{ marginBottom: 12 }}>
             <div><div className="muted small">Governed by</div>{controller ? <FactionBadge faction={controller} full /> : <span className="muted">Nobody yet</span>}</div>
             <div className="hub-stats" style={{ flex: 1, maxWidth: 320 }}>
-              <Stat label="Held" value={`${10 - (control.counts[''] ?? 0)}/10`} />
+              <Stat label="Held" value={`${BUILDINGS_PER_CITY - (control.counts[''] ?? 0)}/${BUILDINGS_PER_CITY}`} />
               <Stat label="Teams" value={Object.keys(control.counts).filter(Boolean).length} />
             </div>
           </div>
@@ -73,8 +65,8 @@ export default function CityScreen({ id }: { id: string }) {
           {prime ? (
             <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
               <li>Each building: {e.buildingIncome} points a day for the team</li>
-              <li>Six or more: +{e.governPct}% on top</li>
-              <li>All ten: another {e.fullBonus} points a day</li>
+              <li>{GOVERNANCE_THRESHOLD} or more: +{e.governPct}% on top</li>
+              <li>All {BUILDINGS_PER_CITY}: another {e.fullBonus} points a day</li>
               {lab && <li>Research laboratory: +{e.labPct}%</li>}
             </ul>
           ) : <p className="muted small">Buildings in private worlds earn no points.</p>}
@@ -99,8 +91,7 @@ export default function CityScreen({ id }: { id: string }) {
         })}
       </div>
 
-      <div className="hub-section-title"><h2>Wonders</h2><span className="muted small">{def.isCapital ? 'Paid by the team that governs this capital' : 'Only regional capitals have wonders'}</span></div>
-      {def.isCapital && (
+      <div className="hub-section-title"><h2>Wonders</h2><span className="muted small">Paid by the team that governs the city</span></div>
         <div className="hub-auto-grid">
           {city.wonders.map((w) => (
             <div key={w.type} className="hub-card hub-wonder">
@@ -114,7 +105,6 @@ export default function CityScreen({ id }: { id: string }) {
             </div>
           ))}
         </div>
-      )}
       {fund && (
         <ConfirmDialog title={WONDERS[fund.type].name} confirmLabel="Pay" effect={<><p>{WONDERS[fund.type].effect}.</p><p>{fmtNum(e.wonderCost - fund.progress)} points are still missing. The treasury holds {fmtNum(d.me?.treasury ?? 0)}. Whoever takes over the city keeps the wonder.</p></>}
           onConfirm={async () => {

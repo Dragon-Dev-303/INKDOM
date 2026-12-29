@@ -273,19 +273,21 @@ describe('sieges', () => {
     const income = async () => (await db.call<{ team: { income: number; upkeep: number; cities: number } }>('meta_team', { p_user: founder, p_rates: RATES })).team;
     await hold(1, 5);
     expect(await income()).toMatchObject({ income: 100, upkeep: 10, cities: 0 });
-    await hold(6, 6);
-    expect(await income()).toMatchObject({ income: 132, cities: 1 });
-    await hold(7, 10);
-    expect(await income()).toMatchObject({ income: 400, upkeep: 20 });
+    await hold(6, 15);
+    expect(await income()).toMatchObject({ cities: 0 });
+    await hold(16, 16);
+    expect((await income()).cities).toBe(1);
+    await hold(17, 30);
+    expect(await income()).toMatchObject({ income: 630, upkeep: 60 });
     await db.pg.query('delete from public.territory_days');
     expect(await db.call<number>('settle_territory', { p_rates: RATES })).toBeGreaterThan(0);
-    expect(await treasury(id)).toBe(380);
+    expect(await treasury(id)).toBe(570);
     expect(await db.call('settle_territory', { p_rates: RATES })).toBe(0);
-    expect(await treasury(id)).toBe(380);
+    expect(await treasury(id)).toBe(570);
     // Two days missed: both are paid.
     await db.pg.query(`update public.territory_days set day = day - 2`);
     await db.call('settle_territory', { p_rates: RATES });
-    expect(await treasury(id)).toBe(380 * 3);
+    expect(await treasury(id)).toBe(570 * 3);
   });
 
   it('work on buildings costs treasury and needs the price to be up to date', async () => {
@@ -299,7 +301,7 @@ describe('sieges', () => {
     await expect(work('shield', 0, null)).rejects.toThrow('shield_not_ready');
     const fund = (points: number) => db.call('wonder_fund', { p_user: founder, p_city: 'penumbra', p_type: 'shield-generator', p_points: points, p_goal: 100 });
     await expect(fund(50)).rejects.toThrow('not_governing');
-    await db.pg.query(`insert into public.buildings (id, world_id, city_id, owner, captured_at) select 'penumbra-' || i, 'prime', 'penumbra', $1, now() from generate_series(2, 6) i`, [id]);
+    await db.pg.query(`insert into public.buildings (id, world_id, city_id, owner, captured_at) select 'penumbra-' || i, 'prime', 'penumbra', $1, now() from generate_series(2, 16) i`, [id]);
     expect(await fund(60)).toEqual({ treasury: 200, progress: 60, built: false });
     expect(await fund(60)).toEqual({ treasury: 160, progress: 100, built: true });
     expect(await work('shield', 0, null)).toEqual({ treasury: 160 });

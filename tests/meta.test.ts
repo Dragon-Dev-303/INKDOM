@@ -8,30 +8,45 @@ import * as h from '@/lib/server/meta/handlers';
 import { cleanEconomy, DEFAULT_ECONOMY, ECONOMY_FIELDS, ECONOMY_KEYS, economyProblem, workCost } from '@/meta/economy';
 import { cleanMaintenance, cleanNotice, maintenanceRuns } from '@/meta/notices';
 import { can, teamProblem } from '@/meta/team';
+import { cityMap, MAP_H, MAP_W, neighbours } from '@/meta/cityMap';
 import { BUILDING_ARCHETYPES, computeControl, defenceAi, findBuilding, windowAt, worldDef, worldOf } from '@/meta/world';
 import { metaDb, type MetaDb } from './metaDb';
 
 describe('world map', () => {
-  it('is the same every time: 12 cities with ten uniquely named buildings each', () => {
+  it('is the same every time: one city with 30 uniquely named buildings', () => {
     const w = worldDef('prime')!;
-    expect(w.cities).toHaveLength(12);
-    expect(new Set(w.buildings.map((b) => b.id)).size).toBe(120);
-    for (const c of w.cities) expect(new Set(w.buildings.filter((b) => b.cityId === c.id).map((b) => b.name)).size).toBe(10);
+    expect(w.cities).toHaveLength(1);
+    expect(new Set(w.buildings.map((b) => b.id)).size).toBe(30);
+    for (const c of w.cities) expect(new Set(w.buildings.filter((b) => b.cityId === c.id).map((b) => b.name)).size).toBe(30);
     expect(findBuilding('quillport-1')).toMatchObject({ archetype: 'command-center', map: 'castle' });
   });
   it('floors on the map are the floors of the battlefield', () => {
     for (const a of Object.values(BUILDING_ARCHETYPES)) expect(MAPS[a.map].floors.length - 1, a.label).toBe(a.floors);
   });
   it('private worlds have their own ids; impossible ids do not exist', () => {
-    expect(worldDef('wabc123')!.buildings).toHaveLength(20);
+    expect(worldDef('wabc123')!.buildings).toHaveLength(30);
     expect(worldOf('wabc123~linewater-2')).toBe('wabc123');
     expect(findBuilding('wabc123~linewater-2')).toBeTruthy();
     for (const bad of ['', 'nope', 'WABC123', 'prime~quillport-1']) expect(findBuilding(bad)).toBeNull();
     expect(worldDef('nope')).toBeNull();
   });
-  it('six buildings govern, ten are full control', () => {
-    const c = (n: number) => computeControl([...Array(n).fill('a'), ...Array(10 - n).fill(null)]).level;
-    expect([c(0), c(5), c(6), c(10)]).toEqual(['free', 'contested', 'governed', 'full']);
+  it('roads join all buildings, never through a missing bridge, and every building has a block of its own', () => {
+    for (const city of ['quillport', 'wabc123~linewater', 'any-later-city', 'another']) {
+      const m = cityMap(city);
+      expect(m.sites).toHaveLength(30);
+      expect(new Set(m.sites.map((s) => s.block)).size).toBe(30);
+      for (const s of m.sites) { expect(s.x).toBeGreaterThan(40); expect(s.x).toBeLessThan(MAP_W - 40); expect(s.y).toBeGreaterThan(60); expect(s.y).toBeLessThan(MAP_H - 90); }
+      const seen = new Set([0]);
+      for (const i of seen) for (const n of neighbours(m, i)) seen.add(n);
+      expect(seen.size).toBe(30);
+      expect(m.links.length).toBeGreaterThan(30); // more than one way round
+      for (const l of m.links) expect(l.path.split('L').length, l.path).toBeGreaterThan(2);
+    }
+    expect(cityMap('wabc123~linewater')).toBe(cityMap('wzzz999~linewater'));
+  });
+  it('16 buildings govern, 30 are full control', () => {
+    const c = (n: number) => computeControl([...Array(n).fill('a'), ...Array(30 - n).fill(null)]).level;
+    expect([c(0), c(15), c(16), c(30)]).toEqual(['free', 'contested', 'governed', 'full']);
   });
   it('attack times open and close every week, also over midnight', () => {
     const w = { weekday: 6, startHourUtc: 23, durationHours: 3 };

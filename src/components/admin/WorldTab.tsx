@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import type { WorldData } from '@/meta/types';
 import { viewWorld, type BuildingView } from '@/meta/view';
-import { AttackChip } from '../hub/CityScreen';
-import { ControlChip } from '../hub/WorldScreen';
+import { BUILDINGS_PER_CITY } from '@/meta/world';
+import { AttackChip, ControlChip } from '../hub/WorldScreen';
 import { Chip, ErrorNote, FactionBadge, Loading, Panel } from '../hub/ui';
 import { adminPost } from './api';
 import { ConfirmDialog, ResultNote, useAdminData } from './shared';
@@ -18,7 +18,7 @@ export default function WorldTab() {
   if (res.status === 'loading') return <Loading />;
   if (res.status === 'error') return <ErrorNote error={res.error} />;
   const d = res.data;
-  const cities = viewWorld(d, 'prime').flatMap((r) => r.cities);
+  const cities = viewWorld(d, 'prime');
   const c = cities.find((x) => x.def.id === city)!;
   const field = (key: 'defence' | 'repair' | 'garrison' | 'shieldHours', label: string, min: number, max: number) => (
     <div className="field"><label htmlFor={`b-${key}`}>{label} ({min} to {max})</label><input id={`b-${key}`} className="input" type="number" min={min} max={max} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></div>
@@ -27,7 +27,7 @@ export default function WorldTab() {
     <div className="hub-grid">
       <ResultNote result={result} onClose={() => setResult(null)} />
       <div className="adm-toolbar hub-row">
-        <select className="input" aria-label="City" value={city} onChange={(e) => setCity(e.target.value)}>{cities.map((x) => <option key={x.def.id} value={x.def.id}>{x.def.name} ({10 - (x.control.counts[''] ?? 0)}/10)</option>)}</select>
+        <select className="input" aria-label="City" value={city} onChange={(e) => setCity(e.target.value)}>{cities.map((x) => <option key={x.def.id} value={x.def.id}>{x.def.name} ({BUILDINGS_PER_CITY - (x.control.counts[''] ?? 0)}/{BUILDINGS_PER_CITY})</option>)}</select>
         <ControlChip control={c.control} />
         <button className="btn small" onClick={reload}>Refresh</button>
         <span className="muted small">{d.sieges.length} sieges running in the world</span>

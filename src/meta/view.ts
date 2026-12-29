@@ -1,5 +1,5 @@
 import type { AttackWindow } from './world';
-import { computeControl, defenceRating, findBuilding, findCity, GLOBAL_WORLD, windowAt, worldDef, worldOf, WONDER_TYPES, type BuildingDef, type CityControl, type CityDef, type RegionDef, type WonderType } from './world';
+import { computeControl, defenceRating, findBuilding, findCity, GLOBAL_WORLD, windowAt, worldDef, worldOf, WONDER_TYPES, type BuildingDef, type CityControl, type CityDef, type WonderType } from './world';
 import { DEFAULT_ECONOMY } from './economy';
 import type { BuildingState, FactionCard, LiveSiege, WonderState, WorldData } from './types';
 
@@ -7,7 +7,7 @@ import type { BuildingState, FactionCard, LiveSiege, WonderState, WorldData } fr
 export interface BuildingView { def: BuildingDef; state: BuildingState; owner: FactionCard | null; rating: number; siege: LiveSiege | null; attack: AttackState }
 export type AttackState =
   | { kind: 'free' } | { kind: 'open'; until: number | null } | { kind: 'closed'; opens: number } | { kind: 'shielded'; until: number };
-export interface CityView { def: CityDef; region: RegionDef; buildings: BuildingView[]; control: CityControl; controller: FactionCard | null; wonders: (WonderState & { type: WonderType })[] }
+export interface CityView { def: CityDef; buildings: BuildingView[]; control: CityControl; controller: FactionCard | null; wonders: (WonderState & { type: WonderType })[] }
 
 const FRESH = { owner: null, captured_by: null, captured_at: null, defence: 1, repair: 100, garrison: 1, shield_until: null };
 /** The map while there is no database: nobody holds anything. */
@@ -30,18 +30,16 @@ export function viewBuilding(d: WorldData, def: BuildingDef): BuildingView {
 
 export function viewCity(d: WorldData, id: string): CityView | null {
   const def = findCity(id);
-  const world = worldDef(worldOf(id));
-  if (!def || !world) return null;
+  if (!def) return null;
   const buildings = def.buildingIds.map((b) => viewBuilding(d, findBuilding(b)!));
   const control = computeControl(buildings.map((b) => b.state.owner));
   return {
-    def, region: world.regions.find((r) => r.id === def.regionId)!, buildings, control, controller: d.factions.find((f) => f.id === control.controllerId) ?? null,
+    def, buildings, control, controller: d.factions.find((f) => f.id === control.controllerId) ?? null,
     wonders: WONDER_TYPES.map((type) => d.wonders.find((w) => w.city_id === id && w.type === type) ?? { city_id: id, type, progress: 0, built_at: null, used_at: null }),
   };
 }
 
-export const viewWorld = (d: WorldData, id: string): { region: RegionDef; cities: CityView[] }[] =>
-  (worldDef(id)?.regions ?? []).map((region) => ({ region, cities: region.cityIds.map((c) => viewCity(d, c)!) }));
+export const viewWorld = (d: WorldData, id: string): CityView[] => (worldDef(id)?.cities ?? []).map((c) => viewCity(d, c.id)!);
 
 /** What the player's team may do here, and why not. */
 export type SiegeOffer = { ok: true } | { ok: false; why: string };

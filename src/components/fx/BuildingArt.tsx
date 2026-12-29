@@ -8,8 +8,11 @@ const LOOK: Record<BuildingArchetype, { w: number; wall: string; dark: string; r
   tower: { w: 68, wall: '#c7a4e8', dark: '#8d68b5', roof: 'mast' }, 'command-center': { w: 140, wall: '#8d97a8', dark: '#5d6678', roof: 'dish' },
 };
 
-/** A building of the world map: its real number of floors, lit windows, and the flag of its owner on the roof. */
-export function BuildingArt({ kind, floors, color, emblem, big = false, fight = false }: { kind: BuildingArchetype; floors: number; color: string | null; emblem?: string; big?: boolean; fight?: boolean }) {
+/**
+ * A building of the world map: its real number of floors, lit windows, and the flag of its owner on the
+ * roof. `onMap` = where the middle of its ground floor stands in the city map around it.
+ */
+export function BuildingArt({ kind, floors, color, emblem, big = false, fight = false, onMap }: { kind: BuildingArchetype; floors: number; color: string | null; emblem?: string; big?: boolean; fight?: boolean; onMap?: { x: number; y: number } }) {
   const k = LOOK[kind];
   const W = 240;
   const H = big ? 330 : 128;
@@ -25,7 +28,7 @@ export function BuildingArt({ kind, floors, color, emblem, big = false, fight = 
   const fx = x + w * 0.24;
   const pole = 54 * s;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMax meet" aria-hidden="true" stroke={INK} strokeWidth={sw} strokeLinejoin="round">
+    <svg {...(onMap && { x: onMap.x - W / 2, y: onMap.y - ground, width: W, height: H, overflow: 'visible' })} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMax meet" aria-hidden="true" stroke={INK} strokeWidth={sw} strokeLinejoin="round">
       <g transform={`translate(${x + w * 0.72} ${top})`}>
         {k.roof === 'gable' && <path d={`M${-30 * s} 0 0 ${-26 * s} ${30 * s} 0z`} fill={k.dark} />}
         {k.roof === 'tank' && <><path d={`M${-12 * s} 0v${-14 * s}M${12 * s} 0v${-14 * s}`} /><path d={`M${-17 * s} ${-14 * s}v${-20 * s}L0 ${-46 * s}l${17 * s} ${12 * s}v${20 * s}z`} fill="#a5673f" /></>}
@@ -50,30 +53,13 @@ export function BuildingArt({ kind, floors, color, emblem, big = false, fight = 
           {f > 0 && <path d={`M${x} ${top + f * fh}h${w}`} strokeWidth={sw * 0.6} />}
           {Array.from({ length: cols }, (_, c) => (f === floors - 1 && c === Math.floor(cols / 2)
             ? <rect key={c} x={x + c * gap + gap * 0.14} y={ground - fh * 0.82} width={gap * 0.72} height={fh * 0.82} fill="#7a4a2a" strokeWidth={sw * 0.6} />
-            : <rect key={c} className={(f * 5 + c * 3) % 7 === 0 ? 'scene-window' : undefined} style={(f * 5 + c * 3) % 7 === 0 ? { animationDelay: `-${(f * 3 + c) % 9}s` } : undefined}
+            : <rect key={c} className={!onMap && (f * 5 + c * 3) % 7 === 0 ? 'scene-window' : undefined} style={(f * 5 + c * 3) % 7 === 0 ? { animationDelay: `-${(f * 3 + c) % 9}s` } : undefined}
               x={x + c * gap + gap * 0.24} y={top + f * fh + fh * 0.24} width={gap * 0.52} height={fh * 0.5} fill={(f * 7 + c * 5) % 3 ? '#ffd76b' : '#2b2f5e'} strokeWidth={sw * 0.5} />))}
         </g>
       ))}
       <rect x={x - 5 * s} y={top - 5 * s} width={w + 10 * s} height={9 * s} fill={k.dark} />
-      <path d={`M-4 ${ground}h${W + 8}v${H}h${-W - 8}z`} fill="#3b2b52" />
+      {!onMap && <path d={`M-4 ${ground}h${W + 8}v${H}h${-W - 8}z`} fill="#3b2b52" />}
       {fight && <g className="city-fight" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}><text x={W / 2} y={top + (ground - top) / 2 + 14 * s} textAnchor="middle" fontSize={56 * s} stroke="none">⚔️</text></g>}
     </svg>
   );
-}
-
-/** A piece of land drawn from its box: soft, uneven coast, the same one every time. */
-export function coast(b: { x: number; y: number; w: number; h: number }, seed: number, pad = 0): string {
-  const cx = b.x + b.w / 2;
-  const cy = b.y + b.h / 2;
-  const n = 22;
-  const pts = Array.from({ length: n }, (_, i) => {
-    const a = (i / n) * Math.PI * 2;
-    const wob = 0.94 + 0.05 * Math.sin(i * 2.4 + seed * 1.7) + 0.035 * Math.sin(i * 5.1 + seed * 3.1);
-    // Between an ellipse and a box, so that every city stands on land.
-    const p = 4.4;
-    const r = (Math.abs(Math.cos(a)) ** p + Math.abs(Math.sin(a)) ** p) ** (-1 / p);
-    return [cx + Math.cos(a) * r * (b.w / 2 - 6 + pad) * wob, cy + Math.sin(a) * r * (b.h / 2 - 6 + pad) * wob] as const;
-  });
-  const mid = (i: number) => { const p = pts[i % n]; const q = pts[(i + 1) % n]; return `${((p[0] + q[0]) / 2).toFixed(1)} ${((p[1] + q[1]) / 2).toFixed(1)}`; };
-  return `M${mid(0)}${pts.map((_, i) => `Q${pts[(i + 1) % n][0].toFixed(1)} ${pts[(i + 1) % n][1].toFixed(1)} ${mid(i + 1)}`).join('')}Z`;
 }

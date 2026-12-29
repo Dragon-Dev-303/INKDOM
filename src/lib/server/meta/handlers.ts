@@ -158,7 +158,7 @@ export async function postWorld(db: Rpc, user: string, b: Body, now = Date.now()
     case 'leave_world': await call(db, 'world_leave', { ...me, p_world: need(b.world, 'world', 20) }); return {};
     case 'wonder': {
       const city = findCity(String(b.city));
-      if (!city?.isCapital) throw new RuleError('not_found', 'Wonders are built in regional capitals.', 404);
+      if (!city) throw new RuleError('not_found', 'There is no such city.', 404);
       return call(db, 'wonder_fund', { ...me, p_city: city.id, p_type: oneOf(b.type, 'type', WONDER_TYPES), p_points: int(b.points, 'points', 1, 1_000_000), p_goal: (await loadEconomy(db)).wonderCost });
     }
   }

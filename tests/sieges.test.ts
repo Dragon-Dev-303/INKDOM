@@ -72,8 +72,8 @@ describe('sieges on the game server', () => {
 
   it('defenders get time to arrive; strangers and room codes do not get in', async () => {
     const [a, d, x] = [await team('Bravos', 'BRA'), await team('Deltas', 'DEL'), await team('Xrays', 'XRA')];
-    await db.call('admin_building', { p_building: 'inkwell-2', p_world: 'prime', p_city: 'inkwell', p_owner: (await h.getTeam(db, d)).team!.faction.id, p_defence: 9, p_repair: 100, p_garrison: 3, p_shield_hours: 0 });
-    const siege = await declare(a, 'inkwell-2');
+    await db.call('admin_building', { p_building: 'quillport-11', p_world: 'prime', p_city: 'quillport', p_owner: (await h.getTeam(db, d)).team!.faction.id, p_defence: 9, p_repair: 100, p_garrison: 3, p_shield_hours: 0 });
+    const siege = await declare(a, 'quillport-11');
     const [ca, cd, cx] = [await connect(a, 'Bravo'), await connect(d, 'Delta'), await connect(x, 'Xray')];
     // The defender is first, but the attacker hosts.
     cd.send({ t: 'siege.join', id: siege });
@@ -101,14 +101,14 @@ describe('sieges on the game server', () => {
     ca.send({ t: 'room.leave' }); cd.send({ t: 'room.leave' });
     await ca.wait('room.closed');
     server.rooms.sweep(Date.now() + 120_000);
-    await until(async () => (await h.getHistory(db, null, 'inkwell-2'))!.length === 1);
-    expect(await h.getHistory(db, null, 'inkwell-2')).toMatchObject([{ winner: 'defender' }]);
-    expect(await owner('inkwell-2')).toBe('DEL');
+    await until(async () => (await h.getHistory(db, null, 'quillport-11'))!.length === 1);
+    expect(await h.getHistory(db, null, 'quillport-11')).toMatchObject([{ winner: 'defender' }]);
+    expect(await owner('quillport-11')).toBe('DEL');
   });
 
   it('a siege that was called off is not played', async () => {
     const a = await team('Golfs', 'GOL');
-    const siege = await declare(a, 'vellum-2');
+    const siege = await declare(a, 'quillport-12');
     const c = await connect(a, 'Golf');
     c.send({ t: 'siege.join', id: siege });
     await c.wait('room');
@@ -116,7 +116,7 @@ describe('sieges on the game server', () => {
     c.send({ t: 'room.update', ready: true });
     c.send({ t: 'room.start' });
     await c.wait('error', (m) => /called off/.test(m.message));
-    expect(await owner('vellum-2')).toBeNull();
+    expect(await owner('quillport-12')).toBeNull();
   });
 });
 

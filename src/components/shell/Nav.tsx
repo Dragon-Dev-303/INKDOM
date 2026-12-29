@@ -5,37 +5,52 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { FEATURE_ICON, GameIcon, type IconName } from '@/components/fx/GameIcon';
 import { HighlightBadge, useHighlights } from '@/components/Highlight';
-import { featureHref, featuresByGroup, navFeatureForPath, STATUS_LABELS, type FeatureGroup } from '@/features/registry';
+import { featureHref, featuresByGroup, getFeature, navFeatureForPath, type FeatureGroup } from '@/features/registry';
 import { useAccount } from '@/lib/account/AccountContext';
+import { DISCORD_URL } from '@/lib/brand';
 
 const GROUPS = featuresByGroup();
-const ADMIN_GROUPS = featuresByGroup({ includeAdmin: true });
 
-/** Every screen, by group, from the feature registry (admin entries only for admins). */
+/** The menu: four columns of about the same length, with a word on what waits behind every entry. */
+const MENU: readonly { title: string; tone: string; items: readonly (readonly [id: string, hint: string])[] }[] = [
+  { title: 'Play', tone: 'play', items: [['hub', 'Your boss and today’s reward'], ['play', 'Story and 15 battle modes'], ['online', 'Fight real players'], ['tutorial', 'Learn it in five lessons'], ['moves', 'Every punch, kick and combo']] },
+  { title: 'World & army', tone: 'world', items: [['world', 'Conquer the city'], ['events', 'What is on this week'], ['boss', 'Build your fighter'], ['hangar', 'Pick your squad of bots'], ['commander', 'Lead a siege from above']] },
+  { title: 'Community', tone: 'community', items: [['team', 'Your team and its treasury'], ['friends', 'Bring friends, earn points'], ['leaderboard', 'The best of the season'], ['inbox', 'Messages and news'], ['profile', 'Your stats and battles']] },
+  { title: 'Shop & more', tone: 'store', items: [['shop', 'Points, weapons and looks'], ['settings', 'Controls, sound and picture'], ['help', 'Answers, or report a player'], ['account', 'Sign in and password'], ['admin', 'Run the game']] },
+];
+
+/** Every screen, and the way to the community (the admin entry only for admins). */
 export function NavList({ activeId, onNavigate, isAdmin = false }: { activeId: string | null; onNavigate?: () => void; isAdmin?: boolean }) {
   const marks = useHighlights();
   return (
-    <div className="hub-nav">
-      {(isAdmin ? ADMIN_GROUPS : GROUPS).map((g) => (
-        <div key={g.group} className={`hub-nav-group nav-${g.group}`}>
-          <h2 className="hub-nav-heading" id={`nav-${g.group}`}>{g.label}</h2>
-          <ul aria-labelledby={`nav-${g.group}`}>
-            {g.features.map((f) => {
-              const active = f.id === activeId;
-              return (
-                <li key={f.id}>
-                  <Link href={featureHref(f)} className={`hub-nav-link${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onNavigate}>
-                    <GameIcon name={FEATURE_ICON[f.id]} size={38} />
-                    <span className="hub-nav-title">{f.title}</span>
-                    <HighlightBadge items={marks} kind="menu" id={f.id} />
-                    {f.status === 'planned' && <span className={`hub-badge hub-badge-${f.status}`}>{STATUS_LABELS[f.status]}</span>}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+    <div className="menu-in">
+      <div className="menu-cols">
+        {MENU.map((g) => (
+          <section key={g.tone} className={`menu-col menu-${g.tone}`} aria-labelledby={`nav-${g.tone}`}>
+            <h2 id={`nav-${g.tone}`}>{g.title}</h2>
+            <ul>
+              {g.items.map(([id, hint]) => {
+                const f = getFeature(id)!;
+                if (f.adminOnly && !isAdmin) return null;
+                return (
+                  <li key={id}>
+                    <Link href={featureHref(f)} className={`menu-link${id === activeId ? ' active' : ''}`} aria-current={id === activeId ? 'page' : undefined} onClick={onNavigate}>
+                      <span className="menu-icon"><GameIcon name={FEATURE_ICON[id]} size={34} /></span>
+                      <span className="menu-text"><strong>{id === 'hub' ? 'Lobby' : f.title}</strong><small>{hint}</small></span>
+                      <HighlightBadge items={marks} kind="menu" id={id} />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+      <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" className="menu-discord">
+        <GameIcon name="chat" size={52} />
+        <span><strong>Join our Discord</strong><small>Find teammates, hear news first and tell us what to build next.</small></span>
+        <b className="btn">Join now</b>
+      </a>
     </div>
   );
 }
