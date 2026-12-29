@@ -14,7 +14,7 @@ import { fetchAccount, OFFLINE_ACCOUNT, signOut as apiSignOut, type AccountState
 interface AccountCtx {
   account: AccountState;
   loading: boolean;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<AccountState>;
   setAccount: (a: AccountState) => void;
   signOut: () => Promise<void>;
   /** Came with the link of a friend or a promoter. */
@@ -22,7 +22,7 @@ interface AccountCtx {
 }
 
 const Ctx = createContext<AccountCtx>({
-  account: OFFLINE_ACCOUNT, loading: true, refresh: async () => {}, setAccount: () => {}, signOut: async () => {}, invite: null,
+  account: OFFLINE_ACCOUNT, loading: true, refresh: async () => OFFLINE_ACCOUNT, setAccount: () => {}, signOut: async () => {}, invite: null,
 });
 
 export function AccountProvider({ children }: { children: ReactNode }) {
@@ -34,6 +34,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     // A failed request says nothing about the player: keep what we knew rather than signing them out on screen.
     setAccount((prev) => (a.unreachable && prev.signedIn ? prev : a));
     setLoading(false);
+    return a;
   }, []);
 
   useEffect(() => {

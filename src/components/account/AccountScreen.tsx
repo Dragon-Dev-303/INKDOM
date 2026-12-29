@@ -7,7 +7,7 @@ import { useAccount } from '@/lib/account/AccountContext';
 import {
   checkUsername, googleEnabled, resendConfirmation, sendPasswordReset, signInWithEmail, signInWithGoogle, signInWithPassword, signUp, updatePassword,
 } from '@/lib/account/api';
-import { authProblemMessage, DEFAULT_AFTER_AUTH, EMAIL_RE, safeNext, validateSignIn, validateSignUp } from '@/lib/account/flow';
+import { authProblemMessage, DEFAULT_AFTER_AUTH, EMAIL_RE, safeNext, validateSignIn, validateSignUp, VPN_MESSAGE } from '@/lib/account/flow';
 import { lookUpCode, type CodeInfo } from '@/lib/promo';
 import { cleanRef, CODE_MAX, loadRef } from '@/lib/referral';
 import { normalizeUsername, passwordStrength, usernameProblem } from '@/lib/usernames';
@@ -75,7 +75,8 @@ export default function AccountScreen() {
 
   /** After a successful sign-in / sign-up: load the account, then join the game. */
   const enterGame = async () => {
-    await refresh();
+    const a = await refresh();
+    if (a.vpn) return setMsg({ kind: 'error', text: VPN_MESSAGE });
     router.push(next);
   };
 
@@ -168,6 +169,7 @@ function SignInForm({ setMsg, onDone, go, email, setEmail }: EnterProps) {
     if (!r.ok) { setBusy(false); return setMsg({ kind: 'error', text: r.error, ...(r.unconfirmed ? { resendTo: email.trim() } : {}) }); }
     setMsg({ kind: 'success', text: 'Signed in. Joining the game…' });
     await onDone();
+    setBusy(false);
   };
   return (
     <form className={css.form} onSubmit={submit} noValidate>
@@ -239,6 +241,7 @@ function SignUpForm({ setMsg, onDone, go, next, email, setEmail }: EnterProps) {
     }
     setMsg({ kind: 'success', text: `Welcome, ${u}! Your account is ready. Joining the game…` });
     await onDone();
+    setBusy(false);
   };
 
   const nameHint = nameState.checking ? 'Checking…' : nameState.problem ?? (nameState.available ? 'Available ✓' : '3–20 characters: letters, numbers, _');

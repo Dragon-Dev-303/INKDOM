@@ -10,7 +10,7 @@ const best = (rows: CountryRow[], key: 'players' | 'active_30d' | 'revenue_cents
 
 /** Where players come from: which countries join, stay and pay. */
 export default function CountriesTab({ show }: { /** Open the list of players of one country. */ show: (country: string) => void }) {
-  const [res, reload] = useAdminData<{ countries: CountryRow[] }>('/api/admin/countries');
+  const [res, reload] = useAdminData<{ countries: CountryRow[]; vpnCheck: boolean }>('/api/admin/countries');
   if (res.status === 'loading') return <Loading />;
   if (res.status === 'error') return <ErrorNote error={res.error} />;
   const all = res.data.countries;
@@ -47,7 +47,10 @@ export default function CountriesTab({ show }: { /** Open the list of players of
             </table>
           </div>
         )}
-        <p className="muted small hub-mt">The country is saved the first time a player visits while signed in. Players who joined earlier appear under “Not known yet” until they come back. A VPN shows the country of the VPN.</p>
+        <p className="muted small hub-mt">The country is saved when a player creates an account, or at the first signed-in visit. Players who joined before this was so appear under “Not known yet” until they sign in.</p>
+        {res.data.vpnCheck
+          ? <p className="muted small">VPN and proxy check: on. New players must turn their VPN off once, when they join.</p>
+          : <p className="notice">VPN and proxy check: off, so a VPN shows the country of the VPN. To turn it on, set PROXYCHECK_KEY in Vercel (docs/ADMIN.md).</p>}
       </Panel>
     </div>
   );
