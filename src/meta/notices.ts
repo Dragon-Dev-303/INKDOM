@@ -1,7 +1,9 @@
+import type { WelcomeOffer } from './welcome';
+
 /** Banner over every hub page and planned maintenance; both are set in the admin panel. */
 export interface Notice { text: string; level: 'info' | 'warn'; /** Hidden after this moment (ISO); null = until it is taken down. */ until: string | null }
 export interface MaintenancePlan { startsAt: string; endsAt: string; message: string }
-export interface HubNotices { notice: Notice | null; maintenance: MaintenancePlan | null; /** Only while it runs. */ sale: { title: string; endsAt: string; top: number } | null }
+export interface HubNotices { notice: Notice | null; maintenance: MaintenancePlan | null; /** Only while it runs. */ sale: { title: string; endsAt: string; top: number } | null; /** Gift for joining now. */ welcome: WelcomeOffer | null }
 
 const time = (v: unknown): string | null => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null);
 export function cleanNotice(v: unknown): Notice | null {

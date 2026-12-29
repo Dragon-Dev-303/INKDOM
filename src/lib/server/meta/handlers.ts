@@ -5,8 +5,9 @@ import { isLoadout, type ToolId } from '@/game/config/tools';
 import type { BossBuild } from '@/meta/boss';
 import { cleanEconomy, incomeRates, workCost, type BuildingWork, type Economy } from '@/meta/economy';
 import { cleanMaintenance, cleanNotice, type HubNotices } from '@/meta/notices';
-import { cleanSale, saleRuns, saleTop } from '@/meta/sale';
+import { cleanSales, currentSale, saleTop } from '@/meta/sale';
 import { lookProblem, MAX_ROSTER, ROLES, teamProblem, type TeamForm, type TeamLook } from '@/meta/team';
+import type { WelcomeOffer } from '@/meta/welcome';
 import type { CalendarData, FriendsData, InboxData, MeData, RankingsData, TeamData, WorldData } from '@/meta/types';
 import { findBuilding, findCity, GLOBAL_WORLD, windowAt, WONDER_TYPES, worldDef, worldOf } from '@/meta/world';
 import { EMAIL_RE } from '@/lib/account/flow';
@@ -27,10 +28,13 @@ const check = (problem: string | null) => { if (problem) throw new ValidationErr
 
 export const loadEconomy = async (db: Rpc): Promise<Economy> => cleanEconomy(await call(db, 'meta_setting', { p_key: 'economy' }));
 
+/** Never in the way of the rest: before migration 20270101000000_welcome_gift.sql there is no gift. */
+const welcomeOffer = (db: Rpc, user: string | null) => call<WelcomeOffer | null>(db, 'welcome_offer', { p_user: user }).catch(() => null);
+
 // ---------------- player ----------------
 export async function getMe(db: Rpc, user: string): Promise<MeData> {
-  const [me, economy] = await Promise.all([call<Omit<MeData, 'dailyRewards'>>(db, 'meta_me', { p_user: user }), loadEconomy(db)]);
-  return { ...me, dailyRewards: economy.daily };
+  const [me, economy, welcome] = await Promise.all([call<Omit<MeData, 'dailyRewards' | 'welcome'>>(db, 'meta_me', { p_user: user }), loadEconomy(db), welcomeOffer(db, user)]);
+  return { ...me, dailyRewards: economy.daily, welcome };
 }
 
 export function parseBoss(v: unknown): BossBuild {
@@ -43,7 +47,8 @@ export function parseBoss(v: unknown): BossBuild {
 }
 
 export async function postMe(db: Rpc, user: string, b: Body): Promise<unknown> {
-  switch (oneOf(b.action, 'action', ['daily', 'boss'])) {
+  switch (oneOf(b.action, 'action', ['daily', 'boss', 'welcome'])) {
+    case 'welcome': return call(db, 'claim_welcome', { p_user: user });
     case 'daily': return call(db, 'claim_daily', { p_user: user, p_rewards: (await loadEconomy(db)).daily });
     default: await call(db, 'save_boss', { p_user: user, p_build: parseBoss(b.build) }); return {};
   }
@@ -179,9 +184,10 @@ export async function postWorld(db: Rpc, user: string, b: Body, now = Date.now()
 
 // ---------------- banner on every hub page ----------------
 export async function getNotices(db: Rpc, now = Date.now()): Promise<HubNotices> {
-  const [notice, maintenance, saved] = await Promise.all(['announcement', 'maintenance', 'sale'].map((p_key) => call(db, 'meta_setting', { p_key })));
-  const sale = cleanSale(saved);
+  const setting = (p_key: string) => call(db, 'meta_setting', { p_key });
+  const [notice, maintenance, saved, welcome] = await Promise.all([setting('announcement'), setting('maintenance'), setting('sale'), welcomeOffer(db, null)]);
+  const sale = currentSale(cleanSales(saved), now);
   const n = cleanNotice(notice);
   const m = cleanMaintenance(maintenance);
-  return { notice: n && (!n.until || Date.parse(n.until) > now) ? n : null, maintenance: m && Date.parse(m.endsAt) > now ? m : null, sale: saleRuns(sale, now) ? { title: sale.title, endsAt: sale.endsAt, top: saleTop(sale) } : null };
+  return { notice: n && (!n.until || Date.parse(n.until) > now) ? n : null, maintenance: m && Date.parse(m.endsAt) > now ? m : null, sale: sale ? { title: sale.title, endsAt: sale.endsAt, top: saleTop(sale) } : null, welcome };
 }

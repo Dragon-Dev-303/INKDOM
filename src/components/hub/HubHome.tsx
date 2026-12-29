@@ -19,9 +19,12 @@ import { currentSeason, effects, phaseOf } from './EventsScreen';
 import { fmtRelative } from './format';
 import { useAction, useMounted, useNow, useService } from './hooks';
 import { RewardDialog } from './RewardDialog';
+import { WelcomeDialog } from './WelcomeDialog';
 
 /** Day the reward window was closed without collecting: it opens by itself once per visit. */
 let reminded = '';
+/** The same for the welcome gift. */
+let welcomed = false;
 
 function RailButton({ icon, label, alert = false, ...to }: { icon: IconName; label: ReactNode; alert?: boolean } & ({ href: string } | { onClick: () => void })) {
   const inside = <><GameIcon name={icon} size={40} />{alert && <span className="rail-alert" aria-hidden="true">!</span>}<span>{label}</span></>;
@@ -38,6 +41,8 @@ export default function HubHome() {
   const now = useNow();
   const mounted = useMounted();
   const act = useAction();
+  const gift = useAction();
+  const [giftClosed, setGiftClosed] = useState(false);
   const [asked, setAsked] = useState<boolean | null>(null);
   const data = me.status === 'ready' ? me.data : null;
   const id = data?.boss?.character ?? (mounted ? loadFighter() : DEFAULT_FIGHTER);
@@ -51,8 +56,10 @@ export default function HubHome() {
   const due = !!data && !data.daily.claimed;
   // A dialog lies over everything: it waits until the loading screen and the film are over.
   const intro = useIntro();
-  const rewardOpen = !intro && (asked ?? (due && reminded !== data.daily.today));
+  const welcome = !intro && !giftClosed && !welcomed ? data?.welcome ?? null : null;
+  const rewardOpen = !intro && !welcome && (asked ?? (due && reminded !== data.daily.today));
   const claim = () => act.run(() => services.claimDaily(), (r) => `◆ ${r.points} collected. Come back tomorrow for the next one.`).then((ok) => { if (ok) { setAsked(true); reloadMe(); void refresh(); } return ok; });
+  const claimGift = () => gift.run(() => services.claimWelcome(), (r) => `◆ ${r.points}`).then((ok) => { if (ok) { reloadMe(); void refresh(); } return ok; });
 
   return (
     <div className="lobby">
@@ -106,6 +113,7 @@ export default function HubHome() {
         </Link>
       </div>
 
+      {welcome && data && <WelcomeDialog offer={welcome} name={data.name} busy={gift.busy} error={gift.result && !gift.result.ok ? gift.result.text : null} onClaim={claimGift} onClose={() => { welcomed = true; setGiftClosed(true); }} />}
       {rewardOpen && <RewardDialog me={data} signedOut={me.status === 'error' && me.code === 'signed_out'} busy={act.busy} result={act.result ?? (me.status === 'error' && me.code !== 'signed_out' ? { ok: false, text: me.error } : null)} onClaim={claim} onClose={() => { reminded = data?.daily.today ?? ''; setAsked(false); }} />}
     </div>
   );

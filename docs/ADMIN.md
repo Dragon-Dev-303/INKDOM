@@ -40,8 +40,8 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 | World | Every building of the shared map | Set owner, defence, condition, garrison and protection |
 | Events | Events and seasons | Create, edit and delete events · create seasons · end a season and pay the rewards |
 | Messages | Banner, planned maintenance | Banner on every page · plan maintenance (the game server follows it) · message to every inbox |
-| Prices | Point packs and cosmetics | Plan or end a sale of point packs (name, start, end, price per pack) · change the price of a cosmetic · take one out of the shop |
-| Economy | Prices, incomes and times of teams and territory | Change any number |
+| Prices | Point packs and cosmetics | Plan several sales of point packs ahead, with buttons for holidays and for 10, 30 and 50 % · change, remove or end a sale · change the price of a cosmetic · take one out of the shop |
+| Economy | Welcome gift for new players; prices, incomes and times of teams and territory | Plan, change or end the gift · change any number |
 | Payments | Number of payments per status, money received, payment methods on or off, and every payment with its status in plain words. **Needs a look** collects wrong amounts and payments that wait too long (1 day, bank transfers 5). Refreshes every 30 s | **Paid:** refund. **Pending/failed/expired:** credit manually. **Pending:** mark failed or expired · export CSV |
 | Matches | Online results with details per match, local playtest logs | Export CSV |
 | Feedback | Playtest forms with ratings and answers, filterable by build | — |

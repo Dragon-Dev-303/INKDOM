@@ -1,18 +1,20 @@
 'use client';
 
 import { useState } from 'react';
-import { COSMETICS, formatUsd, isPrice, packPoints, POINT_PACKS, PRICE_MAX, SLOT_LABELS, type Catalog } from '@/game/config/shop';
+import { COSMETICS, isPrice, PRICE_MAX, SLOT_LABELS, type Catalog } from '@/game/config/shop';
 import { NOTICE_MAX } from '@/lib/admin/rules';
 import { DEFAULT_ECONOMY, ECONOMY_FIELDS, ECONOMY_KEYS, economyProblem, type Economy } from '@/meta/economy';
 import type { MaintenancePlan, Notice } from '@/meta/notices';
-import { MIN_PRICE_CENTS, saleProblem, saleRuns, type Sale } from '@/meta/sale';
+import type { Sale } from '@/meta/sale';
+import { WELCOME_MAX_POINTS, welcomeDay, welcomePhase, welcomeProblem, type WelcomeGift } from '@/meta/welcome';
 import { fmtNum } from '../hub/format';
 import { ErrorNote, Loading, Panel, RarityChip } from '../hub/ui';
 import { adminPost } from './api';
+import SalesPlanner from './SalesPlanner';
 import { ConfirmDialog, fmtWhen, fromLocal, ResultNote, toLocal, useAdminData } from './shared';
 
-interface Content { economy: Economy; catalog: Catalog; announcement: Notice | null; maintenance: MaintenancePlan | null; sale: Sale | null; /** Server clock. */ now: number; saved: Record<string, { at: string; by: string | null }> }
-type Save = (key: string, value: unknown, text: string) => Promise<string | null>;
+export interface Content { economy: Economy; catalog: Catalog; announcement: Notice | null; maintenance: MaintenancePlan | null; sales: Sale[]; welcome: WelcomeGift | null; /** Players who collected a welcome gift; null = the database part is missing. */ gifts: number | null; /** Server clock. */ now: number; saved: Record<string, { at: string; by: string | null }> }
+export type Save = (key: string, value: unknown, text: string) => Promise<string | null>;
 
 /** Loads all settings and gives one part to a form, which starts afresh after every save. */
 function useContent(render: (c: Content, save: Save, key: string) => React.ReactNode) {
@@ -29,9 +31,41 @@ function useContent(render: (c: Content, save: Save, key: string) => React.React
   };
   return <div className="hub-grid"><ResultNote result={result} onClose={() => setResult(null)} />{render(res.data, save, JSON.stringify(res.data.saved))}</div>;
 }
-const Saved = ({ s }: { s?: { at: string; by: string | null } }) => <span className="muted small">{s ? `Last changed ${fmtWhen(s.at)} by ${s.by ?? 'unknown'}` : 'Never changed'}</span>;
+export const Saved = ({ s }: { s?: { at: string; by: string | null } }) => <span className="muted small">{s ? `Last changed ${fmtWhen(s.at)} by ${s.by ?? 'unknown'}` : 'Never changed'}</span>;
 
-export const EconomyTab = () => useContent((c, save, key) => <EconomyForm key={key} c={c} save={save} />);
+export const EconomyTab = () => useContent((c, save, key) => <><WelcomeForm key={`w${key}`} c={c} save={save} /><EconomyForm key={`e${key}`} c={c} save={save} /></>);
+/** Points for everybody who joins between two days. */
+function WelcomeForm({ c, save }: { c: Content; save: Save }) {
+  const g = c.welcome;
+  const phase = g ? welcomePhase(g, c.now) : 'over';
+  const today = new Date(c.now).toISOString().slice(0, 10);
+  const [f, setF] = useState({ title: g?.title ?? 'Test play', points: String(g?.points ?? 1000), firstDay: g?.firstDay ?? today, lastDay: g?.lastDay ?? today, limit: String(g?.limit ?? 1000) });
+  const [ask, setAsk] = useState<'save' | 'end' | null>(null);
+  const whole = (v: string) => (v.trim() === '' ? NaN : Number(v));
+  const draft: WelcomeGift = { title: f.title.trim(), points: whole(f.points), firstDay: f.firstDay, lastDay: f.lastDay, limit: whole(f.limit) };
+  const problem = welcomeProblem(draft);
+  const field = (id: string, label: string, key: keyof typeof f, props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <div className="field"><label htmlFor={id}>{label}</label><input id={id} className="input" value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} {...props} /></div>
+  );
+  if (c.gifts === null) return <Panel title="Welcome gift for new players" icon="🎁"><p>Not available yet. Apply supabase/migrations/20270101000000_welcome_gift.sql.</p></Panel>;
+  return (
+    <Panel title="Welcome gift for new players" icon="🎁">
+      <p>{!g || phase === 'over' ? 'No gift is running.' : <><b>“{g.title}” {phase === 'running' ? 'is running' : 'is planned'}:</b> {fmtNum(g.points)} points for everybody who joins from {welcomeDay(g.firstDay)} to {welcomeDay(g.lastDay)}{g.limit > 0 ? `, for the first ${fmtNum(g.limit)} players` : ''}.</>} <b>{fmtNum(c.gifts)}</b> {c.gifts === 1 ? 'player has' : 'players have'} collected a gift so far.</p>
+      <p className="muted small">Each new player collects it once in the lobby, after confirming their email. It starts and ends by itself; days are counted in UTC. Visitors see a banner on every page. Who joins on the last day has one more week to collect.</p>
+      <div className="hub-row" style={{ alignItems: 'flex-end' }}>
+        {field('wg-t', 'Name', 'title', { maxLength: 40 })}
+        {field('wg-p', 'Points', 'points', { type: 'number', min: 1, max: WELCOME_MAX_POINTS, style: { width: 110 } })}
+        {field('wg-a', 'First day', 'firstDay', { type: 'date' })}
+        {field('wg-b', 'Last day', 'lastDay', { type: 'date' })}
+        {field('wg-l', 'Players at most (0 = no limit)', 'limit', { type: 'number', min: 0, style: { width: 130 } })}
+      </div>
+      {problem && <p className="muted small" role="status">{problem}</p>}
+      <div className="hub-row"><button className="btn primary" disabled={!!problem} onClick={() => setAsk('save')}>Save the gift</button>{g && phase !== 'over' && <button className="btn" onClick={() => setAsk('end')}>End the gift</button>}<Saved s={c.saved.welcome} /></div>
+      {ask === 'save' && <ConfirmDialog title={`Save “${draft.title}”?`} confirmLabel="Save the gift" effect={`${fmtNum(draft.points)} points for everybody who joins from ${welcomeDay(draft.firstDay)} to ${welcomeDay(draft.lastDay)}${draft.limit > 0 ? `. At most ${fmtNum(draft.limit)} players, so at most ${fmtNum(draft.limit * draft.points)} points` : ', without a limit'}.`} onConfirm={() => save('welcome', draft, 'The welcome gift is saved.')} onClose={() => setAsk(null)} />}
+      {ask === 'end' && <ConfirmDialog title="End the gift?" confirmLabel="End the gift" effect="Nobody can collect it any more, also players who joined already but have not collected it. Points already given stay." onConfirm={() => save('welcome', null, 'The gift is over.')} onClose={() => setAsk(null)} />}
+    </Panel>
+  );
+}
 function EconomyForm({ c, save }: { c: Content; save: Save }) {
   const start = Object.fromEntries(ECONOMY_KEYS.map((k) => [k, String(c.economy[k])]));
   const [f, setF] = useState<Record<string, string>>({ ...start, daily: c.economy.daily.join(', ') });
@@ -65,50 +99,7 @@ function EconomyForm({ c, save }: { c: Content; save: Save }) {
   );
 }
 
-export const PricesTab = () => useContent((c, save, key) => <><SaleForm key={`s${key}`} c={c} save={save} /><PricesForm key={`p${key}`} c={c} save={save} /></>);
-/** Lower prices for point packs, for a holiday or a weekend. */
-function SaleForm({ c, save }: { c: Content; save: Save }) {
-  const s = c.sale;
-  const over = !!s && Date.parse(s.endsAt) <= c.now;
-  const running: boolean = saleRuns(s, c.now);
-  const dollars = (cents: number) => (cents / 100).toFixed(2);
-  const [f, setF] = useState(() => ({ title: s?.title ?? '', startsAt: toLocal(s && !over ? s.startsAt : new Date(c.now).toISOString()), endsAt: toLocal(s && !over ? s.endsAt : new Date(c.now + 7 * 86_400_000).toISOString()) }));
-  const [prices, setPrices] = useState<Record<string, string>>(Object.fromEntries(POINT_PACKS.map((p) => [p.id, dollars(s?.prices[p.id] ?? p.priceCents)])));
-  const [pct, setPct] = useState('30');
-  const [ask, setAsk] = useState<'save' | 'end' | null>(null);
-  const cents = (id: string) => (prices[id].trim() === '' ? NaN : Math.round(Number(prices[id]) * 100));
-  const draft: Sale = { title: f.title.trim(), startsAt: fromLocal(f.startsAt), endsAt: fromLocal(f.endsAt), prices: Object.fromEntries(POINT_PACKS.filter((p) => cents(p.id) !== p.priceCents).map((p) => [p.id, cents(p.id)])) };
-  const problem = saleProblem(draft);
-  const share = Number(pct);
-  const fill = () => setPrices(Object.fromEntries(POINT_PACKS.map((p) => [p.id, dollars(Math.max(MIN_PRICE_CENTS, Math.round(p.priceCents * (1 - share / 100))))])));
-  return (
-    <Panel title="Sale of point packs" icon="🎉">
-      <p>{!s || over ? 'No sale is planned.' : running ? <><b>“{s.title}” is running</b> until {fmtWhen(s.endsAt)}.</> : <><b>“{s.title}” is planned</b> from {fmtWhen(s.startsAt)} to {fmtWhen(s.endsAt)}.</>}</p>
-      <p className="muted small">It starts and ends by itself. Players see the old price crossed out, the end of the sale, and a banner on every page. Payments started during the sale keep the low price.</p>
-      <div className="hub-row" style={{ alignItems: 'flex-end' }}>
-        <div className="field" style={{ flex: 1, minWidth: 180 }}><label htmlFor="sl-t">Name</label><input id="sl-t" className="input" maxLength={60} placeholder="New Year sale" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></div>
-        <div className="field"><label htmlFor="sl-a">Start</label><input id="sl-a" className="input" type="datetime-local" value={f.startsAt} onChange={(e) => setF({ ...f, startsAt: e.target.value })} /></div>
-        <div className="field"><label htmlFor="sl-b">End</label><input id="sl-b" className="input" type="datetime-local" value={f.endsAt} onChange={(e) => setF({ ...f, endsAt: e.target.value })} /></div>
-      </div>
-      <div className="hub-row" style={{ alignItems: 'flex-end' }}>
-        <div className="field"><label htmlFor="sl-p">Everything cheaper by %</label><input id="sl-p" className="input" style={{ width: 110 }} type="number" min={1} max={90} value={pct} onChange={(e) => setPct(e.target.value)} /></div>
-        <div className="field"><button className="btn" disabled={!(share >= 1 && share <= 90)} onClick={fill}>Fill in the prices</button></div>
-      </div>
-      <div className="hub-table-wrap"><table className="hub-table">
-        <thead><tr><th>Pack</th><th className="num">Normal price</th><th>Sale price in $</th><th className="num">Cheaper by</th></tr></thead>
-        <tbody>{POINT_PACKS.map((p) => (
-          <tr key={p.id}><td>◆ {fmtNum(packPoints(p))}</td><td className="num">{formatUsd(p.priceCents)}</td>
-            <td><input className="input" style={{ width: 110 }} type="number" step="0.01" min={MIN_PRICE_CENTS / 100} max={dollars(p.priceCents)} aria-label={`Sale price of ${packPoints(p)} points`} value={prices[p.id]} onChange={(e) => setPrices({ ...prices, [p.id]: e.target.value })} /></td>
-            <td className="num">{cents(p.id) < p.priceCents ? `${Math.round((1 - cents(p.id) / p.priceCents) * 100)}%` : '—'}</td></tr>
-        ))}</tbody>
-      </table></div>
-      {problem && <p className="muted small" role="status">{problem}</p>}
-      <div className="hub-row"><button className="btn primary" disabled={!!problem} onClick={() => setAsk('save')}>Save the sale</button>{s && !over && <button className="btn" onClick={() => setAsk('end')}>End the sale</button>}<Saved s={c.saved.sale} /></div>
-      {ask === 'save' && <ConfirmDialog title={`Save “${draft.title}”?`} confirmLabel="Save the sale" effect={<><p>From {fmtWhen(draft.startsAt)} to {fmtWhen(draft.endsAt)} (your time):</p><ul>{POINT_PACKS.filter((p) => draft.prices[p.id]).map((p) => <li key={p.id}>◆ {fmtNum(packPoints(p))}: {formatUsd(p.priceCents)} → {formatUsd(draft.prices[p.id])}</li>)}</ul></>} onConfirm={() => save('sale', draft, 'The sale is saved.')} onClose={() => setAsk(null)} />}
-      {ask === 'end' && <ConfirmDialog title="End the sale?" confirmLabel="End the sale" effect="The normal prices are back right away." onConfirm={() => save('sale', null, 'The sale is over.')} onClose={() => setAsk(null)} />}
-    </Panel>
-  );
-}
+export const PricesTab = () => useContent((c, save, key) => <><SalesPlanner key={`s${key}`} c={c} save={save} /><PricesForm key={`p${key}`} c={c} save={save} /></>);
 function PricesForm({ c, save }: { c: Content; save: Save }) {
   const [prices, setPrices] = useState<Record<string, string>>(Object.fromEntries(COSMETICS.map((i) => [i.id, String(c.catalog.prices[i.id] ?? i.price)])));
   const [hidden, setHidden] = useState<string[]>(c.catalog.hidden);

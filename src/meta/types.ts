@@ -1,3 +1,4 @@
+import type { WelcomeOffer } from './welcome';
 import type { MatchDetails } from '@/lib/matchDetails';
 import type { Team as Side } from '@/game/sim/types';
 import type { BossBuild } from './boss';
@@ -22,6 +23,7 @@ export interface MeData {
   boss: BossBuild | null;
   daily: { today: string; claimed: boolean; streak: number };
   dailyRewards: number[];
+  /** Gift for joining during a campaign, not collected yet. */ welcome: WelcomeOffer | null;
   matches: MatchRow[];
 }
 

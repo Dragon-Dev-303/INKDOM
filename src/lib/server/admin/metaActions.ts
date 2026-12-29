@@ -2,7 +2,8 @@ import { cleanCatalog, COSMETICS, isPrice, PRICE_MAX, type Catalog } from '@/gam
 import { economyProblem, cleanEconomy, type Economy } from '@/meta/economy';
 import { EVENT_KIND_IDS, type EventKind } from '@/meta/events';
 import { cleanMaintenance, cleanNotice, type MaintenancePlan, type Notice } from '@/meta/notices';
-import { saleProblem, type Sale } from '@/meta/sale';
+import { MAX_SALES, salesProblem, type Sale } from '@/meta/sale';
+import { welcomeProblem, type WelcomeGift } from '@/meta/welcome';
 import { teamProblem, EMBLEMS } from '@/meta/team';
 import { findBuilding, findCity, worldOf, type BuildingDef } from '@/meta/world';
 import { NOTE_MAX, NOTE_MIN, NOTICE_MAX, UUID_RE } from '@/lib/admin/rules';
@@ -71,8 +72,8 @@ export function parseSeason(b: Body): SeasonInput {
 }
 
 /** Settings stored whole in `game_settings`. Null clears a notice or a maintenance plan. */
-export type Content = { key: 'economy'; value: Economy } | { key: 'catalog'; value: Catalog } | { key: 'announcement'; value: Notice | null } | { key: 'maintenance'; value: MaintenancePlan | null } | { key: 'sale'; value: Sale | null };
-export const CONTENT_KEYS = ['economy', 'catalog', 'announcement', 'maintenance', 'sale'] as const;
+export type Content = { key: 'economy'; value: Economy } | { key: 'catalog'; value: Catalog } | { key: 'announcement'; value: Notice | null } | { key: 'maintenance'; value: MaintenancePlan | null } | { key: 'sale'; value: { sales: Sale[] } | null } | { key: 'welcome'; value: WelcomeGift | null };
+export const CONTENT_KEYS = ['economy', 'catalog', 'announcement', 'maintenance', 'sale', 'welcome'] as const;
 export function parseContent(b: Body): Content {
   const key = oneOf(b.key, 'key', CONTENT_KEYS)!;
   const v = b.value as Body | null;
@@ -98,11 +99,22 @@ export function parseContent(b: Body): Content {
     }
     case 'sale': {
       if (!v) return { key, value: null };
-      const { starts_at, ends_at } = span(v);
-      const sale: Sale = { title: str(v.title, 'Name', 60, { required: true, min: 2 }), startsAt: starts_at, endsAt: ends_at, prices: { ...((v.prices ?? {}) as Record<string, number>) } };
-      const problem = saleProblem(sale);
+      if (!Array.isArray(v.sales)) throw new ValidationError('sales must be a list');
+      const sales = (v.sales as unknown[]).slice(0, MAX_SALES + 1).map((x): Sale => {
+        const o = (x && typeof x === 'object' ? x : {}) as Body;
+        const { starts_at, ends_at } = span(o);
+        return { title: str(o.title, 'Name', 60, { required: true, min: 2 }), startsAt: starts_at, endsAt: ends_at, prices: { ...((o.prices ?? {}) as Record<string, number>) } };
+      });
+      const problem = salesProblem(sales);
       if (problem) throw new ValidationError(problem);
-      return { key, value: sale };
+      return { key, value: { sales } };
+    }
+    case 'welcome': {
+      if (!v) return { key, value: null };
+      const gift: WelcomeGift = { title: str(v.title, 'Name', 40, { required: true, min: 2 }), points: v.points as number, firstDay: String(v.firstDay), lastDay: String(v.lastDay), limit: v.limit as number };
+      const problem = welcomeProblem(gift);
+      if (problem) throw new ValidationError(problem);
+      return { key, value: gift };
     }
     case 'maintenance': {
       if (!v) return { key, value: null };
