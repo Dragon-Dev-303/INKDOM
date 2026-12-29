@@ -103,6 +103,18 @@ vi.mock('@/lib/supabase/browser', () => ({ getBrowserSupabase: () => browser.cli
 const serverSb = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock('@/lib/server/auth', () => ({ getServerSupabase: async () => serverSb.client }));
 
+/** Sign-up goes through our own server: the real route, on the same fake Supabase. */
+function serveSignUp(fake: FakeSupabase) {
+  browser.client = serverSb.client = fake.browser();
+  vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    expect(path).toBe('/api/account/signup');
+    const { POST } = await import('@/app/api/account/signup/route');
+    return POST(new Request(`https://inkdom.test${path}`, { ...init, headers: { ...init.headers, origin: 'https://inkdom.test', 'x-forwarded-for': `198.51.100.${++visitor}` } }));
+  });
+}
+let visitor = 0;
+
 // ---------------------------------------------------------------- protocol client
 
 class Player {
@@ -321,8 +333,7 @@ describe('account API against Supabase Auth (A-5)', () => {
   let fake: FakeSupabase;
   beforeEach(() => {
     fake = new FakeSupabase();
-    browser.client = fake.browser();
-    vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+    serveSignUp(fake);
   });
 
   it('signs up, signs out and signs back in with a password', async () => {
@@ -403,8 +414,7 @@ describe('account API against Supabase Auth (A-5)', () => {
 describe('game server token check', () => {
   it('verifies real accounts, refuses bad tokens and suspended players', async () => {
     const fake = new FakeSupabase();
-    browser.client = fake.browser();
-    vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+    serveSignUp(fake);
     const api = await import('@/lib/account/api');
     await api.signUp({ email: 'hero@example.com', password: 'Str0ng!pass', username: 'ink_hero' });
     const token = (await api.getAccessToken())!;
@@ -438,8 +448,7 @@ describe('after signing in, players join the game (A-6)', () => {
 
   /** Runs the real client API: create the account (or sign in), then hand back the session token. */
   async function signUpAndGetToken(email: string, username: string): Promise<string> {
-    browser.client = fake.browser();
-    vi.stubGlobal('window', { location: { origin: 'https://inkdom.test' } });
+    serveSignUp(fake);
     const api = await import('@/lib/account/api');
     expect(await api.signUp({ email, password: 'Str0ng!pass', username })).toEqual({ ok: true, needsConfirmation: false });
     await api.signOut();

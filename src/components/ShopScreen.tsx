@@ -27,7 +27,7 @@ export function ShopScreen(props: {
   account: AccountState;
   notice: CheckoutNotice | null;
   onAccountChange: (a: AccountState) => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: () => Promise<unknown>;
   onBack: () => void;
 }) {
   const { account } = props;

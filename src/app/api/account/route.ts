@@ -6,7 +6,8 @@ import { bankDetails } from '@/lib/server/payments/bank';
 import { configuredProviders } from '@/lib/server/payments/checkout';
 import { loadCatalog, loadOffer } from '@/lib/server/catalog';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
-import { visitCountry, visitIsNews } from '@/lib/country';
+import { visitIsNews } from '@/lib/country';
+import { checkVisit } from '@/lib/server/visit';
 
 /**
  * GET /api/account — wallet for the signed-in player: balance, owned items, loadout and history.
@@ -52,7 +53,10 @@ export async function GET(req: Request) {
     ]);
     const err = profile.error ?? owned.error ?? payments.error ?? ledger.error;
     if (err) throw new Error(err.message);
-    const country = visitCountry(req.headers);
+    // The first visit decides the country, so it must not come through a VPN. Staff are never kept out.
+    const first = Boolean(profile.data && 'country' in profile.data && !profile.data.country);
+    const { country, vpn } = first ? await checkVisit(req) : { country: null, vpn: false };
+    if (vpn && !isAdmin) return json({ ...base, signedIn: false, vpn: true });
     if (visitIsNews(profile.data, country, Date.now())) {
       const { error } = await db.rpc('note_visit', { p_user: user.id, p_country: country });
       if (error) console.error('note_visit', error.message); // never in the way of the account page

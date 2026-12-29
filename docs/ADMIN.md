@@ -31,7 +31,7 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 |---|---|---|
 | Overview | Players, revenue, pending payments, matches, feedback, wallet consistency, configuration flags, live server numbers, playtest summary | Links to the other tabs |
 | Statistics | Matches, new players and revenue per day; most played modes and room types; average match length | Choose the period |
-| Countries | Players, new and active players, buyers and revenue per country. The country is saved at the first signed-in visit (from the host, no IP address). Needs `20261231000000_player_country.sql` | Open the players of a country |
+| Countries | Players, new and active players, buyers and revenue per country. The country is saved at sign-up or at the first signed-in visit (no IP address); see "Countries and VPNs" below. Needs `20261231000000_player_country.sql` | Open the players of a country |
 | Players | Search by username, exact email or user id; "suspended only" filter | Open a player |
 | Player page | Account, balance, items, payments, points ledger, online matches, admin history | Adjust points · grant or revoke an item (optionally refunding the points paid) · rename · kick · suspend or lift a suspension · payment actions |
 | Reports | What players reported, with the number of other reports about the same player | Resolve · dismiss · open again |
@@ -84,6 +84,15 @@ Without `ADMIN_API_TOKEN` on the game server, every `/admin` path returns 404 an
 `MODERATOR_EMAILS` on the web app lists people who help to keep order. They open the same `/admin` page with fewer tabs: Overview, Players, Reports, Matches, Feedback and Live server.
 
 They may rename, kick and suspend players, close rooms, write to rooms and handle reports. They never see emails, balances, payments or the audit log, cannot change settings, and cannot act against admins or other moderators. The server checks this on every request.
+
+## Countries and VPNs
+
+- **When the country is saved:** when a player creates an account with email and password, even if they never confirm the email. With Google or an email link: at the first signed-in visit. The first country stays.
+- **"Not known yet":** the player joined before this worked and never signed in, or the host reported no country.
+- **VPN and proxy check:** create a free account at [proxycheck.io](https://proxycheck.io), copy the API key, add it in Vercel as `PROXYCHECK_KEY` (Production) and redeploy. `/api/health` then shows `vpnCheck: configured`. The free plan allows 1,000 checks a day; one check is made per sign-up and one at the first visit if the country is still unknown.
+- **What players see:** creating an account through a VPN, proxy or Tor is refused with a request to turn it off. An account whose country is not known yet stays signed out until it is off. Players with a known country are not checked again, and admins and moderators are never kept out.
+- **If proxycheck.io does not answer** (or the daily limit is reached), players are let in and the country of the host is used.
+- The IP address goes to proxycheck.io for the check. It is not stored in our database.
 
 ## 7. Troubleshooting
 

@@ -28,6 +28,12 @@ export function withSignedInFlag(next: string): string {
   return `${next}${next.includes('?') ? '&' : '?'}auth=signed-in`;
 }
 
+/** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
+export const callbackHref = (origin: string, next?: string): string => `${origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
+
+/** Shown when a new account, or the first visit with it, comes through a VPN or proxy. */
+export const VPN_MESSAGE = 'Please turn off your VPN or proxy, then try again. We need to see your real country once, when you join.';
+
 /** `/account` link that brings the player back to `next` afterwards (e.g. an invite link). */
 export function accountHref(view: 'signin' | 'signup', next?: string): string {
   const q = new URLSearchParams();

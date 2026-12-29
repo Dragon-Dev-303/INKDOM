@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Catalog, CosmeticSlot, Loadout } from '@/game/config/shop';
 import type { Sale } from '@/meta/sale';
 import { getBrowserSupabase } from '../supabase/browser';
-import { DEFAULT_AFTER_AUTH, friendlyAuthError, interpretSignUp, safeNext, type AuthResult } from './flow';
+import { callbackHref, friendlyAuthError, type AuthResult } from './flow';
 
 export type { AuthResult } from './flow';
 
@@ -75,6 +75,8 @@ export interface AccountState {
   /** Bank details for transfers (signed in and bank transfer configured). */
   bankDetails?: BankDetailLine[] | null;
   signedIn: boolean;
+  /** Signed in, but the first visit comes through a VPN or proxy: treated as signed out until it is off. */
+  vpn?: boolean;
   /** Listed in ADMIN_EMAILS or MODERATOR_EMAILS (shows the Admin entry in the navigation). */
   isAdmin?: boolean;
   /** Suspended by an admin: cannot buy, equip or play online. */
@@ -140,8 +142,7 @@ export async function startCheckout(method: PayMethod, packId: string, /** What 
 export const buyItem = (itemId: string, price: number) => postJson<{ balance: number; itemId: string }>('/api/shop/buy', { itemId, price });
 export const equipItem = (slot: CosmeticSlot, itemId: string | null) => postJson<{ loadout: Loadout }>('/api/shop/equip', { slot, itemId });
 
-/** Email links and Google return here; the callback then sends the player on to `next` (the game by default). */
-const callbackUrl = (next = DEFAULT_AFTER_AUTH) => `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext(next))}`;
+const callbackUrl = (next?: string) => callbackHref(window.location.origin, next);
 
 const NOT_CONFIGURED = 'Accounts are not configured on this server.';
 
@@ -195,20 +196,11 @@ export async function checkUsername(u: string): Promise<{ available: boolean | n
   }
 }
 
+/** Goes through our server, which notes the country and refuses VPNs. */
 export async function signUp(p: { email: string; password: string; username: string; next?: string; /** Invite code of a friend. */ ref?: string | null }): Promise<AuthResult> {
-  const sb = getBrowserSupabase();
-  if (!sb) return { ok: false, error: NOT_CONFIGURED };
-  try {
-    const r = await sb.auth.signUp({
-      email: p.email,
-      password: p.password,
-      // The confirmation email's link signs the player in and drops them into the game.
-      options: { emailRedirectTo: callbackUrl(p.next), data: { username: p.username, display_name: p.username, ...(p.ref ? { ref: p.ref } : {}) } },
-    });
-    return interpretSignUp(r);
-  } catch (e) {
-    return { ok: false, error: friendlyAuthError(e instanceof Error ? e.message : 'Network error') };
-  }
+  if (!getBrowserSupabase()) return { ok: false, error: NOT_CONFIGURED };
+  const r = await postJson<{ needsConfirmation?: boolean }>('/api/account/signup', p);
+  return r.ok ? { ok: true, needsConfirmation: Boolean(r.needsConfirmation) } : { ok: false, error: r.status === 0 ? friendlyAuthError('network') : r.error };
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<AuthResult> {
