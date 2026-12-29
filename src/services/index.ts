@@ -34,6 +34,7 @@ export type DiplomacyStep = 'offer-alliance' | 'offer-ceasefire' | 'accept' | 'd
 const api = {
   me: () => request<MeData>('me'),
   claimDaily: () => request<{ points: number; streak: number; balance: number }>('me', { action: 'daily' }),
+  claimWelcome: () => request<{ points: number; balance: number }>('me', { action: 'welcome' }),
   saveBoss: (build: BossBuild) => request<object>('me', { action: 'boss', build }),
   calendar: () => request<CalendarData>('calendar'),
   claimEvent: (event: string) => request<{ points: number; balance: number }>('calendar', { event }),

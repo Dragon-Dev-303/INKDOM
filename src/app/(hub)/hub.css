@@ -760,5 +760,7 @@ a.hub-card:active, button.hub-card:active { transform: translateY(2px); }
   .podium-place canvas { height: 108px; }
   .podium-name { font-size: 13px; }
 }
+/* The lobby fills what a banner leaves over, so nothing slides under the menu bar. */
+@media (min-width: 901px) { .hub-main:has(> .lobby) { display: flex; flex-direction: column; } .hub-main > .lobby { flex: 1 0 auto; height: auto; min-height: 470px; } .hub-main:has(> .lobby) > .hub-notice-bar { flex: none; } }
 @media (max-height: 700px) and (min-width: 901px) { .lobby-head h1 { font-size: 32px; } .rail-btn { padding: 4px 4px 6px; font-size: 14px; } .rail-btn .gi { width: 32px; height: 32px; } .lobby-boss { bottom: 4px; } }
 @media (max-width: 1100px) and (min-width: 901px) { .lobby-rail { grid-template-columns: 88px; } }

@@ -1,7 +1,8 @@
 import { cleanCatalog } from '@/game/config/shop';
 import { cleanEconomy } from '@/meta/economy';
 import { cleanMaintenance, cleanNotice } from '@/meta/notices';
-import { cleanSale } from '@/meta/sale';
+import { cleanSales } from '@/meta/sale';
+import { cleanWelcome } from '@/meta/welcome';
 import { requireAdmin } from '@/lib/server/admin/access';
 import { audit } from '@/lib/server/admin/audit';
 import { callGameServer } from '@/lib/server/admin/gameServer';
@@ -12,15 +13,16 @@ import { readJson } from '@/lib/server/validate';
 
 const MIGRATION = 'Apply supabase/migrations/20261226000000_admin_stats_settings.sql.';
 
-/** GET /api/admin/content — economy numbers, shop prices, banner and planned maintenance. */
+/** GET /api/admin/content — economy numbers, shop prices, welcome gift, banner and planned maintenance. */
 export async function GET() {
   const gate = await requireAdmin();
   if (gate instanceof Response) return gate;
   const { data, error } = await gate.db.from('game_settings').select('key,value,updated_at,updated_by').in('key', [...CONTENT_KEYS]);
   if (error) return json({ error: `Not available (${error.message}). ${MIGRATION}` }, 503);
+  const gifts = await gate.db.from('welcome_gifts').select('user_id', { count: 'exact', head: true });
   const row = (key: string) => data?.find((r) => r.key === key);
   const saved = Object.fromEntries((data ?? []).map((r) => [r.key, { at: r.updated_at, by: r.updated_by }]));
-  return json({ economy: cleanEconomy(row('economy')?.value), catalog: cleanCatalog(row('catalog')?.value), announcement: cleanNotice(row('announcement')?.value), maintenance: cleanMaintenance(row('maintenance')?.value), sale: cleanSale(row('sale')?.value), now: Date.now(), saved });
+  return json({ economy: cleanEconomy(row('economy')?.value), catalog: cleanCatalog(row('catalog')?.value), announcement: cleanNotice(row('announcement')?.value), maintenance: cleanMaintenance(row('maintenance')?.value), sales: cleanSales(row('sale')?.value), welcome: cleanWelcome(row('welcome')?.value), gifts: gifts.error ? null : gifts.count ?? 0, now: Date.now(), saved });
 }
 
 /** POST /api/admin/content {key, value} — save one of them. The maintenance plan also goes to the game server. */

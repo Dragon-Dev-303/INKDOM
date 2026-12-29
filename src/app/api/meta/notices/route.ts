@@ -7,7 +7,7 @@ import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
 export async function GET() {
   await connection();
   const db = getSupabaseAdmin();
-  const none = { notice: null, maintenance: null, sale: null };
+  const none = { notice: null, maintenance: null, sale: null, welcome: null };
   if (!db) return json(none);
   return json(await getNotices(db).catch((e: unknown) => { console.error('notices:', e instanceof Error ? e.message : e); return none; }));
 }

@@ -27,6 +27,8 @@ All numbers can be changed in Admin → Economy. Start values: `src/meta/economy
 
 Needs `supabase/migrations/20261229000000_referrals.sql`, after the one above.
 
+**Welcome gift:** everybody who joins during a campaign collects points once in the lobby (Admin → Economy). Needs `supabase/migrations/20270101000000_welcome_gift.sql`, which also starts the test play: 1000 points, 28 December 2026 to 15 January 2027 (UTC), for the first 1000 players.
+
 - Every player has a link on `/friends` (`https://your-site/?ref=CODE`). The code is remembered for 30 days in that browser and filled in on the sign-up form.
 - The **first** purchase of points by an invited new member pays the person who invited them 50%. It works for every payment method, because the database does it when a payment becomes paid.
 - Admin → Economy → Inviting friends: the percentage, and whether it is paid in points (right away) or in money (you send it by PayPal after 14 days and mark it in Admin → Invitations).

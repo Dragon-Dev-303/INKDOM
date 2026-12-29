@@ -5,7 +5,7 @@ import { loadOffer } from '@/lib/server/catalog';
 import { parseContent } from '@/lib/server/admin/metaActions';
 import { getFriends, getNotices } from '@/lib/server/meta/handlers';
 import { cleanEconomy, DEFAULT_ECONOMY } from '@/meta/economy';
-import { cleanSale, packPrice, saleProblem, saleRuns, saleTop, type Sale } from '@/meta/sale';
+import { cleanSale, cleanSales, currentSale, holidays, packPrice, pricesAt, saleProblem, salesProblem, saleRuns, saleTop, type Sale } from '@/meta/sale';
 import { metaDb, type MetaDb } from './metaDb';
 
 const SALE: Sale = { title: 'New Year sale', startsAt: '2026-12-31T00:00:00.000Z', endsAt: '2027-01-03T00:00:00.000Z', prices: { pack_1200: 699 } };
@@ -29,8 +29,41 @@ describe('sale of point packs', () => {
     expect(bad({ endsAt: '2027-06-01T00:00:00Z' })).toMatch(/at most 60 days/);
     expect(cleanSale({ ...SALE, prices: { pack_1200: 5000 } })).toBeNull();
     expect(saleRuns(null, 0)).toBe(false);
-    expect(parseContent({ key: 'sale', value: SALE })).toEqual({ key: 'sale', value: SALE });
-    expect(() => parseContent({ key: 'sale', value: { ...SALE, prices: { pack_1200: 2000 } } })).toThrow(/lower than/);
+    expect(parseContent({ key: 'sale', value: { sales: [SALE] } })).toEqual({ key: 'sale', value: { sales: [SALE] } });
+    expect(() => parseContent({ key: 'sale', value: { sales: [{ ...SALE, prices: { pack_1200: 2000 } }] } })).toThrow(/lower than/);
+  });
+});
+
+describe('holiday planner', () => {
+  const EASTER: Sale = { ...SALE, title: 'Spring sale', startsAt: '2027-03-01T00:00:00.000Z', endsAt: '2027-03-04T00:00:00.000Z' };
+  it('keeps several sales, reads the single sale of before, and finds the one that runs', () => {
+    expect(cleanSales(SALE)).toEqual([SALE]);
+    expect(cleanSales({ sales: [EASTER, { title: 'broken' }, SALE] })).toEqual([SALE, EASTER]);
+    expect([cleanSales({}), cleanSales(null), cleanSales({ sales: [] })]).toEqual([[], [], []]);
+    const at = (t: string) => currentSale([SALE, EASTER], Date.parse(t))?.title ?? null;
+    expect([at('2027-01-01T00:00:00Z'), at('2027-02-01T00:00:00Z'), at('2027-03-02T00:00:00Z')]).toEqual(['New Year sale', null, 'Spring sale']);
+  });
+  it('refuses two sales at the same time, but one may follow the other', () => {
+    expect(salesProblem([SALE, EASTER])).toBeNull();
+    expect(salesProblem([EASTER, { ...SALE, title: 'Late', startsAt: '2027-01-02T00:00:00.000Z', endsAt: '2027-01-05T00:00:00.000Z' }, SALE])).toMatch(/same time/);
+    expect(salesProblem([SALE, { ...EASTER, startsAt: SALE.endsAt }])).toBeNull();
+    expect(salesProblem(Array.from({ length: 21 }, () => SALE))).toMatch(/At most/);
+    expect(() => parseContent({ key: 'sale', value: SALE })).toThrow(/list/);
+  });
+  it('fills in 10, 30 and 50 percent', () => {
+    expect(POINT_PACKS.map((p) => pricesAt(50)[p.id])).toEqual([100, 250, 500, 1000]);
+    for (const n of [10, 30, 50, 90]) expect(saleProblem({ ...SALE, prices: pricesAt(n) }), String(n)).toBeNull();
+  });
+  it('knows the next holidays, also in the middle of one', () => {
+    const of = (today: string, name: string) => { const h = holidays(today).find((x) => x.name === name)!; return `${h.from} ${h.to}`; };
+    expect(of('2026-12-28', 'New Year')).toBe('2026-12-31 2027-01-03');
+    expect(of('2027-01-01', 'New Year')).toBe('2026-12-31 2027-01-03');
+    expect(of('2027-01-03', 'New Year')).toBe('2027-12-31 2028-01-03');
+    expect(of('2026-12-28', 'Lunar New Year')).toBe('2027-02-05 2027-02-09');
+    expect(of('2026-12-28', 'Black Friday')).toBe('2027-11-26 2027-11-30');
+    expect([of('2026-12-28', 'Weekend'), of('2027-01-02', 'Weekend'), of('2027-01-03', 'Weekend')]).toEqual(['2027-01-02 2027-01-04', '2027-01-02 2027-01-04', '2027-01-02 2027-01-04']);
+    expect(holidays('2026-12-28')[0].name).toBe('New Year');
+    for (const h of holidays('2026-12-28')) expect(saleProblem({ title: h.title, startsAt: h.from, endsAt: h.to, prices: pricesAt(h.pct) }), h.name).toBeNull();
   });
 });
 

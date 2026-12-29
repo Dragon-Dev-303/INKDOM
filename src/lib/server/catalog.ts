@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cleanCatalog, type Catalog } from '@/game/config/shop';
 import { cleanEconomy } from '@/meta/economy';
-import { cleanSale, saleRuns, type Sale } from '@/meta/sale';
+import { cleanSales, currentSale, type Sale } from '@/meta/sale';
 
 export interface PackOffer { /** The sale running right now. */ sale: Sale | null; /** Extra points this player gets on their next purchase, in %. */ firstBuyPct: number }
 /** What the player pays and gets for point packs now. The shop shows it and the checkout charges it. */
@@ -15,8 +15,7 @@ export async function loadOffer(db: SupabaseClient, userId: string, now = Date.n
   const error = settings.error ?? (noBonus ? null : bought.error);
   if (error) throw new Error(error.message);
   const value = (key: string) => settings.data?.find((r) => r.key === key)?.value as unknown;
-  const sale = cleanSale(value('sale'));
-  return { sale: saleRuns(sale, now) ? sale : null, firstBuyPct: noBonus || bought.data?.length ? 0 : cleanEconomy(value('economy')).firstBuyPct };
+  return { sale: currentSale(cleanSales(value('sale')), now), firstBuyPct: noBonus || bought.data?.length ? 0 : cleanEconomy(value('economy')).firstBuyPct };
 }
 
 /** Prices and hidden items as set in the admin panel. */

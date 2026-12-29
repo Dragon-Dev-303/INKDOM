@@ -170,8 +170,9 @@ describe('hub requests on a real database', () => {
   });
 
   it('banner: only while it is meant to be seen', async () => {
+    await db.pg.query(`update public.game_settings set value = '{}' where key = 'welcome'`); // the seeded test play depends on today's date
     await db.pg.query(`insert into public.game_settings (key, value) values ('announcement', '{"text": "Hello", "until": "2030-01-01T00:00:00Z"}'), ('maintenance', '{"startsAt": "2029-01-01T00:00:00Z", "endsAt": "2029-01-01T01:00:00Z"}')`);
     expect(await h.getNotices(db)).toMatchObject({ notice: { text: 'Hello' }, maintenance: { message: '' } });
-    expect(await h.getNotices(db, Date.parse('2031-01-01T00:00:00Z'))).toEqual({ notice: null, maintenance: null, sale: null });
+    expect(await h.getNotices(db, Date.parse('2031-01-01T00:00:00Z'))).toEqual({ notice: null, maintenance: null, sale: null, welcome: null });
   });
 });
