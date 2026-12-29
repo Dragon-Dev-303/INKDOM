@@ -641,6 +641,14 @@ a.hub-card:active, button.hub-card:active { transform: translateY(2px); }
 .adm-pay-state { min-width: 190px; max-width: 320px; }
 .adm-pay-state > div { margin-top: 5px; }
 
+.adm-country { display: inline-flex; align-items: center; gap: 8px; }
+.adm-country abbr { flex: none; min-width: 30px; padding: 1px 5px 2px; border: 2px solid var(--ink); border-radius: 7px; background: var(--raise); color: #fff; font-size: 12px; font-weight: 900; text-align: center; text-decoration: none; }
+.adm-link { padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.adm-link:hover { color: var(--accent); }
+.adm-link:focus-visible { outline: 3px solid #fff; outline-offset: 2px; border-radius: 6px; }
+.adm-share { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.adm-share > span:first-child { flex: 0 1 180px; min-width: 40px; }
+.adm-share i { display: block; height: 14px; min-width: 2px; background: #3987e5; border-radius: 0 4px 4px 0; }
 .adm-kv { display: grid; gap: 6px; margin: 0; }
 .adm-kv > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; font-size: 14px; }
 .adm-kv dt { color: var(--muted); }

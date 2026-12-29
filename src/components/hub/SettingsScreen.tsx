@@ -149,7 +149,8 @@ function SettingsForm() {
         {tab === 'privacy' && (
           <Panel>
             <Toggle label="Share anonymous match stats" hint="Helps balance the game. No personal data; random per-session id only." checked={s.shareStats} onChange={(v) => update('shareStats', v)} />
-            <p className="muted small hub-mt">Settings and key bindings are stored only in this browser. Clearing site data resets them.</p>
+            <p className="muted small hub-mt">With an account, we save the country you visit from, to see where the game is liked. We do not save your IP address.</p>
+            <p className="muted small">Settings and key bindings are stored only in this browser. Clearing site data resets them.</p>
           </Panel>
         )}
       </Tabs>

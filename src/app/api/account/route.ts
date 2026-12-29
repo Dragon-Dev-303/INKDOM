@@ -6,12 +6,13 @@ import { bankDetails } from '@/lib/server/payments/bank';
 import { configuredProviders } from '@/lib/server/payments/checkout';
 import { loadCatalog, loadOffer } from '@/lib/server/catalog';
 import { getSupabaseAdmin } from '@/lib/server/supabaseAdmin';
+import { visitCountry, visitIsNews } from '@/lib/country';
 
 /**
  * GET /api/account — wallet for the signed-in player: balance, owned items, loadout and history.
  * Signed out → {signedIn:false} (200) so the client can still show what is available.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const db = getSupabaseAdmin();
   const p = configuredProviders();
   const base = {
@@ -51,6 +52,11 @@ export async function GET() {
     ]);
     const err = profile.error ?? owned.error ?? payments.error ?? ledger.error;
     if (err) throw new Error(err.message);
+    const country = visitCountry(req.headers);
+    if (visitIsNews(profile.data, country, Date.now())) {
+      const { error } = await db.rpc('note_visit', { p_user: user.id, p_country: country });
+      if (error) console.error('note_visit', error.message); // never in the way of the account page
+    }
     const ownedIds = (owned.data ?? []).map((r) => r.item_id as string);
     return json({
       ...base,
