@@ -100,6 +100,6 @@ describe('inviting friends', () => {
 
   it('links and codes', () => {
     expect(inviteLink('https://inkdom.app/', 'ABCDEFGH')).toBe('https://inkdom.app/?ref=ABCDEFGH');
-    expect([cleanRef(' abcdefgh '), cleanRef('ABC'), cleanRef('ABCDEFG1'), cleanRef(null)]).toEqual(['ABCDEFGH', null, null, null]);
+    expect([cleanRef(' abcdefgh '), cleanRef('AB'), cleanRef('ABC-DEFG'), cleanRef(null)]).toEqual(['ABCDEFGH', null, null, null]);
   });
 });

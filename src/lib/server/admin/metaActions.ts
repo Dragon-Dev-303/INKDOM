@@ -7,6 +7,7 @@ import { welcomeProblem, type WelcomeGift } from '@/meta/welcome';
 import { teamProblem, EMBLEMS } from '@/meta/team';
 import { findBuilding, findCity, worldOf, type BuildingDef } from '@/meta/world';
 import { NOTE_MAX, NOTE_MIN, NOTICE_MAX, UUID_RE } from '@/lib/admin/rules';
+import { promoProblem, type PromoTerms } from '@/lib/promo';
 import { num, oneOf, str, ValidationError } from '../validate';
 
 /** Checked requests of the admin tabs for everything around the matches. Bad input → ValidationError → 400. */
@@ -25,6 +26,14 @@ const span = (b: Body) => {
 export const parseReportAction = (b: Body) => ({ id: int(b.id, 'id', 1, Number.MAX_SAFE_INTEGER), status: oneOf(b.status, 'status', ['open', 'resolved', 'dismissed'])!, note: str(b.note, 'note', NOTE_MAX) });
 
 export const parseReferralAction = (b: Body) => ({ member: id(b.member, 'member'), action: oneOf(b.action, 'action', ['sent', 'cancel'])!, note: note(b.note) });
+
+/** New promo code (no id) or new terms, as arguments of `admin_promo_save`. */
+export function parsePromo(b: Body): Record<string, unknown> {
+  const t: PromoTerms = { code: str(b.code, 'Code', 16).toUpperCase(), promoter: str(b.promoter, 'Promoter', 60), percent: b.percent as number, months: b.months as number, gift: b.gift as number, active: b.active === true };
+  const problem = promoProblem(t);
+  if (problem) throw new ValidationError(problem);
+  return { p_id: b.id ? id(b.id, 'id') : null, p_code: t.code, p_promoter: t.promoter, p_percent: t.percent, p_months: t.months, p_gift: t.gift, p_active: t.active };
+}
 
 export type TeamAction = { team: string; action: 'rename'; name: string; tag: string } | { team: string; action: 'treasury'; delta: number; note: string } | { team: string; action: 'disband'; note: string };
 export function parseTeamAction(b: Body): TeamAction {

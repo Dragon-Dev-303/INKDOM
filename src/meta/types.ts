@@ -56,7 +56,7 @@ export interface TeamView {
 export interface TeamData { team: TeamView | null; invites: (FactionCard & { by: string; at: string; members: number })[]; factions: FactionCard[]; teamCost: number }
 
 export interface FriendsData {
-  code: string; payout: string | null; invited_by: string | null; points: number; cents_sent: number; cents_owed: number; total: number;
+  code: string; payout: string | null; invited_by: string | null; /** Promo code this player joined with. */ promo?: string | null; points: number; cents_sent: number; cents_owed: number; total: number;
   friends: { name: string; at: string; status: 'joined' | 'paid' | 'owed' | 'sent' | 'cancelled'; points: number; cents: number; due_at: string | null }[];
   percent: number; cash: boolean; holdDays: number;
 }
